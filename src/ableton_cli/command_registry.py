@@ -186,6 +186,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("device chains list", "device_chains_list", _READ),
     _d("device delete", "device_delete", _DESTRUCTIVE),
     _d("device insert", "device_insert", _WRITE),
+    _d("device learn", None, _WRITE),
     _d("device macro list", "device_macro_list", _READ),
     _d("device macro set", "device_macro_set", _WRITE),
     _d("device move", "device_move", _WRITE),

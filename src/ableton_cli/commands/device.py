@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Annotated
 
 import typer
 
+from ..device_profiles import DeviceProfileError, profile_path, resolve_alias, save_alias
+from ..errors import AppError, ErrorCode, ExitCode, read_only_violation
 from ..refs import (
     DeviceIndexOption,
     DeviceNameOption,
@@ -28,10 +31,11 @@ from ..refs import (
     build_device_track_ref,
     build_parameter_ref,
 )
-from ..runtime import execute_command, get_client
+from ..runtime import execute_command, get_client, get_runtime
 from ._client_command_runner import CommandSpec
 from ._client_command_runner import run_client_command as run_client_command_shared
 from ._client_command_runner import run_client_command_spec as run_client_command_spec_shared
+from ._validation import invalid_argument
 
 device_app = typer.Typer(help="Device commands", no_args_is_help=True)
 parameter_app = typer.Typer(help="Device parameter commands", no_args_is_help=True)
@@ -50,6 +54,50 @@ DEVICE_PARAMETER_SET_SPEC = DeviceCommandSpec(
     command_name="device parameter set",
     client_method="set_device_parameter",
 )
+
+
+def _alias_parameter_ref(parameter_alias: str) -> dict[str, object]:
+    try:
+        entry = resolve_alias(parameter_alias)
+    except DeviceProfileError as exc:
+        raise invalid_argument(
+            message=str(exc),
+            hint="Run 'device learn --name <alias>' first, or check the profile file.",
+        ) from exc
+    return build_parameter_ref(
+        parameter_index=None,
+        parameter_name=str(entry["parameter_name"]),
+        parameter_query=None,
+        parameter_key=None,
+        parameter_ref=None,
+    )
+
+
+def _parameter_ref(
+    parameter_alias: str | None,
+    *,
+    parameter_index: int | None,
+    parameter_name: str | None,
+    parameter_query: str | None,
+    parameter_key: str | None,
+    parameter_ref: str | None,
+) -> dict[str, object]:
+    selectors = {
+        "parameter_index": parameter_index,
+        "parameter_name": parameter_name,
+        "parameter_query": parameter_query,
+        "parameter_key": parameter_key,
+        "parameter_ref": parameter_ref,
+    }
+    if parameter_alias is None:
+        return build_parameter_ref(**selectors)
+    provided = [name for name, value in selectors.items() if value is not None]
+    if provided:
+        raise invalid_argument(
+            message=f"--parameter-alias cannot be combined with --{provided[0].replace('_', '-')}",
+            hint="Pass either --parameter-alias or one explicit parameter selector.",
+        )
+    return _alias_parameter_ref(parameter_alias)
 
 
 def run_client_command(
@@ -112,6 +160,10 @@ def set_device_parameter(
     parameter_query: ParameterQueryOption = None,
     parameter_key: ParameterKeyOption = None,
     parameter_ref: ParameterStableRefOption = None,
+    parameter_alias: Annotated[
+        str | None,
+        typer.Option("--parameter-alias", help="Alias saved by 'device learn'"),
+    ] = None,
 ) -> None:
     def _resolved_refs() -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
         return (
@@ -132,7 +184,8 @@ def set_device_parameter(
                 device_query=device_query,
                 device_ref=device_ref,
             ),
-            build_parameter_ref(
+            _parameter_ref(
+                parameter_alias,
                 parameter_index=parameter_index,
                 parameter_name=parameter_name,
                 parameter_query=parameter_query,
@@ -498,6 +551,10 @@ def device_parameter_set_display(
     parameter_query: ParameterQueryOption = None,
     parameter_key: ParameterKeyOption = None,
     parameter_ref: ParameterStableRefOption = None,
+    parameter_alias: Annotated[
+        str | None,
+        typer.Option("--parameter-alias", help="Alias saved by 'device learn'"),
+    ] = None,
 ) -> None:
     """Set a parameter in the units Live displays (dB, Hz, ms, %)."""
     _run_device_parameter_command(
@@ -518,7 +575,8 @@ def device_parameter_set_display(
             device_query=device_query,
             device_ref=device_ref,
         ),
-        parameter_ref=lambda: build_parameter_ref(
+        parameter_ref=lambda: _parameter_ref(
+            parameter_alias,
             parameter_index=parameter_index,
             parameter_name=parameter_name,
             parameter_query=parameter_query,
@@ -777,6 +835,156 @@ def device_insert(
 device_app.add_typer(parameter_app, name="parameter")
 device_app.add_typer(chains_app, name="chains")
 device_app.add_typer(macro_app, name="macro")
+
+
+def _poll_changed_parameters(
+    client: object,
+    track_ref: dict[str, object],
+    device_ref: dict[str, object],
+    *,
+    duration_ms: int,
+    interval_ms: int,
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    baseline = client.device_parameters_list(track_ref, device_ref)
+    deadline = time.monotonic() + duration_ms / 1000.0
+    changed: dict[int, dict[str, object]] = {}
+    while time.monotonic() < deadline:
+        time.sleep(interval_ms / 1000.0)
+        current = client.device_parameters_list(track_ref, device_ref)
+        current_by_index = {int(item["index"]): item for item in current.get("parameters", [])}
+        for previous in baseline.get("parameters", []):
+            index = int(previous["index"])
+            latest = current_by_index.get(index)
+            if latest is None:
+                continue
+            if abs(float(latest["value"]) - float(previous["value"])) > 1e-9:
+                changed[index] = {
+                    "index": index,
+                    "name": str(latest["name"]),
+                    "stable_ref": latest.get("stable_ref"),
+                    "baseline_value": previous["value"],
+                    "value": latest["value"],
+                }
+    return baseline, [changed[index] for index in sorted(changed)]
+
+
+@device_app.command("learn")
+def device_learn(
+    ctx: typer.Context,
+    track_index: TrackIndexOption = None,
+    track_name: TrackNameOption = None,
+    selected_track: SelectedTrackOption = False,
+    track_query: TrackQueryOption = None,
+    track_ref: TrackStableRefOption = None,
+    return_track_index: ReturnTrackIndexOption = None,
+    return_track_name: ReturnTrackNameOption = None,
+    main: MainTrackOption = False,
+    device_index: DeviceIndexOption = None,
+    device_name: DeviceNameOption = None,
+    selected_device: SelectedDeviceOption = False,
+    device_query: DeviceQueryOption = None,
+    device_ref: DeviceStableRefOption = None,
+    name: Annotated[
+        str | None,
+        typer.Option("--name", help="Alias to save for the single changed parameter"),
+    ] = None,
+    duration_ms: Annotated[
+        int,
+        typer.Option("--duration-ms", help="How long to watch for a parameter change"),
+    ] = 5000,
+    interval_ms: Annotated[
+        int,
+        typer.Option("--interval-ms", help="Polling interval while watching"),
+    ] = 200,
+) -> None:
+    def _run() -> dict[str, object]:
+        command = "device learn"
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        if duration_ms < 1 or interval_ms < 1 or interval_ms > duration_ms:
+            raise invalid_argument(
+                message=(
+                    "duration_ms must be >= 1 and interval_ms must be in "
+                    f"[1, duration_ms], got {duration_ms}/{interval_ms}"
+                ),
+                hint="Use --duration-ms 5000 --interval-ms 200.",
+            )
+        resolved_track_ref, resolved_device_ref = _device_target_refs(
+            track_index=track_index,
+            track_name=track_name,
+            selected_track=selected_track,
+            track_query=track_query,
+            track_ref=track_ref,
+            return_track_index=return_track_index,
+            return_track_name=return_track_name,
+            main=main,
+            device_index=device_index,
+            device_name=device_name,
+            selected_device=selected_device,
+            device_query=device_query,
+            device_ref=device_ref,
+        )
+        baseline, changed = _poll_changed_parameters(
+            get_client(ctx),
+            resolved_track_ref,
+            resolved_device_ref,
+            duration_ms=duration_ms,
+            interval_ms=interval_ms,
+        )
+        if name is not None and not changed:
+            raise AppError(
+                error_code=ErrorCode.INVALID_ARGUMENT,
+                message="no parameter changed during the learn window",
+                hint="Move exactly one parameter in Live while device learn runs.",
+                exit_code=ExitCode.INVALID_ARGUMENT,
+                details={"changed": changed},
+            )
+        if name is None:
+            return {
+                "device_name": baseline.get("device_name"),
+                "class_name": baseline.get("class_name"),
+                "changed": changed,
+                "alias": None,
+                "profile": str(profile_path()),
+            }
+        if len(changed) != 1:
+            raise AppError(
+                error_code=ErrorCode.INVALID_ARGUMENT,
+                message=f"expected exactly one changed parameter, got {len(changed)}",
+                hint="Change one parameter at a time, or rerun without --name to inspect.",
+                exit_code=ExitCode.INVALID_ARGUMENT,
+                details={"changed": changed},
+            )
+        target = changed[0]
+        entry = save_alias(
+            name,
+            device_name=str(baseline.get("device_name", "")),
+            class_name=str(baseline.get("class_name", "")),
+            parameter_name=str(target["name"]),
+            parameter_index=int(target["index"]),
+        )
+        return {
+            "device_name": baseline.get("device_name"),
+            "class_name": baseline.get("class_name"),
+            "changed": changed,
+            "alias": {"name": name.strip(), **entry},
+            "profile": str(profile_path()),
+        }
+
+    execute_command(
+        ctx,
+        command="device learn",
+        args={
+            "track_ref": None,
+            "device_ref": None,
+            "name": name,
+            "duration_ms": duration_ms,
+            "interval_ms": interval_ms,
+        },
+        action=_run,
+    )
+
+
 device_app.add_typer(parameters_app, name="parameters")
 device_app.add_typer(active_app, name="active")
 device_app.add_typer(preset_app, name="preset")
