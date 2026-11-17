@@ -38,12 +38,14 @@ packages = ["src/ableton_cli"]
 [tool.hatch.build.targets.wheel.force-include]
 "remote_script/AbletonCliRemote" = "ableton_cli/_bundled/remote_script/AbletonCliRemote"
 "skills/ableton-cli" = "ableton_cli/_bundled/skills/ableton-cli"
+"docs/shortcuts.md" = "ableton_cli/_bundled/shortcuts.md"
 
 [tool.hatch.build.targets.sdist]
 include = [
   "src/ableton_cli",
   "remote_script",
   "skills",
+  "docs/shortcuts.md",
   "README.md",
 ]
 

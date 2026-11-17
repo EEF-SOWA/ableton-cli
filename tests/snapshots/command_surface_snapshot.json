@@ -37619,6 +37619,110 @@
       ],
       "short_help": null
     },
+    "shortcuts": {
+      "deprecated": false,
+      "help": null,
+      "help_text": [
+        "",
+        " Usage: shortcuts [OPTIONS]",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 --query    -q      TEXT                  Match action text or key names                          \u2502",
+        "\u2502 --section          TEXT                  Match a manual section heading                          \u2502",
+        "\u2502 --limit            INTEGER RANGE [x>=1]  Maximum rows to return                                  \u2502",
+        "\u2502 --help                                   Show this message and exit.                             \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Match action text or key names",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "query",
+          "nargs": 1,
+          "opts": [
+            "--query",
+            "-q"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Match a manual section heading",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "section",
+          "nargs": 1,
+          "opts": [
+            "--section"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Maximum rows to return",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "limit",
+          "nargs": 1,
+          "opts": [
+            "--limit"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "IntRange",
+            "min": 1,
+            "name": "integer range"
+          }
+        }
+      ],
+      "path": [
+        "shortcuts"
+      ],
+      "short_help": null
+    },
     "song": {
       "deprecated": false,
       "help": "Song and session information",
@@ -45822,6 +45926,7 @@
       "\u2502 wait-ready                                                                                       \u2502",
       "\u2502 completion                                                                                       \u2502",
       "\u2502 screenshot                                                                                       \u2502",
+      "\u2502 shortcuts                                                                                        \u2502",
       "\u2502 config                 Configuration commands                                                    \u2502",
       "\u2502 remix                  Remix project workflow commands                                           \u2502",
       "\u2502 audio                  Audio asset and analysis commands                                         \u2502",
@@ -46438,6 +46543,7 @@
       "wait-ready",
       "completion",
       "screenshot",
+      "shortcuts",
       "config",
       "remix",
       "audio",

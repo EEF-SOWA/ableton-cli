@@ -60,6 +60,15 @@ uv run ableton-cli plugin-window toggle --device Silk --app "Ableton Live 12 Sui
 
 Opens or closes the plug-in window of the device selected in Live, by sending Live's Command+Option+P shortcut. Select the device in Live first, because the shortcut acts on the selected device. The command brings Live to the front, checks the window list before and after, and fails with a hint if the state did not change. It needs Accessibility permission for the terminal app, and Screen Recording to read window titles.
 
+### Shortcuts
+
+```bash
+uv run ableton-cli shortcuts --query "option b" --limit 5
+uv run ableton-cli shortcuts --section "Session View"
+```
+
+Looks up the Live 12 keyboard shortcut table imported from the official manual. Each row carries both Windows and macOS keys, so read the `mac` field on this machine.
+
 ### Song / Session
 
 ```bash

@@ -31,6 +31,7 @@ from .commands import (
     screenshot,
     session,
     setup,
+    shortcuts,
     song,
     synth,
     track,
@@ -68,6 +69,7 @@ _COMMAND_MODULES = (
     plugins,
     plugin_window,
     screenshot,
+    shortcuts,
 )
 
 #: Where the root callback finds the plugin report; click shares ``meta`` across contexts.
