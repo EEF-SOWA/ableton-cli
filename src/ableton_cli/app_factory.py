@@ -27,6 +27,7 @@ from .commands import (
     return_track,
     return_tracks,
     scenes,
+    screenshot,
     session,
     setup,
     song,
@@ -64,6 +65,7 @@ _COMMAND_MODULES = (
     synth,
     effect,
     plugins,
+    screenshot,
 )
 
 #: Where the root callback finds the plugin report; click shares ``meta`` across contexts.

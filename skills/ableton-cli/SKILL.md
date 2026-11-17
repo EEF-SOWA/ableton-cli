@@ -37,6 +37,16 @@ To verify that the latest Remote Script is active, run `uv run ableton-cli --out
 - `result.remote_script_version` is the expected version
 - `result.supported_commands` includes the newly added command names
 
+### Screenshot
+
+```bash
+uv run ableton-cli screenshot
+uv run ableton-cli screenshot --path ~/Desktop/live.png
+uv run ableton-cli screenshot --region 0,0,1440,900 --path /tmp/live-region.png
+```
+
+Captures the screen with the macOS `screencapture` tool and prints the PNG path and byte size. The terminal app needs Screen Recording permission.
+
 ### Song / Session
 
 ```bash

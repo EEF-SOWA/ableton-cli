@@ -301,6 +301,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("scenes list", "scenes_list", _READ),
     _d("scenes move", "scenes_move", _WRITE),
     _d("scenes name set", "set_scene_name", _WRITE),
+    _d("screenshot", None, _WRITE),
     _d("session capture", None, _WRITE),
     _d("session capture-tracks", None, _WRITE),
     _d("session diff", None, _READ),
