@@ -205,6 +205,34 @@ def capture_tracks(
     }
 
 
+def capture_mix(
+    client: Any,
+    *,
+    bars: float,
+    start: float,
+    bypass_main_devices: bool = False,
+    wait_fn: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """Record the main output once, with every track in it, into one file."""
+    listing = client.tracks_list().get("tracks", [])
+    soloed = [str(item["name"]) for item in listing if item.get("solo")]
+    if soloed:
+        raise _invalid_argument(
+            message="tracks are already soloed; the mix capture would hear only them",
+            hint="Unsolo every track, then run capture-mix again.",
+            step="check_solo",
+            soloed_tracks=soloed,
+        )
+    with _main_devices_bypassed(client, enabled=bypass_main_devices) as bypassed:
+        file_path = _capture_into_temporary_track(client, bars=bars, start=start, wait_fn=wait_fn)
+    return {
+        "start": start,
+        "bars": bars,
+        "bypassed_main_devices": bypassed,
+        "file_path": file_path,
+    }
+
+
 @contextmanager
 def _main_devices_bypassed(client: Any, *, enabled: bool) -> Iterator[list[int]]:
     """Turn off each active main device for the block, then turn them back on.
@@ -286,21 +314,31 @@ def _capture_soloed(
     track_ref = {"mode": "index", "index": track}
     client.track_solo_set(track_ref, True)
     try:
-        temporary = int(client.create_audio_track(-1)["index"])
-        try:
-            # The capture track's own output stays silent so it never feeds the resample.
-            client.track_volume_set({"mode": "index", "index": temporary}, 0.0)
-            capture = capture_session(
-                client,
-                track=temporary,
-                slot=0,
-                bars=bars,
-                start=start,
-                set_routing=True,
-                wait_fn=wait_fn,
-            )
-        finally:
-            client.tracks_delete(temporary)
+        return _capture_into_temporary_track(client, bars=bars, start=start, wait_fn=wait_fn)
     finally:
         client.track_solo_set(track_ref, False)
+
+
+def _capture_into_temporary_track(
+    client: Any,
+    *,
+    bars: float,
+    start: float,
+    wait_fn: Callable[[float], None] | None,
+) -> str:
+    temporary = int(client.create_audio_track(-1)["index"])
+    try:
+        # The capture track's own output stays silent so it never feeds the resample.
+        client.track_volume_set({"mode": "index", "index": temporary}, 0.0)
+        capture = capture_session(
+            client,
+            track=temporary,
+            slot=0,
+            bars=bars,
+            start=start,
+            set_routing=True,
+            wait_fn=wait_fn,
+        )
+    finally:
+        client.tracks_delete(temporary)
     return str(capture["file_path"])

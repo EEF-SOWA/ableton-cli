@@ -420,7 +420,9 @@ class _BackendStub:
         notes_mode: str | None,
         import_length: bool,
         import_groove: bool,
+        main: bool = False,
     ):
+        self.last_main = main
         return {
             "track": track,
             "uri": uri,
@@ -2253,6 +2255,17 @@ def test_dispatch_rejects_invalid_note_velocity() -> None:
         )
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_dispatch_browser_load_main_needs_no_track_index() -> None:
+    backend = _BackendStub()
+    dispatch_command(
+        backend,
+        "load_instrument_or_effect",
+        {"main": True, "uri": "query:Plugins#VST3:me:Console%20Sum"},
+    )
+
+    assert backend.last_main is True
 
 
 def test_dispatch_rejects_browser_load_without_uri_or_path() -> None:

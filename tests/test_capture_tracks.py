@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from ableton_cli.capture import capture_tracks
+from ableton_cli.capture import capture_mix, capture_tracks
 from ableton_cli.errors import AppError
 
 MAIN = {"mode": "main"}
@@ -72,7 +72,7 @@ def _fake_capture(monkeypatch, live: _FakeLive, *, fail_on_track: int | None = N
         live.calls.append(("capture", track, slot, bars, start, set_routing, tuple(soloed)))
         if fail_on_track is not None and soloed == [live.tracks[fail_on_track]["name"]]:
             raise AppError(error_code="INVALID_ARGUMENT", message="capture failed")
-        return {"file_path": f"/rec/{soloed[0]}.wav"}
+        return {"file_path": f"/rec/{soloed[0] if soloed else 'mix'}.wav"}
 
     monkeypatch.setattr("ableton_cli.capture.capture_session", capture)
 
@@ -195,6 +195,72 @@ def test_session_capture_tracks_is_blocked_in_read_only_mode(runner, cli_app) ->
             "capture-tracks",
             "--track-index",
             "0",
+            "--bars",
+            "4",
+            "--start",
+            "8",
+        ],
+    )
+
+    assert result.exit_code == 20, result.stdout
+    assert '"code": "READ_ONLY_VIOLATION"' in result.stdout
+
+
+def test_capture_mix_records_the_main_output_once_without_soloing(monkeypatch) -> None:
+    live = _FakeLive(tracks=[("Kick", False), ("Lead", False)])
+    _fake_capture(monkeypatch, live)
+
+    result = capture_mix(live, bars=8.0, start=4.0)
+
+    assert live.calls == [
+        ("create_audio_track", -1),
+        ("volume", 2, 0.0),
+        ("capture", 2, 0, 8.0, 4.0, True, ()),
+        ("tracks_delete", 2),
+    ]
+    assert result == {
+        "start": 4.0,
+        "bars": 8.0,
+        "bypassed_main_devices": [],
+        "file_path": "/rec/mix.wav",
+    }
+    assert [track["name"] for track in live.tracks] == ["Kick", "Lead"]
+
+
+def test_capture_mix_refuses_when_a_track_is_already_soloed(monkeypatch) -> None:
+    live = _FakeLive(tracks=[("Kick", True), ("Lead", False)])
+    _fake_capture(monkeypatch, live)
+
+    with pytest.raises(AppError) as exc_info:
+        capture_mix(live, bars=4.0, start=4.0)
+
+    assert exc_info.value.error_code == "INVALID_ARGUMENT"
+    assert exc_info.value.details["soloed_tracks"] == ["Kick"]
+    assert live.calls == []
+
+
+def test_capture_mix_bypasses_only_active_main_devices_and_restores_them(monkeypatch) -> None:
+    live = _FakeLive(tracks=[("Kick", False)], main_devices_active=[True, False])
+    _fake_capture(monkeypatch, live)
+
+    result = capture_mix(live, bars=4.0, start=4.0, bypass_main_devices=True)
+
+    assert result["bypassed_main_devices"] == [0]
+    assert live.main_devices_active == [True, False]
+    assert live.calls.index(("main_device_active", 0, False)) < live.calls.index(
+        ("create_audio_track", -1)
+    )
+
+
+def test_session_capture_mix_is_blocked_in_read_only_mode(runner, cli_app) -> None:
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "--read-only",
+            "session",
+            "capture-mix",
             "--bars",
             "4",
             "--start",

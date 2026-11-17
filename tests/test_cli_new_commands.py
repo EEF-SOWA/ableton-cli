@@ -410,6 +410,7 @@ class _ClientStub:
         notes_mode: str | None = None,
         import_length: bool = False,
         import_groove: bool = False,
+        main: bool = False,
     ):
         return {
             "track": track,
@@ -421,6 +422,7 @@ class _ClientStub:
             "notes_mode": notes_mode,
             "import_length": import_length,
             "import_groove": import_groove,
+            "main": main,
             "loaded": True,
         }
 
@@ -1661,6 +1663,24 @@ def test_browser_load_supports_uri_and_path_target(runner, cli_app, monkeypatch)
     assert uri_payload["result"]["path"] is None
     assert path_payload["result"]["path"] == "instruments/Operator"
     assert path_payload["result"]["uri"] is None
+
+
+def test_browser_load_main_targets_the_main_track(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import browser
+
+    monkeypatch.setattr(browser, "get_client", lambda ctx: _ClientStub())
+
+    res = runner.invoke(
+        cli_app,
+        ["--output", "json", "browser", "load-main", "query:Plugins#VST3:me:Console%20Sum"],
+    )
+
+    assert res.exit_code == 0, res.stdout
+    payload = json.loads(res.stdout)
+    assert payload["command"] == "browser load-main"
+    assert payload["result"]["track"] == -1
+    assert payload["result"]["main"] is True
+    assert payload["result"]["uri"] == "query:Plugins#VST3:me:Console%20Sum"
 
 
 def test_browser_load_treats_uri_with_slash_as_uri(runner, cli_app, monkeypatch) -> None:

@@ -49,6 +49,15 @@ class LiveBackendBrowserLoadMixin:
         create_midi_track(track)
         return self._ctx._track_at(track), track
 
+    def _main_track_for_load(self, song: Any) -> Any:
+        master = getattr(song, "master_track", None)
+        if master is None:
+            raise _not_supported_by_live_api(
+                message="Song.master_track is not available in Live API",
+                hint="Use a Live version exposing song.master_track.",
+            )
+        return master
+
     def _select_track_for_load(self, *, song: Any, target_track: Any) -> None:
         view = getattr(song, "view", None)
         if view is None or not hasattr(view, "selected_track"):
@@ -794,6 +803,7 @@ class LiveBackendBrowserLoadMixin:
         notes_mode: str | None = None,
         import_length: bool = False,
         import_groove: bool = False,
+        main: bool = False,
     ) -> dict[str, Any]:
         if uri is None and path is None:
             raise _invalid_argument(
@@ -841,10 +851,18 @@ class LiveBackendBrowserLoadMixin:
         song = self._ctx._song()
         base_track_count = len(list(getattr(song, "tracks", [])))
         track_count_before = base_track_count
-        target, resolved_track = self._resolve_load_target_track(
-            track=track,
-            target_track_mode=target_track_mode,
-        )
+        if main:
+            if notes_mode is not None:
+                raise _invalid_argument(
+                    message="notes_mode cannot target the main track",
+                    hint="Load onto a track with 'browser load' to import notes.",
+                )
+            target, resolved_track = self._main_track_for_load(song), -1
+        else:
+            target, resolved_track = self._resolve_load_target_track(
+                track=track,
+                target_track_mode=target_track_mode,
+            )
         track_name_before = str(getattr(target, "name", "")) if preserve_track_name else None
         self._select_track_for_load(song=song, target_track=target)
         resolved_clip_slot = self._select_clip_slot_for_load(

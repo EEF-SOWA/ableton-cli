@@ -54,6 +54,10 @@ BROWSER_LOAD_SPEC = BrowserCommandSpec(
     command_name="browser load",
     client_method="load_instrument_or_effect",
 )
+BROWSER_LOAD_MAIN_SPEC = BrowserCommandSpec(
+    command_name="browser load-main",
+    client_method="load_instrument_or_effect",
+)
 BROWSER_LOAD_DRUM_KIT_SPEC = BrowserCommandSpec(
     command_name="browser load-drum-kit",
     client_method="load_drum_kit",
@@ -362,6 +366,25 @@ def browser_load(
             "import_length": import_length,
             "import_groove": import_groove,
         },
+        method_kwargs=_method_kwargs,
+    )
+
+
+@browser_app.command("load-main")
+def browser_load_main(
+    ctx: typer.Context,
+    target: Annotated[
+        str, typer.Argument(help="Browser target (URI or path) to load onto the main track")
+    ],
+) -> None:
+    def _method_kwargs() -> dict[str, object]:
+        valid_uri, valid_path = resolve_uri_or_path_target(target=target)
+        return {"track": -1, "uri": valid_uri, "path": valid_path, "main": True}
+
+    run_client_command_spec(
+        ctx,
+        spec=BROWSER_LOAD_MAIN_SPEC,
+        args={"target": target},
         method_kwargs=_method_kwargs,
     )
 

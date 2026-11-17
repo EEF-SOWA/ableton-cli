@@ -95,6 +95,7 @@ uv run ableton-cli session events --events tempo,is_playing --count 5
 uv run ableton-cli session events --idle-timeout-ms 5000
 uv run ableton-cli session capture --track-index 0 --slot 0 --bars 8 --start 32 --set-routing
 uv run ableton-cli session capture-tracks --track-index 0 --track-index 3 --start 304 --bars 8 --bypass-main-devices
+uv run ableton-cli session capture-mix --start 4 --bars 8
 uv run ableton-cli session stop-all-clips
 ```
 
@@ -453,6 +454,7 @@ uv run ableton-cli browser search "Drum Rack" --path drums --item-type loadable 
 uv run ableton-cli browser search "Kit" --path drums --item-type loadable --limit 10
 uv run ableton-cli browser load 0 query:Synths#Operator
 uv run ableton-cli browser load 0 instruments/Drift
+uv run ableton-cli browser load-main "query:Plugins#VST3:<vendor>:<plugin>"
 uv run ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
 uv run ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-path <kit-path-from-search>
 ```

@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from ..capture import capture_session, capture_tracks
+from ..capture import capture_mix, capture_session, capture_tracks
 from ..client.events import EventStream
 from ..errors import read_only_violation
 from ..runtime import execute_command, get_client, get_runtime
@@ -252,6 +252,46 @@ def session_capture_tracks(
             "start": start,
             "bypass_main_devices": bypass_main_devices,
         },
+        action=_run,
+    )
+
+
+@session_app.command("capture-mix")
+def session_capture_mix(
+    ctx: typer.Context,
+    start: Annotated[
+        float,
+        typer.Option(
+            "--start",
+            help="Beat where recording begins; needs one bar of pre-roll (>= one bar)",
+        ),
+    ],
+    bars: Annotated[float, typer.Option("--bars", help="Number of bars to capture")] = 8.0,
+    bypass_main_devices: Annotated[
+        bool,
+        typer.Option(
+            "--bypass-main-devices",
+            help="Turn off active main-track devices while capturing, then restore them",
+        ),
+    ] = False,
+) -> None:
+    def _run() -> dict[str, object]:
+        if get_runtime(ctx).read_only:
+            # Checked up front: the first client call is a read, and the capture writes.
+            raise read_only_violation("session capture-mix")
+        return capture_mix(
+            get_client(ctx),
+            bars=require_positive_float("bars", bars, hint="Use a positive --bars value."),
+            start=require_non_negative_float(
+                "start", start, hint="Use a non-negative --start value in beats."
+            ),
+            bypass_main_devices=bypass_main_devices,
+        )
+
+    execute_command(
+        ctx,
+        command="session capture-mix",
+        args={"bars": bars, "start": start, "bypass_main_devices": bypass_main_devices},
         action=_run,
     )
 

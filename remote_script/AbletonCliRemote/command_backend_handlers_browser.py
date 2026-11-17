@@ -54,7 +54,9 @@ def _handle_load_instrument_or_effect(
     backend: CommandBackend,
     args: dict[str, Any],
 ) -> dict[str, Any]:
-    track = _track_index("track", args.get("track"))
+    main = _as_bool("main", args.get("main", False))
+    # The main track has no index in this call, so -1 stands in for it.
+    track = -1 if main else _track_index("track", args.get("track"))
     uri, path = _parse_exclusive_string_args(
         args,
         first_key="uri",
@@ -77,6 +79,7 @@ def _handle_load_instrument_or_effect(
         notes_mode,
         import_length,
         import_groove,
+        main=main,
     )
 
 

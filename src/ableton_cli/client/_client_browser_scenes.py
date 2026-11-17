@@ -15,6 +15,7 @@ class _AbletonClientBrowserScenesMixin:
         notes_mode: str | None = None,
         import_length: bool | None = None,
         import_groove: bool | None = None,
+        main: bool = False,
     ) -> dict[str, Any]:
         args: dict[str, Any] = {
             "track": track,
@@ -27,6 +28,8 @@ class _AbletonClientBrowserScenesMixin:
         self._add_if_not_none(args, "notes_mode", notes_mode)
         self._add_if_not_none(args, "import_length", import_length)
         self._add_if_not_none(args, "import_groove", import_groove)
+        if main:
+            args["main"] = True
         return self._call("load_instrument_or_effect", args)
 
     def get_browser_item(self, uri: str | None, path: str | None) -> dict[str, Any]:
