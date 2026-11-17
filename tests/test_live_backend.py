@@ -1465,6 +1465,31 @@ def test_live_backend_load_with_path_and_non_loadable_path_rejected() -> None:
     assert "not loadable" in exc_info.value.message
 
 
+def test_live_backend_load_main_targets_master_track_and_rejects_other_modes() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    song = surface.song()
+    master_devices = len(song.master_track.devices)
+    track_count = len(song.tracks)
+
+    loaded = backend.load_instrument_or_effect(-1, uri=None, path="instruments/Synth", main=True)
+    assert loaded["track"] == -1
+    assert len(song.master_track.devices) == master_devices + 1
+    assert len(song.tracks) == track_count
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.load_instrument_or_effect(
+            -1, uri=None, path="instruments/Synth", main=True, target_track_mode="new"
+        )
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.load_instrument_or_effect(
+            -1, uri=None, path="instruments/Synth", main=True, notes_mode="replace"
+        )
+    assert "main track" in exc_info.value.message
+
+
 def test_live_backend_load_existing_mode_targets_clip_slot_and_preserves_track_name() -> None:
     surface = _SurfaceStub()
     backend = LiveBackend(surface)

@@ -18,13 +18,18 @@ class _FakeLive:
         *,
         tracks: list[tuple[str, bool]],
         main_devices_active: list[bool] | None = None,
+        return_solo: bool = False,
     ) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.tracks = [{"index": i, "name": n, "solo": s} for i, (n, s) in enumerate(tracks)]
         self.main_devices_active = list(main_devices_active or [])
+        self.returns = [{"index": 0, "name": "Reverb", "solo": return_solo}]
 
     def tracks_list(self):  # noqa: ANN201
         return {"tracks": [dict(track) for track in self.tracks]}
+
+    def return_tracks_list(self):  # noqa: ANN201
+        return {"return_tracks": [dict(track) for track in self.returns]}
 
     def track_solo_set(self, track_ref, value):  # noqa: ANN001, ANN201
         self.calls.append(("solo", track_ref["index"], value))
@@ -184,6 +189,17 @@ def test_capture_tracks_refuses_when_a_track_is_already_soloed(monkeypatch) -> N
     assert live.calls == []
 
 
+def test_capture_tracks_refuses_when_a_return_track_is_soloed(monkeypatch) -> None:
+    live = _FakeLive(tracks=[("Kick", False)], return_solo=True)
+    _fake_capture(monkeypatch, live)
+
+    with pytest.raises(AppError) as exc_info:
+        capture_tracks(live, tracks=[0], bars=4.0, start=0.0)
+
+    assert exc_info.value.details["soloed_tracks"] == ["Reverb"]
+    assert live.calls == []
+
+
 def test_session_capture_tracks_is_blocked_in_read_only_mode(runner, cli_app) -> None:
     result = runner.invoke(
         cli_app,
@@ -236,6 +252,17 @@ def test_capture_mix_refuses_when_a_track_is_already_soloed(monkeypatch) -> None
 
     assert exc_info.value.error_code == "INVALID_ARGUMENT"
     assert exc_info.value.details["soloed_tracks"] == ["Kick"]
+    assert live.calls == []
+
+
+def test_capture_mix_refuses_when_a_return_track_is_soloed(monkeypatch) -> None:
+    live = _FakeLive(tracks=[("Kick", False)], return_solo=True)
+    _fake_capture(monkeypatch, live)
+
+    with pytest.raises(AppError) as exc_info:
+        capture_mix(live, bars=4.0, start=4.0)
+
+    assert exc_info.value.details["soloed_tracks"] == ["Reverb"]
     assert live.calls == []
 
 

@@ -214,8 +214,7 @@ def capture_mix(
     wait_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """Record the main output once, with every track in it, into one file."""
-    listing = client.tracks_list().get("tracks", [])
-    soloed = [str(item["name"]) for item in listing if item.get("solo")]
+    soloed = _soloed_track_names(client)
     if soloed:
         raise _invalid_argument(
             message="tracks are already soloed; the mix capture would hear only them",
@@ -257,6 +256,13 @@ def _turn_off_active_main_devices(client: Any, bypassed: list[int]) -> None:
             bypassed.append(device["index"])
 
 
+def _soloed_track_names(client: Any) -> list[str]:
+    """Names of soloed tracks and return tracks; both can narrow what a capture hears."""
+    tracks = client.tracks_list().get("tracks", [])
+    returns = client.return_tracks_list().get("return_tracks", [])
+    return [str(item["name"]) for item in [*tracks, *returns] if item.get("solo")]
+
+
 def _validate_capture_tracks(client: Any, tracks: list[int]) -> dict[int, str]:
     _require_unique_tracks(tracks)
     listing = client.tracks_list().get("tracks", [])
@@ -268,7 +274,7 @@ def _validate_capture_tracks(client: Any, tracks: list[int]) -> dict[int, str]:
                 hint="Use 'tracks list' to find track indexes.",
                 step="validate_tracks",
             )
-    soloed = [str(item["name"]) for item in listing if item.get("solo")]
+    soloed = _soloed_track_names(client)
     if soloed:
         raise _invalid_argument(
             message="tracks are already soloed; a solo capture would include them",

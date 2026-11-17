@@ -120,6 +120,7 @@ uv run ableton-cli browser search drift --item-type loadable
 uv run ableton-cli browser search "Drum Rack" --path drums --item-type loadable --limit 10
 uv run ableton-cli browser search "Kit" --path drums --item-type loadable --limit 10
 uv run ableton-cli browser load 0 query:Synths#Operator
+uv run ableton-cli browser load-main "query:Plugins#VST3:<vendor>:<plugin>"
 uv run ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
 uv run ableton-cli batch run --steps-file ./steps.json
 uv run ableton-cli device parameter set 0.25 --track-index 0 --device-index 0 --parameter-index 0
