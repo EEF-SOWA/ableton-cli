@@ -27322,10 +27322,19 @@
         " Usage: install-remote-script [OPTIONS]",
         "",
         "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-        "\u2502 --yes      -y        Confirm installation in non-interactive runs.                               \u2502",
-        "\u2502 --dry-run            Print the installation plan without modifying files.                        \u2502",
-        "\u2502 --verify             Run doctor after installation and include capability checks.                \u2502",
-        "\u2502 --help               Show this message and exit.                                                 \u2502",
+        "\u2502 --yes                    -y             Confirm installation in non-interactive runs.            \u2502",
+        "\u2502 --dry-run                               Print the installation plan without modifying files.     \u2502",
+        "\u2502 --verify                                Run doctor after installation and include capability     \u2502",
+        "\u2502                                         checks.                                                  \u2502",
+        "\u2502 --restart-live                          Quit Ableton Live after installing, force-kill it if it  \u2502",
+        "\u2502                                         ignores the quit for the grace period, then relaunch it. \u2502",
+        "\u2502                                         Requires --yes.                                          \u2502",
+        "\u2502 --restart-grace-seconds          FLOAT  Seconds to wait after the quit request before            \u2502",
+        "\u2502                                         force-killing Live.                                      \u2502",
+        "\u2502                                         [default: 10.0]                                          \u2502",
+        "\u2502 --live-app                       TEXT   Ableton Live application name for the restart.           \u2502",
+        "\u2502                                         [default: Ableton Live 12 Suite]                         \u2502",
+        "\u2502 --help                                  Show this message and exit.                              \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
       "hidden": false,
@@ -27409,6 +27418,84 @@
           "type": {
             "class": "BoolParamType",
             "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Quit Ableton Live after installing, force-kill it if it ignores the quit for the grace period, then relaunch it. Requires --yes.",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "restart_live_flag",
+          "nargs": 1,
+          "opts": [
+            "--restart-live"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": 10.0,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Seconds to wait after the quit request before force-killing Live.",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "grace_seconds",
+          "nargs": 1,
+          "opts": [
+            "--restart-grace-seconds"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatParamType",
+            "name": "float"
+          }
+        },
+        {
+          "count": false,
+          "default": "Ableton Live 12 Suite",
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Ableton Live application name for the restart.",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "app",
+          "nargs": 1,
+          "opts": [
+            "--live-app"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
           }
         }
       ],

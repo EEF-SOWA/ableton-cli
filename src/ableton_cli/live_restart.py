@@ -1,0 +1,81 @@
+"""Restart Ableton Live so an updated Remote Script takes effect.
+
+Live loads Remote Scripts at launch, so installing a new version while Live runs
+does nothing until a restart. Live is asked to quit normally first; only when it
+is still running after the grace period is it force-killed. A force-kill can
+trigger Live's session-recovery dialog on the next launch, so callers must opt in.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from collections.abc import Callable
+from typing import Any
+
+from .errors import AppError, ErrorCode, ExitCode
+
+DEFAULT_APP = "Ableton Live 12 Suite"
+DEFAULT_GRACE_SECONDS = 10.0
+
+
+def _run(cmd: list[str]) -> None:
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise AppError(
+            error_code=ErrorCode.INTERNAL_ERROR,
+            message=f"command {cmd[0]!r} failed: {exc}",
+            hint="Check that Live is installed and the app name matches --app.",
+            exit_code=ExitCode.EXECUTION_FAILED,
+        ) from exc
+
+
+def _quit(app: str, pgrep: Callable[[str], list[int]], run: Callable[[list[str]], None]) -> None:
+    if not pgrep(app):
+        return
+    run(["osascript", "-e", f'tell application "{app}" to quit'])
+
+
+def _force_kill(pids: list[int], run: Callable[[list[str]], None]) -> None:
+    for pid in pids:
+        run(["kill", "-9", str(pid)])
+
+
+def restart_live(
+    *,
+    app: str = DEFAULT_APP,
+    grace_seconds: float = DEFAULT_GRACE_SECONDS,
+    pgrep: Callable[[str], list[int]] | None = None,
+    run: Callable[[list[str]], None] = _run,
+    sleep: Callable[[float], None] = time.sleep,
+    launch: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Quit Live, wait up to the grace period, force-kill stragglers, and relaunch."""
+    if pgrep is None:
+
+        def pgrep(name: str) -> list[int]:
+            result = subprocess.run(
+                ["pgrep", "-f", name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return [int(line) for line in result.stdout.split() if line.isdigit()]
+
+    if launch is None:
+
+        def launch(name: str) -> None:
+            run(["open", "-a", name])
+
+    _quit(app, pgrep, run)
+    deadline = time.monotonic() + grace_seconds
+    while pgrep(app) and time.monotonic() < deadline:
+        sleep(0.5)
+    pids = pgrep(app)
+    forced = bool(pids)
+    if pids:
+        _force_kill(pids, run)
+        sleep(1.0)
+    launch(app)
+    return {"app": app, "grace_seconds": grace_seconds, "force_killed": forced}

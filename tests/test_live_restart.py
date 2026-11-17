@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from ableton_cli.live_restart import restart_live
+
+
+def test_restart_live_quits_gracefully_and_relaunches() -> None:
+    cmds: list[list[str]] = []
+    running = {"live": True}
+
+    def run(cmd: list[str]) -> None:
+        if cmd[0] == "osascript":
+            running["live"] = False
+        cmds.append(cmd)
+
+    result = restart_live(
+        app="Live",
+        pgrep=lambda _name: [123] if running["live"] else [],
+        run=run,
+        sleep=lambda _s: None,
+        launch=lambda name: cmds.append(["open", "-a", name]),
+    )
+
+    assert cmds == [
+        ["osascript", "-e", 'tell application "Live" to quit'],
+        ["open", "-a", "Live"],
+    ]
+    assert result == {"app": "Live", "grace_seconds": 10.0, "force_killed": False}
+
+
+def test_restart_live_force_kills_after_grace_period() -> None:
+    cmds: list[list[str]] = []
+
+    def run(cmd: list[str]) -> None:
+        cmds.append(cmd)
+
+    quit_sent = {"done": False}
+
+    def run_quit_tracker(cmd: list[str]) -> None:
+        if cmd[0] == "osascript":
+            quit_sent["done"] = True
+        cmds.append(cmd)
+
+    def pgrep(_name: str) -> list[int]:
+        # Live refuses to quit: it stays visible to pgrep until force-killed.
+        return [123]
+
+    result = restart_live(
+        app="Live",
+        grace_seconds=0.0,
+        pgrep=pgrep,
+        run=run_quit_tracker,
+        sleep=lambda _s: None,
+        launch=lambda name: cmds.append(["open", "-a", name]),
+    )
+
+    assert ["kill", "-9", "123"] in cmds
+    assert result["force_killed"] is True
+    assert quit_sent["done"] is True
+
+
+def test_restart_live_skips_quit_when_live_is_not_running() -> None:
+    cmds: list[list[str]] = []
+
+    result = restart_live(
+        app="Live",
+        pgrep=lambda _name: [],
+        run=lambda cmd: cmds.append(cmd),
+        sleep=lambda _s: None,
+        launch=lambda name: cmds.append(["open", "-a", name]),
+    )
+
+    assert cmds == [["open", "-a", "Live"]]
+    assert result["force_killed"] is False

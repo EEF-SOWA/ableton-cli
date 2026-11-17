@@ -11,6 +11,7 @@ from ..config import default_config_path, init_config_file, update_config_value
 from ..doctor import run_doctor
 from ..errors import AppError, ErrorCode, ExitCode
 from ..installer import PluginSkill, install_remote_script, install_skill
+from ..live_restart import DEFAULT_APP, restart_live
 from ..plugins.environment import PluginEnvironment
 from ..plugins.manifest import plugin_manifest_path
 from ..plugins.status import plugin_health
@@ -179,26 +180,67 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
                 help="Run doctor after installation and include capability checks.",
             ),
         ] = False,
+        restart_live_flag: Annotated[
+            bool,
+            typer.Option(
+                "--restart-live",
+                help=(
+                    "Quit Ableton Live after installing, force-kill it if it ignores the quit for "
+                    "the grace period, then relaunch it. Requires --yes."
+                ),
+            ),
+        ] = False,
+        grace_seconds: Annotated[
+            float,
+            typer.Option(
+                "--restart-grace-seconds",
+                help="Seconds to wait after the quit request before force-killing Live.",
+            ),
+        ] = 10.0,
+        app: Annotated[
+            str,
+            typer.Option("--live-app", help="Ableton Live application name for the restart."),
+        ] = DEFAULT_APP,
     ) -> None:
         def _run() -> dict[str, object]:
             runtime = get_runtime(ctx)
+            if restart_live_flag and not yes:
+                raise invalid_argument(
+                    message="--restart-live quits Live and requires --yes.",
+                    hint="Add --yes to confirm the Live restart.",
+                )
             install_result = install_remote_script(
                 yes=yes,
                 dry_run=dry_run,
                 platform_paths=runtime.platform_paths,
             )
+            restart_result: dict[str, object] | None = None
+            if restart_live_flag and not dry_run:
+                restart_result = restart_live(app=app, grace_seconds=grace_seconds)
             if not verify:
-                return install_result
+                return (
+                    {**install_result, "restart": restart_result}
+                    if restart_result
+                    else install_result
+                )
             doctor_result = _run_doctor(runtime)
             return {
                 **install_result,
+                **({"restart": restart_result} if restart_result else {}),
                 "verification": doctor_result,
             }
 
         execute_command(
             ctx,
             command="install-remote-script",
-            args={"yes": yes, "dry_run": dry_run, "verify": verify},
+            args={
+                "yes": yes,
+                "dry_run": dry_run,
+                "verify": verify,
+                "restart_live": restart_live_flag,
+                "grace_seconds": grace_seconds,
+                "app": app,
+            },
             action=_run,
         )
 

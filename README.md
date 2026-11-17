@@ -26,6 +26,7 @@ Then use `ableton-cli` directly (no `uv run` prefix):
 
 ```bash
 ableton-cli install-remote-script --yes
+ableton-cli install-remote-script --yes --restart-live
 ableton-cli doctor
 ```
 
