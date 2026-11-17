@@ -641,6 +641,11 @@ repository, then return to the CLI. After a plug-in parameter has been exposed w
 it appears in `device parameters list` and accepts `device parameter set`. Use the CLI first, fall
 back only for documented gaps, and report each step that ran through the GUI.
 
+Keyboard shortcuts for those GUI steps are listed per section in
+`docs/shortcuts.md`, imported from the official Ableton Reference Manual 12 page
+(`https://www.ableton.com/en/manual/live-keyboard-shortcuts/`). Read the macOS column there
+before pressing keys.
+
 ## Global options
 
 - `--host`
