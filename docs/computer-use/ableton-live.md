@@ -5,8 +5,10 @@ Verified with Ableton Live 12.4 on macOS.
 ## Open a plug-in window
 
 - Select the track. The device view shows the plug-in.
-- Click the wrench icon in the plug-in's device title bar. `browser load` usually opens the window
-  automatically.
+- Preferred: `ableton-cli plugin-window toggle --device <name>` (Command+Option+P). The device must be
+  selected in Live first.
+- Fallback: click the wrench icon in the plug-in's device title bar. `browser load` usually opens the
+  window automatically.
 - To close the window, click its close button. The first click often only focuses the window, so a
   second click may be needed.
 

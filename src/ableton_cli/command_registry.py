@@ -252,6 +252,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("mixer cue-volume get", "mixer_cue_volume_get", _READ),
     _d("mixer cue-volume set", "mixer_cue_volume_set", _WRITE),
     _d("ping", "ping", _READ),
+    _d("plugin-window toggle", None, _WRITE),
     _d("plugins info", None, _READ),
     _d("plugins install", None, _DESTRUCTIVE),
     _d("plugins list", None, _READ),

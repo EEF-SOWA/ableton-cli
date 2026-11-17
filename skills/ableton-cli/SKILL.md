@@ -49,7 +49,16 @@ uv run ableton-cli screenshot --region 0,0,1440,900 --path /tmp/live-region.png
 
 Captures the screen with the macOS `screencapture` tool and prints the PNG path and byte size. `--window` matches a window title or owner (case-insensitive), picks the largest match, and captures that window alone, so overlapping windows stay out of the image. The terminal app needs Screen Recording permission.
 
-`--window TEXT` captures one on-screen window whose title or owner contains the text. Use it for an open plug-in window, for example `uv run ableton-cli screenshot --window Silk --path /tmp/silk.png`. The window must already be open: open a plug-in window in Live with the wrench icon in the device title bar. The command picks the largest matching window and reports its title in `result.window`. `--window` and `--region` cannot be combined.
+`--window TEXT` captures one on-screen window whose title or owner contains the text. Use it for an open plug-in window, for example `uv run ableton-cli screenshot --window Silk --path /tmp/silk.png`. The window must already be open: run `plugin-window toggle` below, or open it with the wrench icon in the device title bar. The command picks the largest matching window and reports its title in `result.window`. `--window` and `--region` cannot be combined.
+
+### Plug-in window
+
+```bash
+uv run ableton-cli plugin-window toggle --device Silk
+uv run ableton-cli plugin-window toggle --device Silk --app "Ableton Live 12 Suite"
+```
+
+Opens or closes the plug-in window of the device selected in Live, by sending Live's Command+Option+P shortcut. Select the device in Live first, because the shortcut acts on the selected device. The command brings Live to the front, checks the window list before and after, and fails with a hint if the state did not change. It needs Accessibility permission for the terminal app, and Screen Recording to read window titles.
 
 ### Song / Session
 

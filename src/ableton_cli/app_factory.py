@@ -22,6 +22,7 @@ from .commands import (
     liveset,
     master,
     mixer,
+    plugin_window,
     plugins,
     remix,
     return_track,
@@ -65,6 +66,7 @@ _COMMAND_MODULES = (
     synth,
     effect,
     plugins,
+    plugin_window,
     screenshot,
 )
 
