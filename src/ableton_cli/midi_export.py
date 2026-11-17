@@ -50,15 +50,7 @@ def export_midi(
 
     tempo_us = int(round(60_000_000 / bpm))
     events: list[tuple[int, int, bytes]] = [(0, 0, b"\xff\x51\x03" + tempo_us.to_bytes(3, "big"))]
-    for index, note in enumerate(notes):
-        pitch = int(note["pitch"])
-        start = int(round(float(note["start_time"]) * ticks_per_quarter))
-        end = int(round((float(note["start_time"]) + float(note["duration"])) * ticks_per_quarter))
-        if end <= start:
-            raise MidiExportError(f"notes[{index}] duration is shorter than one tick")
-        velocity = max(1, min(127, int(note["velocity"])))
-        events.append((start, 2, bytes([0x90, pitch, velocity])))
-        events.append((end, 1, bytes([0x80, pitch, 0])))
+    events.extend(_note_events(notes, ticks_per_quarter=ticks_per_quarter))
 
     track = _track_bytes(events)
     header = b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big")
@@ -74,3 +66,21 @@ def export_midi(
         "ppq": ticks_per_quarter,
         "bytes": len(data),
     }
+
+
+def _note_events(
+    notes: list[dict[str, Any]],
+    *,
+    ticks_per_quarter: int,
+) -> list[tuple[int, int, bytes]]:
+    events: list[tuple[int, int, bytes]] = []
+    for index, note in enumerate(notes):
+        pitch = int(note["pitch"])
+        start = int(round(float(note["start_time"]) * ticks_per_quarter))
+        end = int(round((float(note["start_time"]) + float(note["duration"])) * ticks_per_quarter))
+        if end <= start:
+            raise MidiExportError(f"notes[{index}] duration is shorter than one tick")
+        velocity = max(1, min(127, int(note["velocity"])))
+        events.append((start, 2, bytes([0x90, pitch, velocity])))
+        events.append((end, 1, bytes([0x80, pitch, 0])))
+    return events

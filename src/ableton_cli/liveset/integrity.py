@@ -44,7 +44,25 @@ def _next_pointee_findings(document: LiveSetDocument, numeric_ids: list[int]) ->
 
 def check_integrity(document: LiveSetDocument) -> list[Finding]:
     counts = Counter(element.get("Id", "") for element in global_id_elements(document.root))
-    checks = (
+    findings = [
+        Finding(
+            severity="error",
+            code=code,
+            message=message,
+            details=listed_details("ids", _sorted_ids(offending)),
+        )
+        for code, message, offending in _integrity_checks(document, counts)
+        if offending
+    ]
+    numeric_ids = [int(value) for value in counts if value.isdigit()]
+    return findings + _next_pointee_findings(document, numeric_ids)
+
+
+def _integrity_checks(
+    document: LiveSetDocument,
+    counts: Counter[str],
+) -> tuple[tuple[str, str, set[str]], ...]:
+    return (
         (
             "pointee_id_invalid",
             "Global IDs must be non-negative integers.",
@@ -61,18 +79,6 @@ def check_integrity(document: LiveSetDocument) -> list[Finding]:
             set(pointee_references(document.root)) - set(counts),
         ),
     )
-    findings = [
-        Finding(
-            severity="error",
-            code=code,
-            message=message,
-            details=listed_details("ids", _sorted_ids(offending)),
-        )
-        for code, message, offending in checks
-        if offending
-    ]
-    numeric_ids = [int(value) for value in counts if value.isdigit()]
-    return findings + _next_pointee_findings(document, numeric_ids)
 
 
 def integrity_failed(path: str, error_count: int, findings: list[dict[str, Any]]) -> AppError:

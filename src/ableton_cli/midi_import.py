@@ -111,9 +111,18 @@ def _flush_unclosed(
     raw_notes: list[tuple[int, int, int, int]],
 ) -> None:
     for (_channel, pitch), stack in active.items():
-        for start_tick, velocity in stack:
-            if tick > start_tick:
-                raw_notes.append((start_tick, tick, pitch, velocity))
+        _flush_stack(pitch, stack, tick, raw_notes)
+
+
+def _flush_stack(
+    pitch: int,
+    stack: deque[tuple[int, int]],
+    tick: int,
+    raw_notes: list[tuple[int, int, int, int]],
+) -> None:
+    for start_tick, velocity in stack:
+        if tick > start_tick:
+            raw_notes.append((start_tick, tick, pitch, velocity))
 
 
 def _parse_track_notes(track_data: bytes) -> list[tuple[int, int, int, int]]:
@@ -126,30 +135,45 @@ def _parse_track_notes(track_data: bytes) -> list[tuple[int, int, int, int]]:
     while pos < len(track_data):
         delta, pos = _read_vlq(track_data, pos)
         tick += delta
-        if pos >= len(track_data):
-            raise MidiImportError("unexpected end of MIDI track")
-        byte = track_data[pos]
-        if byte == 0xFF:
-            pos, is_eot = _consume_meta_event(track_data, pos)
-            running_status = None
-            if is_eot:
-                break
-            continue
-        if byte in (0xF0, 0xF7):
-            sysex_len, pos = _read_vlq(track_data, pos + 1)
-            pos += sysex_len
-            running_status = None
-            continue
-        if not (byte & 0x80) and running_status is None:
-            raise MidiImportError("MIDI data byte without running status")
-        status = byte if (byte & 0x80) else running_status  # type: ignore[assignment]
-        if byte & 0x80:
-            pos += 1
-            running_status = status
-        pos = _consume_channel_event(track_data, pos, status, tick, active, raw_notes)
+        pos, running_status, finished = _consume_event(
+            track_data, pos, tick, running_status, active, raw_notes
+        )
+        if finished:
+            break
 
     _flush_unclosed(active, tick, raw_notes)
     return raw_notes
+
+
+def _consume_event(
+    track_data: bytes,
+    pos: int,
+    tick: int,
+    running_status: int | None,
+    active: dict[tuple[int, int], deque[tuple[int, int]]],
+    raw_notes: list[tuple[int, int, int, int]],
+) -> tuple[int, int | None, bool]:
+    """Consume one MIDI event and return ``(pos, running_status, finished)``."""
+    if pos >= len(track_data):
+        raise MidiImportError("unexpected end of MIDI track")
+    byte = track_data[pos]
+    if byte == 0xFF:
+        pos, is_eot = _consume_meta_event(track_data, pos)
+        return pos, None, is_eot
+    if byte in (0xF0, 0xF7):
+        return _skip_sysex(track_data, pos), None, False
+    if not (byte & 0x80) and running_status is None:
+        raise MidiImportError("MIDI data byte without running status")
+    status = byte if (byte & 0x80) else running_status
+    if byte & 0x80:
+        pos += 1
+    pos = _consume_channel_event(track_data, pos, status, tick, active, raw_notes)
+    return pos, status, False
+
+
+def _skip_sysex(track_data: bytes, pos: int) -> int:
+    length, after_header = _read_vlq(track_data, pos + 1)
+    return after_header + length
 
 
 def _select_tracks(track_count: int, midi_track: int | None) -> list[int]:

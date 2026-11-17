@@ -28,6 +28,41 @@ class CommandContractSpec:
         }
 
 
+def _mixer_audit_track_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "required": [
+            "index",
+            "stable_ref",
+            "name",
+            "kind",
+            "is_group",
+            "volume",
+            "panning",
+            "mute",
+            "solo",
+            "max_send",
+            "output_type",
+            "device_count",
+        ],
+        "properties": {
+            "index": {"type": "integer", "minimum": 0},
+            "stable_ref": {"type": ["string", "null"]},
+            "name": {"type": "string"},
+            "kind": {"type": "string"},
+            "is_group": {"type": "boolean"},
+            "volume": {"type": "number"},
+            "panning": {"type": "number"},
+            "mute": {"type": "boolean"},
+            "solo": {"type": "boolean"},
+            "max_send": {"type": "number"},
+            "output_type": {"type": ["string", "null"]},
+            "device_count": {"type": "integer", "minimum": 0},
+        },
+        "additional_properties": False,
+    }
+
+
 def _selector_ref_schema(
     *, mode: str, selector_schema: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -710,6 +745,88 @@ _DETAILED_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
             "type": "object",
             "required": ["devices"],
             "properties": {"devices": {"type": "array"}},
+            "additional_properties": False,
+        },
+    },
+    "mixer audit": {
+        "args": {
+            "type": "object",
+            "required": ["unity_volume", "tolerance"],
+            "properties": {
+                "unity_volume": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "tolerance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            },
+            "additional_properties": False,
+        },
+        "result": {
+            "type": "object",
+            "required": ["summary", "master", "tracks", "return_tracks", "findings"],
+            "properties": {
+                "summary": {
+                    "type": "object",
+                    "required": [
+                        "track_count",
+                        "return_track_count",
+                        "finding_count",
+                        "error_count",
+                        "warning_count",
+                        "info_count",
+                        "unity_volume",
+                        "tolerance",
+                        "soloed_track_count",
+                        "muted_track_count",
+                    ],
+                    "properties": {
+                        "track_count": {"type": "integer", "minimum": 0},
+                        "return_track_count": {"type": "integer", "minimum": 0},
+                        "finding_count": {"type": "integer", "minimum": 0},
+                        "error_count": {"type": "integer", "minimum": 0},
+                        "warning_count": {"type": "integer", "minimum": 0},
+                        "info_count": {"type": "integer", "minimum": 0},
+                        "unity_volume": {"type": "number"},
+                        "tolerance": {"type": "number"},
+                        "soloed_track_count": {"type": "integer", "minimum": 0},
+                        "muted_track_count": {"type": "integer", "minimum": 0},
+                    },
+                    "additional_properties": False,
+                },
+                "master": {
+                    "type": "object",
+                    "required": ["volume", "panning"],
+                    "properties": {
+                        "volume": {"type": "number"},
+                        "panning": {"type": "number"},
+                    },
+                    "additional_properties": False,
+                },
+                "tracks": {"type": "array", "items": _mixer_audit_track_schema()},
+                "return_tracks": {"type": "array", "items": _mixer_audit_track_schema()},
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "code",
+                            "severity",
+                            "message",
+                            "track_index",
+                            "track_name",
+                            "track_kind",
+                            "value",
+                        ],
+                        "properties": {
+                            "code": {"type": "string"},
+                            "severity": {"type": "string"},
+                            "message": {"type": "string"},
+                            "track_index": {"type": ["integer", "null"]},
+                            "track_name": {"type": ["string", "null"]},
+                            "track_kind": {"type": ["string", "null"]},
+                            "value": {"type": "number"},
+                        },
+                        "additional_properties": False,
+                    },
+                },
+            },
             "additional_properties": False,
         },
     },

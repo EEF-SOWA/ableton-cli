@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from remote_script.AbletonCliRemote.command_backend import CommandError
+from remote_script.AbletonCliRemote.effect_specs import standard_parameter_alias_map
 from remote_script.AbletonCliRemote.live_backend import LiveBackend
 from remote_script.AbletonCliRemote.live_backend_parts import (
     clip_notes as clip_notes_module,
@@ -1108,55 +1109,13 @@ def _set_track_device_to_synth(
 
 
 def _effect_parameters_for(effect_type: str) -> list[_Parameter]:
-    if effect_type == "eq8":
-        return [
-            _Parameter("1 Frequency A", 0.5, min=0.0, max=1.0),
-            _Parameter("1 Gain A", 0.2, min=0.0, max=1.0),
-            _Parameter("1 Q A", 0.3, min=0.0, max=1.0),
-            _Parameter("LowCut Frequency", 0.15, min=0.0, max=1.0),
-            _Parameter("HighCut Frequency", 0.85, min=0.0, max=1.0),
-        ]
-    if effect_type == "limiter":
-        return [
-            _Parameter("Gain", 0.5, min=0.0, max=1.0),
-            _Parameter("Ceiling", 0.8, min=0.0, max=1.0),
-            _Parameter("Release", 0.2, min=0.0, max=1.0),
-            _Parameter("Lookahead", 1.0, min=0.0, max=2.0, is_quantized=True),
-            _Parameter("Soft Clip", 0.0, min=0.0, max=1.0, is_quantized=True),
-        ]
-    if effect_type == "compressor":
-        return [
-            _Parameter("Threshold", 0.45, min=0.0, max=1.0),
-            _Parameter("Ratio", 0.35, min=0.0, max=1.0),
-            _Parameter("Attack", 0.1, min=0.0, max=1.0),
-            _Parameter("Release", 0.2, min=0.0, max=1.0),
-            _Parameter("Makeup", 0.3, min=0.0, max=1.0),
-        ]
-    if effect_type == "auto_filter":
-        return [
-            _Parameter("Frequency", 0.5, min=0.0, max=1.0),
-            _Parameter("Resonance", 0.2, min=0.0, max=1.0),
-            _Parameter("Env Amount", 0.3, min=0.0, max=1.0),
-            _Parameter("LFO Amount", 0.4, min=0.0, max=1.0),
-            _Parameter("LFO Rate", 0.5, min=0.0, max=1.0),
-        ]
-    if effect_type == "reverb":
-        return [
-            _Parameter("Decay Time", 0.6, min=0.0, max=1.0),
-            _Parameter("PreDelay", 0.1, min=0.0, max=1.0),
-            _Parameter("Size", 0.5, min=0.0, max=1.0),
-            _Parameter("Input Freq", 0.2, min=0.0, max=1.0),
-            _Parameter("Input Width", 0.8, min=0.0, max=1.0),
-        ]
-    if effect_type == "utility":
-        return [
-            _Parameter("Output", 0.5, min=0.0, max=1.0),
-            _Parameter("Width", 0.7, min=0.0, max=1.0),
-            _Parameter("Balance", 0.5, min=0.0, max=1.0),
-            _Parameter("Bass Mono", 1.0, min=0.0, max=1.0, is_quantized=True),
-            _Parameter("Bass Mono Frequency", 0.35, min=0.0, max=1.0),
-        ]
-    raise AssertionError(f"unsupported effect_type for tests: {effect_type}")
+    """Build one stub parameter per catalogued key, named as Live names it.
+
+    The wrapper requires every catalogued key to resolve, so the stub has to
+    cover the whole catalog rather than a hand-picked subset.
+    """
+    aliases = standard_parameter_alias_map(effect_type)
+    return [_Parameter(names[0], 0.5, min=0.0, max=1.0) for names in aliases.values()]
 
 
 def _set_track_device_to_effect(
@@ -2597,7 +2556,7 @@ def test_live_backend_standard_effect_wrappers_keys_set_and_observe(
         device=0,
     )
 
-    assert keys["key_count"] == 5
+    assert keys["key_count"] == len(standard_parameter_alias_map(effect_type))
     assert key in keys["keys"]
     assert set_result["key"] == key
     assert set_result["after"] == value

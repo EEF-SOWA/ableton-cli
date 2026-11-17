@@ -20,6 +20,7 @@ from ..liveset.lint import lint_live_set, require_no_errors
 from ..liveset.ops.automation import AutomationScope, write_automation
 from ..liveset.ops.groups import create_group
 from ..liveset.ops.locators import replace_locators
+from ..liveset.ops.tempo import write_tempo
 from ..liveset.save import require_new_output, save_live_set
 from ..runtime import execute_command, get_runtime
 from ._validation import invalid_argument, parse_envelope_points_json
@@ -28,9 +29,11 @@ set_app = typer.Typer(help="Offline Live Set (.als) file commands", no_args_is_h
 automation_app = typer.Typer(help="Arrangement automation lanes", no_args_is_help=True)
 locators_app = typer.Typer(help="Arrangement locators", no_args_is_help=True)
 group_app = typer.Typer(help="Track group commands", no_args_is_help=True)
+tempo_app = typer.Typer(help="Tempo commands", no_args_is_help=True)
 set_app.add_typer(automation_app, name="automation")
 set_app.add_typer(locators_app, name="locators")
 set_app.add_typer(group_app, name="group")
+set_app.add_typer(tempo_app, name="tempo")
 
 SetPathOption = Annotated[Path, typer.Option("--path", help="Live Set (.als) path")]
 
@@ -287,6 +290,32 @@ def set_group_create(
         ctx,
         command=command,
         args={"path": str(path), "out": str(out), "name": name, "track_index": track_index},
+        action=_run,
+    )
+
+
+@tempo_app.command("set")
+def set_tempo_set(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    bpm: Annotated[float, typer.Option("--bpm", help="Manual tempo in BPM (20-999)")],
+) -> None:
+    command = "set tempo set"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = write_tempo(document, bpm)
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={"path": str(path), "out": str(out), "bpm": bpm},
         action=_run,
     )
 

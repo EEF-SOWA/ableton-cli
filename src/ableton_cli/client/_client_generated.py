@@ -328,6 +328,9 @@ class _AbletonClientGeneratedMixin:
     def get_track_info(self, track_ref: RefPayload) -> dict[str, Any]:
         return self._call("get_track_info", {"track_ref": track_ref})
 
+    def invalidate_browser_cache(self) -> dict[str, object]:
+        return self._call("invalidate_browser_cache")
+
     def list_effect_parameters(
         self, track_ref: RefPayload, device_ref: RefPayload
     ) -> dict[str, Any]:
@@ -393,6 +396,9 @@ class _AbletonClientGeneratedMixin:
 
     def master_volume_set(self, value: float) -> dict[str, Any]:
         return self._call("master_volume_set", {"value": value})
+
+    def mixer_audit(self) -> dict[str, Any]:
+        return self._call("mixer_audit")
 
     def mixer_crossfader_get(self) -> dict[str, Any]:
         return self._call("mixer_crossfader_get")

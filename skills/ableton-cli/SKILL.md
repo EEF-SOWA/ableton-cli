@@ -197,6 +197,7 @@ uv run ableton-cli set inspect --path ./Song\ Project/Song.als
 uv run ableton-cli set lint --path ./Song\ Project/Song.als
 uv run ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
+uv run ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-sends.als --track-name Keys --target send.0 --points-json '[{"time":0,"value":0.1},{"time":32,"value":0.6}]'
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-tempo.als --main --target mixer.tempo --points-json '[{"time":0,"value":120},{"time":128,"value":132}]'
 uv run ableton-cli set automation shape --path ./Song\ Project/Song.als --out ./Song\ Project/Song-curve.als --main --target mixer.tempo --shape scurve --from 120 --to 132 --start 0 --length 32 --resolution 8
@@ -317,6 +318,7 @@ uv run ableton-cli master effect compressor observe --device-query "Compressor"
 uv run ableton-cli master effect utility keys
 uv run ableton-cli master effect utility set 0.5 --device-query "Utility" --parameter-key gain
 uv run ableton-cli master effect utility observe --device-query "Utility"
+uv run ableton-cli mixer audit
 uv run ableton-cli mixer crossfader get
 uv run ableton-cli mixer crossfader set -- -0.2
 uv run ableton-cli mixer cue-volume get
@@ -354,6 +356,7 @@ uv run ableton-cli clip notes ratchet 0 0 --division 2 --probability 1.0
 uv run ableton-cli clip notes ratchet 0 0 --division 4 --probability 0.6 --seed 42
 uv run ableton-cli clip notes retrograde 0 0 --loop-length 4
 uv run ableton-cli clip notes apply-groove 0 0 --groove-file groove.json --timing-amount 1.0 --velocity-amount 0.5
+uv run ableton-cli clip notes analyze 0 0 --key "C major" --window-beats 4
 uv run ableton-cli clip envelope set 0 0 --points-json '[{"time":0.0,"value":0.1},{"time":4.0,"value":0.9}]' --device-index 0 --parameter-key filter_cutoff
 uv run ableton-cli clip envelope shape 0 0 --device-index 0 --parameter-key filter_cutoff --shape ramp --from 0.1 --to 0.9 --start 0 --length 4 --resolution 16
 uv run ableton-cli clip envelope clear 0 0 --device-index 0 --parameter-key filter_cutoff
@@ -407,6 +410,7 @@ uv run ableton-cli scenes move 1 2
 
 ```bash
 uv run ableton-cli browser tree all
+uv run ableton-cli browser rescan
 uv run ableton-cli browser items-at-path drums/Kits
 uv run ableton-cli browser item drums/Kits
 uv run ableton-cli browser item query:Synths#Operator
@@ -425,6 +429,8 @@ For composition workflows, do not hard-code Drum Rack or kit targets. First run
 `uv run ableton-cli --timeout-ms 15000 --output json wait-ready`, then use `browser search`
 to select exact `uri` or `path` values from the active Live browser catalog before calling
 `browser load-drum-kit` or `browser load`.
+After Live rescans plug-ins in Preferences, run `browser rescan` so cached
+`browser search` results include the new devices without restarting Live.
 
 ### Batch
 
@@ -706,6 +712,9 @@ uv run ableton-cli --output json ping
 - `get_master_info` -> `uv run ableton-cli --output json master info`
 - `get_master_meter` -> `uv run ableton-cli --output json master meter get --samples <n> --interval-ms <ms>`
 - `list_master_devices` -> `uv run ableton-cli --output json master devices list`
+- `set_set_tempo` -> `uv run ableton-cli --output json set tempo set --path <als> --out <new-als> --bpm <bpm>`
+- `analyze_clip_notes` -> `uv run ableton-cli --output json clip notes analyze <track> <clip> [--key <key>] [--window-beats <beats>]`
+- `audit_mixer` -> `uv run ableton-cli --output json mixer audit [--unity-volume <value>] [--tolerance <value>]`
 - `set_mixer_crossfader` -> `uv run ableton-cli --output json mixer crossfader set <value>`
 - `set_mixer_cue_routing` -> `uv run ableton-cli --output json mixer cue-routing set <routing>`
 - `get_track_routing_input` -> `uv run ableton-cli --output json track routing input get --track-index <track>`

@@ -11,20 +11,40 @@ SUPPORTED_EFFECT_TYPES: tuple[str, ...] = (
     "utility",
 )
 
-_STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
-    "eq8": {
-        "band1_freq": ("1 Frequency A", "Band 1 Frequency"),
-        "band1_gain": ("1 Gain A", "Band 1 Gain"),
-        "band1_q": ("1 Q A", "1 Resonance A", "Band 1 Q"),
+#: EQ Eight exposes the same three continuous controls on each of its eight
+#: bands. Names come from the captured Live 12 parameter list; the first
+#: spelling is the one Live reports, the second is the older display form.
+_EQ8_BANDS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8)
+
+
+def _eq8_parameter_names() -> dict[str, tuple[str, ...]]:
+    names: dict[str, tuple[str, ...]] = {
         "low_cut_freq": ("LowCut Frequency", "Low Cut Frequency", "1 Frequency A"),
         "high_cut_freq": ("HighCut Frequency", "High Cut Frequency", "8 Frequency A"),
-    },
+        "output": ("Output",),
+        "scale": ("Scale",),
+        "adaptive_q": ("Adaptive Q",),
+    }
+    for band in _EQ8_BANDS:
+        names[f"band{band}_freq"] = (f"{band} Frequency A", f"Band {band} Frequency")
+        names[f"band{band}_gain"] = (f"{band} Gain A", f"Band {band} Gain")
+        names[f"band{band}_q"] = (f"{band} Q A", f"{band} Resonance A", f"Band {band} Q")
+    return names
+
+
+_STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
+    "eq8": _eq8_parameter_names(),
     "limiter": {
         "gain": ("Gain", "Input Gain"),
         "ceiling": ("Ceiling",),
         "release": ("Release",),
         "lookahead": ("Lookahead", "Look Ahead"),
         "soft_clip": ("Soft Clip", "Softclip", "Maximize On"),
+        "threshold": ("Threshold",),
+        "output": ("Output",),
+        "auto": ("Auto",),
+        "link": ("Link",),
+        "mode": ("Mode",),
     },
     "compressor": {
         "threshold": ("Threshold",),
@@ -32,6 +52,13 @@ _STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
         "attack": ("Attack",),
         "release": ("Release",),
         "makeup": ("Makeup", "Make-up"),
+        "knee": ("Knee",),
+        "output": ("Output",),
+        "dry_wet": ("Dry/Wet", "Dry Wet"),
+        "lookahead": ("LookAhead", "Lookahead"),
+        "model": ("Model",),
+        "sc_gain": ("S/C Gain",),
+        "sc_eq_freq": ("S/C EQ Freq",),
     },
     "auto_filter": {
         "frequency": ("Frequency",),
@@ -39,6 +66,13 @@ _STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
         "env_amount": ("Env Amount", "Envelope Amount"),
         "lfo_amount": ("LFO Amount",),
         "lfo_rate": ("LFO Rate",),
+        "filter_type": ("Filter Type",),
+        "filter_slope": ("Filter Slope",),
+        "drive": ("Drive",),
+        "output": ("Output",),
+        "dry_wet": ("Dry/Wet", "Dry Wet"),
+        "env_attack": ("Env Attack",),
+        "env_release": ("Env Release",),
     },
     "reverb": {
         "decay_time": ("Decay Time",),
@@ -46,6 +80,16 @@ _STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
         "size": ("Size", "Room Size"),
         "input_filter_freq": ("Input Freq",),
         "input_filter_width": ("Input Width",),
+        "diffusion": ("Diffusion",),
+        "density": ("Density",),
+        "stereo_image": ("Stereo Image",),
+        "reflect_level": ("Reflect Level",),
+        "diffuse_level": ("Diffuse Level",),
+        "dry_wet": ("Dry/Wet", "Dry Wet"),
+        "high_shelf_gain": ("HiShelf Gain",),
+        "low_shelf_gain": ("LowShelf Gain",),
+        "chorus_rate": ("Chorus Rate",),
+        "chorus_amount": ("Chorus Amount",),
     },
     "utility": {
         "gain": ("Output",),
@@ -53,6 +97,12 @@ _STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
         "balance": ("Balance",),
         "bass_mono": ("Bass Mono",),
         "bass_mono_frequency": ("Bass Mono Frequency", "Bass Freq"),
+        "channel_mode": ("Channel Mode",),
+        "mono": ("Mono",),
+        "left_invert": ("Left Inv",),
+        "right_invert": ("Right Inv",),
+        "mute": ("Mute",),
+        "dc_filter": ("DC Filter",),
     },
 }
 
@@ -92,13 +142,21 @@ def detect_effect_type(device: Any) -> str | None:
     )
     normalized_labels = [_normalize_label(label) for label in labels if str(label).strip()]
     for effect_type in SUPPORTED_EFFECT_TYPES:
-        signatures = _DETECTION_LABELS[effect_type]
-        exclusions = _DETECTION_EXCLUSIONS.get(effect_type, ())
-        if any(exclusion in label for label in normalized_labels for exclusion in exclusions):
+        if _is_excluded(effect_type, normalized_labels):
             continue
-        if any(signature in label for label in normalized_labels for signature in signatures):
+        if _matches_signature(effect_type, normalized_labels):
             return effect_type
     return None
+
+
+def _is_excluded(effect_type: str, labels: list[str]) -> bool:
+    exclusions = _DETECTION_EXCLUSIONS.get(effect_type, ())
+    return any(exclusion in label for label in labels for exclusion in exclusions)
+
+
+def _matches_signature(effect_type: str, labels: list[str]) -> bool:
+    signatures = _DETECTION_LABELS[effect_type]
+    return any(signature in label for label in labels for signature in signatures)
 
 
 def standard_parameter_alias_map(effect_type: str) -> dict[str, tuple[str, ...]]:

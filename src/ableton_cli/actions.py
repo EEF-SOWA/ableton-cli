@@ -211,6 +211,38 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         capability="List master track devices and parameters.",
     ),
     StableActionMapping(
+        action="set_set_tempo",
+        command=(
+            "uv run ableton-cli --output json set tempo set --path <als> --out <new-als> "
+            "--bpm <bpm>"
+        ),
+        capability=(
+            "Write the manual tempo of an offline Live Set; refuses when the tempo is automated."
+        ),
+    ),
+    StableActionMapping(
+        action="analyze_clip_notes",
+        command=(
+            "uv run ableton-cli --output json clip notes analyze <track> <clip> "
+            "[--key <key>] [--window-beats <beats>]"
+        ),
+        capability=(
+            "Read clip notes and report the chord per beat window, with roman numerals "
+            "when a key is given."
+        ),
+    ),
+    StableActionMapping(
+        action="audit_mixer",
+        command=(
+            "uv run ableton-cli --output json mixer audit "
+            "[--unity-volume <value>] [--tolerance <value>]"
+        ),
+        capability=(
+            "Audit fader, send, solo and mute state against the unity reference; "
+            "returns findings and a per-track table."
+        ),
+    ),
+    StableActionMapping(
         action="set_mixer_crossfader",
         command="uv run ableton-cli --output json mixer crossfader set <value>",
         capability="Update mixer crossfader position in range -1.0 to 1.0.",

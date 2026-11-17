@@ -2,7 +2,7 @@
   "schema_version": 1,
   "summary": {
     "failure_count": 0,
-    "warning_count": 416
+    "warning_count": 418
   },
   "violations": [
     {
@@ -54,7 +54,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.complexity exceeded threshold (70.0 >= 70.0/400.0)",
+      "message": "class.complexity exceeded threshold (71.0 >= 70.0/400.0)",
       "metric": "complexity",
       "path": "remote_script/AbletonCliRemote/command_backend_contract.py",
       "qualname": "_SongTransportBackend",
@@ -62,7 +62,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.complexity exceeded threshold (213.0 >= 70.0/400.0)",
+      "message": "class.complexity exceeded threshold (221.0 >= 70.0/400.0)",
       "metric": "complexity",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/base.py",
       "qualname": "LiveBackendContext",
@@ -78,7 +78,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.complexity exceeded threshold (145.0 >= 70.0/400.0)",
+      "message": "class.complexity exceeded threshold (148.0 >= 70.0/400.0)",
       "metric": "complexity",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/scenes_arrangement.py",
       "qualname": "LiveBackendScenesArrangementMixin",
@@ -110,7 +110,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.complexity exceeded threshold (140.0 >= 70.0/400.0)",
+      "message": "class.complexity exceeded threshold (141.0 >= 70.0/400.0)",
       "metric": "complexity",
       "path": "src/ableton_cli/client/_client_generated.py",
       "qualname": "_AbletonClientGeneratedMixin",
@@ -118,7 +118,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.estimated_tokens exceeded threshold (1276.0 >= 1200.0/12000.0)",
+      "message": "class.estimated_tokens exceeded threshold (1290.0 >= 1200.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/command_backend_contract.py",
       "qualname": "_SongTransportBackend",
@@ -142,7 +142,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.estimated_tokens exceeded threshold (5331.0 >= 1200.0/12000.0)",
+      "message": "class.estimated_tokens exceeded threshold (5492.0 >= 1200.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/base.py",
       "qualname": "LiveBackendContext",
@@ -166,7 +166,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.estimated_tokens exceeded threshold (2324.0 >= 1200.0/12000.0)",
+      "message": "class.estimated_tokens exceeded threshold (2335.0 >= 1200.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/device_control.py",
       "qualname": "LiveBackendDeviceControlMixin",
@@ -182,7 +182,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.estimated_tokens exceeded threshold (5168.0 >= 1200.0/12000.0)",
+      "message": "class.estimated_tokens exceeded threshold (5365.0 >= 1200.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/scenes_arrangement.py",
       "qualname": "LiveBackendScenesArrangementMixin",
@@ -222,7 +222,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.estimated_tokens exceeded threshold (5029.0 >= 1200.0/12000.0)",
+      "message": "class.estimated_tokens exceeded threshold (5049.0 >= 1200.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/client/_client_generated.py",
       "qualname": "_AbletonClientGeneratedMixin",
@@ -238,7 +238,15 @@
       "severity": "warn"
     },
     {
-      "message": "class.god_class_risk exceeded threshold (76.9 >= 70.0/99.0)",
+      "message": "class.estimated_tokens exceeded threshold (1459.0 >= 1200.0/12000.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/pattern_notation.py",
+      "qualname": "_Parser",
+      "scope": "class",
+      "severity": "warn"
+    },
+    {
+      "message": "class.god_class_risk exceeded threshold (77.3 >= 70.0/99.0)",
       "metric": "god_class_risk",
       "path": "remote_script/AbletonCliRemote/command_backend_contract.py",
       "qualname": "_SongTransportBackend",
@@ -278,7 +286,7 @@
       "severity": "warn"
     },
     {
-      "message": "class.god_class_risk exceeded threshold (77.4 >= 70.0/99.0)",
+      "message": "class.god_class_risk exceeded threshold (77.7 >= 70.0/99.0)",
       "metric": "god_class_risk",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/device_control.py",
       "qualname": "LiveBackendDeviceControlMixin",
@@ -550,7 +558,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (4746.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (4760.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/command_backend_contract.py",
       "qualname": null,
@@ -558,7 +566,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (3232.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (3266.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/command_backend_handlers_song_transport.py",
       "qualname": null,
@@ -582,7 +590,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (5502.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (5663.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/base.py",
       "qualname": null,
@@ -606,7 +614,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (5191.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (5388.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/scenes_arrangement.py",
       "qualname": null,
@@ -638,7 +646,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (5049.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (5069.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/client/_client_generated.py",
       "qualname": null,
@@ -646,7 +654,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (5854.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (6035.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/command_registry.py",
       "qualname": null,
@@ -654,7 +662,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (3016.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (3051.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/_validation.py",
       "qualname": null,
@@ -670,7 +678,23 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (3505.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (3155.0 >= 3000.0/12000.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_notes_commands.py",
+      "qualname": null,
+      "scope": "file",
+      "severity": "warn"
+    },
+    {
+      "message": "file.estimated_tokens exceeded threshold (3091.0 >= 3000.0/12000.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_theory_commands.py",
+      "qualname": null,
+      "scope": "file",
+      "severity": "warn"
+    },
+    {
+      "message": "file.estimated_tokens exceeded threshold (5246.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/device.py",
       "qualname": null,
@@ -678,7 +702,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (3443.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (3354.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/remix.py",
       "qualname": null,
@@ -686,7 +710,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (6157.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (6771.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/contracts/registry.py",
       "qualname": null,
@@ -694,7 +718,7 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (3385.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (3737.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/harmony.py",
       "qualname": null,
@@ -702,9 +726,17 @@
       "severity": "warn"
     },
     {
-      "message": "file.estimated_tokens exceeded threshold (3325.0 >= 3000.0/12000.0)",
+      "message": "file.estimated_tokens exceeded threshold (3131.0 >= 3000.0/12000.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/remix/mastering.py",
+      "qualname": null,
+      "scope": "file",
+      "severity": "warn"
+    },
+    {
+      "message": "file.imports exceeded threshold (20.0 >= 20.0/30.0)",
+      "metric": "imports",
+      "path": "remote_script/AbletonCliRemote/live_backend_parts/services.py",
       "qualname": null,
       "scope": "file",
       "severity": "warn"
@@ -750,7 +782,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.args exceeded threshold (19.0 >= 8.0/21.0)",
+      "message": "function.args exceeded threshold (20.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/bootstrap.py",
       "qualname": "build_runtime_context",
@@ -758,7 +790,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.args exceeded threshold (10.0 >= 8.0/21.0)",
+      "message": "function.args exceeded threshold (9.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/capture.py",
       "qualname": "capture_session",
@@ -918,6 +950,30 @@
       "severity": "warn"
     },
     {
+      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/clip/_composition_commands.py",
+      "qualname": "_build_chord_notes",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (12.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/clip/_composition_commands.py",
+      "qualname": "clip_chords_set",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (9.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/clip/_composition_commands.py",
+      "qualname": "clip_melody_set",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
       "message": "function.args exceeded threshold (14.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/commands/clip/_envelope_commands.py",
@@ -942,7 +998,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.args exceeded threshold (9.0 >= 8.0/21.0)",
+      "message": "function.args exceeded threshold (11.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/commands/clip/_notes_commands.py",
       "qualname": "clip_notes_add",
@@ -986,6 +1042,14 @@
       "metric": "args",
       "path": "src/ableton_cli/commands/clip/_props_commands.py",
       "qualname": "register_prop_commands",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/clip/_theory_commands.py",
+      "qualname": "clip_notes_analyze",
       "scope": "function",
       "severity": "warn"
     },
@@ -1038,6 +1102,14 @@
       "severity": "warn"
     },
     {
+      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/device.py",
+      "qualname": "_parameter_ref",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
       "message": "function.args exceeded threshold (14.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/commands/device.py",
@@ -1058,6 +1130,14 @@
       "metric": "args",
       "path": "src/ableton_cli/commands/device.py",
       "qualname": "device_insert",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (18.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/device.py",
+      "qualname": "device_learn",
       "scope": "function",
       "severity": "warn"
     },
@@ -1118,6 +1198,14 @@
       "severity": "warn"
     },
     {
+      "message": "function.args exceeded threshold (15.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/commands/liveset.py",
+      "qualname": "set_automation_shape",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
       "message": "function.args exceeded threshold (9.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/commands/liveset.py",
@@ -1134,34 +1222,10 @@
       "severity": "warn"
     },
     {
-      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
-      "metric": "args",
-      "path": "src/ableton_cli/commands/remix.py",
-      "qualname": "remix_mastering_reference_add",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
       "message": "function.args exceeded threshold (10.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/commands/remix.py",
       "qualname": "remix_mastering_target_set",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
-      "metric": "args",
-      "path": "src/ableton_cli/commands/session.py",
-      "qualname": "session_capture",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
-      "metric": "args",
-      "path": "src/ableton_cli/commands/session.py",
-      "qualname": "session_capture_tracks",
       "scope": "function",
       "severity": "warn"
     },
@@ -1174,10 +1238,34 @@
       "severity": "warn"
     },
     {
-      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
+      "message": "function.args exceeded threshold (9.0 >= 8.0/21.0)",
       "metric": "args",
       "path": "src/ableton_cli/harmony.py",
       "qualname": "progression_notes",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/installer.py",
+      "qualname": "install_skill",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (9.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/liveset/ops/groups.py",
+      "qualname": "_insert_group_track",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.args exceeded threshold (8.0 >= 8.0/21.0)",
+      "metric": "args",
+      "path": "src/ableton_cli/pattern_library.py",
+      "qualname": "_bass_bar_notes",
       "scope": "function",
       "severity": "warn"
     },
@@ -1406,7 +1494,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.complexity exceeded threshold (23.0 >= 10.0/35.0)",
+      "message": "function.complexity exceeded threshold (16.0 >= 10.0/35.0)",
       "metric": "complexity",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/scenes_arrangement.py",
       "qualname": "LiveBackendScenesArrangementMixin.arrangement_clip_create",
@@ -1470,15 +1558,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.complexity exceeded threshold (14.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/audio_analysis/compare.py",
-      "qualname": "compare_reference",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
+      "message": "function.complexity exceeded threshold (11.0 >= 10.0/35.0)",
       "metric": "complexity",
       "path": "src/ableton_cli/audio_analysis/groove.py",
       "qualname": "extract_groove",
@@ -1486,15 +1566,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.complexity exceeded threshold (11.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/audio_analysis/spectrum.py",
-      "qualname": "_stereo_metrics",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (14.0 >= 10.0/35.0)",
+      "message": "function.complexity exceeded threshold (13.0 >= 10.0/35.0)",
       "metric": "complexity",
       "path": "src/ableton_cli/capture.py",
       "qualname": "capture_session",
@@ -1622,14 +1694,6 @@
       "severity": "warn"
     },
     {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/contracts/schema.py",
-      "qualname": "_validate_one_of",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
       "message": "function.complexity exceeded threshold (33.0 >= 10.0/35.0)",
       "metric": "complexity",
       "path": "src/ableton_cli/contracts/schema.py",
@@ -1646,7 +1710,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.complexity exceeded threshold (30.0 >= 10.0/35.0)",
+      "message": "function.complexity exceeded threshold (26.0 >= 10.0/35.0)",
       "metric": "complexity",
       "path": "src/ableton_cli/doctor.py",
       "qualname": "run_doctor",
@@ -1656,56 +1720,8 @@
     {
       "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
       "metric": "complexity",
-      "path": "src/ableton_cli/harmony.py",
-      "qualname": "voice_lead",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/liveset/inspect.py",
-      "qualname": "_tracks",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/liveset/integrity.py",
-      "qualname": "check_integrity",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/music_theory.py",
-      "qualname": "arpeggiate",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/pattern_library.py",
-      "qualname": "bass_pattern_notes",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
       "path": "src/ableton_cli/pattern_notation.py",
       "qualname": "_Parser._parse_note_name",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.complexity exceeded threshold (10.0 >= 10.0/35.0)",
-      "metric": "complexity",
-      "path": "src/ableton_cli/pattern_notation.py",
-      "qualname": "_compile_node",
       "scope": "function",
       "severity": "warn"
     },
@@ -1934,7 +1950,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (628.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (511.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/scenes_arrangement.py",
       "qualname": "LiveBackendScenesArrangementMixin.arrangement_clip_create",
@@ -2046,7 +2062,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (632.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (645.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/app_factory.py",
       "qualname": "main",
@@ -2054,15 +2070,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (385.0 >= 260.0/950.0)",
-      "metric": "estimated_tokens",
-      "path": "src/ableton_cli/audio_analysis/compare.py",
-      "qualname": "compare_reference",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.estimated_tokens exceeded threshold (275.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (306.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/audio_analysis/groove.py",
       "qualname": "extract_groove",
@@ -2074,14 +2082,6 @@
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/audio_analysis/io.py",
       "qualname": "read_wav",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.estimated_tokens exceeded threshold (284.0 >= 260.0/950.0)",
-      "metric": "estimated_tokens",
-      "path": "src/ableton_cli/audio_analysis/spectrum.py",
-      "qualname": "_stereo_metrics",
       "scope": "function",
       "severity": "warn"
     },
@@ -2102,7 +2102,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (691.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (664.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/capture.py",
       "qualname": "capture_session",
@@ -2190,7 +2190,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (305.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (329.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/_audio_groove_commands.py",
       "qualname": "audio_groove_extract",
@@ -2358,6 +2358,22 @@
       "severity": "warn"
     },
     {
+      "message": "function.estimated_tokens exceeded threshold (363.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_composition_commands.py",
+      "qualname": "clip_chords_set",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (323.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_composition_commands.py",
+      "qualname": "clip_melody_set",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
       "message": "function.estimated_tokens exceeded threshold (275.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/clip/_envelope_commands.py",
@@ -2374,6 +2390,22 @@
       "severity": "warn"
     },
     {
+      "message": "function.estimated_tokens exceeded threshold (289.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_notes_commands.py",
+      "qualname": "clip_notes_add",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (298.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_notes_commands.py",
+      "qualname": "clip_notes_groove_extract",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
       "message": "function.estimated_tokens exceeded threshold (291.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/clip/_notes_commands.py",
@@ -2386,6 +2418,14 @@
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/clip/_parsers.py",
       "qualname": "parse_arrangement_scene_durations",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (288.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/clip/_theory_commands.py",
+      "qualname": "clip_notes_analyze",
       "scope": "function",
       "severity": "warn"
     },
@@ -2438,10 +2478,34 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (365.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (291.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/device.py",
+      "qualname": "_learn_result",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (347.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/device.py",
+      "qualname": "device_learn",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (428.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/device.py",
       "qualname": "set_device_parameter",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (358.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/commands/liveset.py",
+      "qualname": "set_automation_shape",
       "scope": "function",
       "severity": "warn"
     },
@@ -2466,22 +2530,6 @@
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/commands/remix.py",
       "qualname": "remix_mastering_target_set",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.estimated_tokens exceeded threshold (286.0 >= 260.0/950.0)",
-      "metric": "estimated_tokens",
-      "path": "src/ableton_cli/commands/session.py",
-      "qualname": "session_capture",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.estimated_tokens exceeded threshold (330.0 >= 260.0/950.0)",
-      "metric": "estimated_tokens",
-      "path": "src/ableton_cli/commands/session.py",
-      "qualname": "session_capture_tracks",
       "scope": "function",
       "severity": "warn"
     },
@@ -2566,7 +2614,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (901.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (704.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/doctor.py",
       "qualname": "run_doctor",
@@ -2582,18 +2630,10 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (272.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (268.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
-      "path": "src/ableton_cli/music_theory.py",
-      "qualname": "arpeggiate",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.estimated_tokens exceeded threshold (316.0 >= 260.0/950.0)",
-      "metric": "estimated_tokens",
-      "path": "src/ableton_cli/pattern_library.py",
-      "qualname": "bass_pattern_notes",
+      "path": "src/ableton_cli/midi_export.py",
+      "qualname": "export_midi",
       "scope": "function",
       "severity": "warn"
     },
@@ -2606,10 +2646,10 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (306.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (311.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/pattern_notation.py",
-      "qualname": "_compile_node",
+      "qualname": "_compile_composite",
       "scope": "function",
       "severity": "warn"
     },
@@ -2726,10 +2766,26 @@
       "severity": "warn"
     },
     {
-      "message": "function.estimated_tokens exceeded threshold (482.0 >= 260.0/950.0)",
+      "message": "function.estimated_tokens exceeded threshold (497.0 >= 260.0/950.0)",
       "metric": "estimated_tokens",
       "path": "src/ableton_cli/runtime.py",
       "qualname": "execute_command",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (299.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/song_build.py",
+      "qualname": "_plan_single_track",
+      "scope": "function",
+      "severity": "warn"
+    },
+    {
+      "message": "function.estimated_tokens exceeded threshold (267.0 >= 260.0/950.0)",
+      "metric": "estimated_tokens",
+      "path": "src/ableton_cli/song_build.py",
+      "qualname": "compile_song_build_plan",
       "scope": "function",
       "severity": "warn"
     },
@@ -2762,14 +2818,6 @@
       "metric": "nesting",
       "path": "remote_script/AbletonCliRemote/command_backend_validators.py",
       "qualname": "_validate_note_field_bounds",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.nesting exceeded threshold (3.0 >= 3.0/6.0)",
-      "metric": "nesting",
-      "path": "remote_script/AbletonCliRemote/effect_specs.py",
-      "qualname": "detect_effect_type",
       "scope": "function",
       "severity": "warn"
     },
@@ -2910,7 +2958,7 @@
       "severity": "warn"
     },
     {
-      "message": "function.nesting exceeded threshold (4.0 >= 3.0/6.0)",
+      "message": "function.nesting exceeded threshold (3.0 >= 3.0/6.0)",
       "metric": "nesting",
       "path": "remote_script/AbletonCliRemote/live_backend_parts/scenes_arrangement.py",
       "qualname": "LiveBackendScenesArrangementMixin.arrangement_clip_create",
@@ -2962,22 +3010,6 @@
       "metric": "nesting",
       "path": "remote_script/AbletonCliRemote/synth_specs.py",
       "qualname": "detect_synth_type",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.nesting exceeded threshold (3.0 >= 3.0/6.0)",
-      "metric": "nesting",
-      "path": "src/ableton_cli/audio_analysis/compare.py",
-      "qualname": "compare_reference",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.nesting exceeded threshold (4.0 >= 3.0/6.0)",
-      "metric": "nesting",
-      "path": "src/ableton_cli/audio_analysis/spectrum.py",
-      "qualname": "_profile_warnings",
       "scope": "function",
       "severity": "warn"
     },
@@ -3158,14 +3190,6 @@
       "severity": "warn"
     },
     {
-      "message": "function.nesting exceeded threshold (4.0 >= 3.0/6.0)",
-      "metric": "nesting",
-      "path": "src/ableton_cli/harmony.py",
-      "qualname": "voice_lead",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
       "message": "function.nesting exceeded threshold (3.0 >= 3.0/6.0)",
       "metric": "nesting",
       "path": "src/ableton_cli/installer.py",
@@ -3178,14 +3202,6 @@
       "metric": "nesting",
       "path": "src/ableton_cli/music_theory.py",
       "qualname": "_group_into_chords",
-      "scope": "function",
-      "severity": "warn"
-    },
-    {
-      "message": "function.nesting exceeded threshold (4.0 >= 3.0/6.0)",
-      "metric": "nesting",
-      "path": "src/ableton_cli/music_theory.py",
-      "qualname": "arpeggiate",
       "scope": "function",
       "severity": "warn"
     },

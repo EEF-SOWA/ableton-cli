@@ -212,19 +212,11 @@ def install_skill(
     )
     target_path = resolved_home / "skills" / SKILL_DIR_NAME / SKILL_FILE_NAME
     action = _copy_skill(source, target_path, dry_run=dry_run)
-    plugin_results = [
-        {
-            "plugin": skill.plugin,
-            "source": str(skill.path / SKILL_FILE_NAME),
-            "target": str(resolved_home / "skills" / skill.path.name / SKILL_FILE_NAME),
-            "action": _copy_skill(
-                skill.path / SKILL_FILE_NAME,
-                resolved_home / "skills" / skill.path.name / SKILL_FILE_NAME,
-                dry_run=dry_run,
-            ),
-        }
-        for skill in plugin_skills
-    ]
+    plugin_results = _plugin_skill_results(
+        plugin_skills,
+        resolved_home=resolved_home,
+        dry_run=dry_run,
+    )
 
     return {
         "action": action,
@@ -235,6 +227,27 @@ def install_skill(
         "home": str(resolved_home),
         "plugin_skills": plugin_results,
     }
+
+
+def _plugin_skill_results(
+    plugin_skills: Sequence[PluginSkill],
+    *,
+    resolved_home: Path,
+    dry_run: bool,
+) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    for skill in plugin_skills:
+        source = skill.path / SKILL_FILE_NAME
+        target = resolved_home / "skills" / skill.path.name / SKILL_FILE_NAME
+        results.append(
+            {
+                "plugin": skill.plugin,
+                "source": str(source),
+                "target": str(target),
+                "action": _copy_skill(source, target, dry_run=dry_run),
+            }
+        )
+    return results
 
 
 def _copy_skill(source: Path, target: Path, *, dry_run: bool) -> str:

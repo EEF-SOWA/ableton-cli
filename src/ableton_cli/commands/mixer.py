@@ -4,9 +4,16 @@ from typing import Annotated
 
 import typer
 
+from ..mix_audit import (
+    DEFAULT_TOLERANCE,
+    UNITY_VOLUME,
+    MixAuditError,
+    audit_mix,
+    validate_reference,
+)
 from ..runtime import execute_command, get_client
 from ._track_shared import PanningValueArgument, VolumeValueArgument
-from ._validation import require_non_empty_string
+from ._validation import invalid_argument, require_non_empty_string
 
 MIXER_ROUTING_HINT = "Use one of the exact routing names returned by mixer cue-routing get."
 
@@ -98,6 +105,69 @@ def mixer_cue_routing_set(
 mixer_app.add_typer(crossfader_app, name="crossfader")
 mixer_app.add_typer(cue_volume_app, name="cue-volume")
 mixer_app.add_typer(cue_routing_app, name="cue-routing")
+
+
+@mixer_app.command("audit")
+def mixer_audit(
+    ctx: typer.Context,
+    unity_volume: Annotated[
+        float,
+        typer.Option(
+            "--unity-volume",
+            help="Fader value treated as 0 dB (Live's default 0 dB position is 0.85)",
+        ),
+    ] = UNITY_VOLUME,
+    tolerance: Annotated[
+        float,
+        typer.Option("--tolerance", help="Fader distance from the reference treated as on it"),
+    ] = DEFAULT_TOLERANCE,
+) -> None:
+    def _run() -> dict[str, object]:
+        try:
+            validate_reference(unity_volume, tolerance)
+            return audit_mix(
+                get_client(ctx).mixer_audit(),
+                unity_volume=unity_volume,
+                tolerance=tolerance,
+            )
+        except MixAuditError as exc:
+            raise invalid_argument(
+                message=str(exc),
+                hint="Pass --unity-volume and --tolerance in [0.0, 1.0].",
+            ) from exc
+
+    execute_command(
+        ctx,
+        command="mixer audit",
+        args={"unity_volume": unity_volume, "tolerance": tolerance},
+        action=_run,
+        human_formatter=_format_mix_audit,
+    )
+
+
+def _format_mix_audit(result: dict[str, object]) -> str:
+    summary = result.get("summary") or {}
+    findings = result.get("findings") or []
+    lines = [
+        "mixer audit: {tracks} tracks, {returns} returns, {findings} findings "
+        "({errors} errors, {warnings} warnings, {infos} info)".format(
+            tracks=summary.get("track_count", 0),
+            returns=summary.get("return_track_count", 0),
+            findings=summary.get("finding_count", 0),
+            errors=summary.get("error_count", 0),
+            warnings=summary.get("warning_count", 0),
+            infos=summary.get("info_count", 0),
+        )
+    ]
+    for finding in findings:
+        lines.append(
+            "  {severity:<7} {code:<20} {message}".format(
+                severity=str(finding.get("severity", "")).upper(),
+                code=finding.get("code", ""),
+                message=finding.get("message", ""),
+            )
+        )
+    return "\n".join(lines)
 
 
 def register(app: typer.Typer) -> None:

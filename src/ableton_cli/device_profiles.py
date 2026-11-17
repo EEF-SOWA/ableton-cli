@@ -32,23 +32,32 @@ def load_aliases() -> dict[str, dict[str, Any]]:
     path = profile_path()
     if not path.exists():
         return {}
+    payload = _read_profile_payload(path)
+    aliases: dict[str, dict[str, Any]] = {}
+    for raw_name, entry in (payload.get("aliases") or {}).items():
+        aliases[str(raw_name)] = _validated_alias_entry(raw_name, entry, path)
+    return aliases
+
+
+def _read_profile_payload(path: Path) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise DeviceProfileError(f"device profile {path} is not valid JSON") from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("aliases", {}), dict):
         raise DeviceProfileError(f"device profile {path} has no aliases object")
-    aliases: dict[str, dict[str, Any]] = {}
-    for raw_name, entry in (payload.get("aliases") or {}).items():
-        if not isinstance(entry, dict):
-            raise DeviceProfileError(f"alias {raw_name!r} in {path} is not an object")
-        if any(
-            not isinstance(entry.get(key), str) or not entry.get(key)
-            for key in ("device_name", "class_name", "parameter_name")
-        ) or not isinstance(entry.get("parameter_index"), int):
-            raise DeviceProfileError(f"alias {raw_name!r} in {path} is incomplete")
-        aliases[str(raw_name)] = dict(entry)
-    return aliases
+    return payload
+
+
+def _validated_alias_entry(raw_name: str, entry: Any, path: Path) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise DeviceProfileError(f"alias {raw_name!r} in {path} is not an object")
+    required_strings = ("device_name", "class_name", "parameter_name")
+    if any(not isinstance(entry.get(key), str) or not entry.get(key) for key in required_strings):
+        raise DeviceProfileError(f"alias {raw_name!r} in {path} is incomplete")
+    if not isinstance(entry.get("parameter_index"), int):
+        raise DeviceProfileError(f"alias {raw_name!r} in {path} is incomplete")
+    return dict(entry)
 
 
 def save_alias(

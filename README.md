@@ -100,6 +100,7 @@ uv run ableton-cli remix mastering report add --project ./proj/remix_project.jso
 uv run ableton-cli remix mastering plan --project ./proj/remix_project.json
 uv run ableton-cli remix mastering apply --project ./proj/remix_project.json --dry-run
 uv run ableton-cli remix mastering qa --project ./proj/remix_project.json --render ./renders/remix.wav
+uv run ableton-cli mixer audit
 uv run ableton-cli mixer crossfader set -- -0.2
 uv run ableton-cli mixer cue-routing get
 uv run ableton-cli clip create 0 0 --length 4
@@ -140,6 +141,7 @@ uv run ableton-cli set inspect --path ./Song\ Project/Song.als
 uv run ableton-cli set lint --path ./Song\ Project/Song.als
 uv run ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
+uv run ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
 ```
 
 Offline loudness, spectrum, band-share and reference analysis through ffmpeg is not part of
@@ -168,7 +170,15 @@ and `master effect <type>` keeps the typed wrappers.
 (`left`, `right`, `level`) on Live's 0.0-1.0 meter scale, not dB. They take `--samples`
 readings `--interval-ms` apart and report each channel's `peak` and `mean`, plus `is_playing`:
 meters read 0.0 while the transport is stopped.
+`mixer audit` reads every fader, send, solo and mute flag in one round trip and reports findings
+against a unity reference. Live reports faders as normalized 0.0-1.0 values, not dB, so the audit
+compares against `--unity-volume` (default `0.85`, Live's 0 dB fader position) with
+`--tolerance` (default `0.01`) instead of inventing a dB conversion. Findings are
+`MASTER_ABOVE_UNITY`, `TRACK_ABOVE_UNITY`, `SEND_ABOVE_UNITY`, `SOLO_ACTIVE`, `TRACK_MUTED` and
+`RETURN_UNUSED`; the result also carries a per-track table with the resolved `stable_ref`s.
 Device selectors: `--device-index`, `--device-name`, `--selected-device`, `--device-query`, `--device-ref`.
+`mixer audit` dispatches the `mixer_audit` remote command, so an already-installed Remote
+Script must be reinstalled (`install-remote-script --yes`) before the command works.
 Parameter selectors: `--parameter-index`, `--parameter-name`, `--parameter-query`, `--parameter-key`, `--parameter-ref`.
 `device parameters list` reports `value_items` for choice parameters and `step_labels` for
 stepped parameters (Live reports Beat Repeat Grid or Glue Compressor Ratio as non-quantized,
@@ -179,6 +189,13 @@ with `device parameter select`; use `device parameter set-display` for continuou
 A display value Live rejects fails with `INVALID_ARGUMENT`.
 Glue Compressor is not a `compressor` wrapper target: it has no Makeup parameter and uses raw dB
 and stepped values. `effect find` skips it; edit it with `device parameter set-display` / `select`.
+`effect <type> keys` lists the stable parameter keys for the wrapped factory devices.
+EQ Eight exposes `band1..band8` frequency, gain and Q plus `output`, `scale` and
+`adaptive_q`; Reverb, Compressor, Auto Filter, Limiter and Utility expose their
+continuous controls (filter, diffusion, knee, drive, sidechain gain, mono/invert
+toggles, and so on). Every key resolves against parameter names captured from Live 12
+factory devices, and `tests/test_standard_parameter_specs_live12.py` fails if a key
+stops matching.
 `tracks list`, `track info`, synth/effect device discovery, and parameter listings emit `stable_ref` fields so later commands can reuse exact session-local objects.
 
 Complete command coverage:
@@ -527,6 +544,12 @@ and `error.details.mismatches` when a stopped playhead did not move.
 `track routing input|output set` take `--channel` as optional: omit it to keep the channel Live
 selects for the routing type (for example `--type Resampling`, whose only channel is empty).
 
+`clip notes analyze` reads a clip and reports one chord per beat window: the matched symbol,
+root, quality, bass note, confidence, and — when `--key` is given — the roman numeral and
+whether the window leaves the key. Windows whose pitch-class set matches no chord template
+well enough report `"chord": null` rather than a guess. It is read-only and takes the same
+`--start-time` / `--end-time` / `--pitch` filters as the other note transforms.
+
 Clip and arrangement note write/edit commands (`clip notes add`, `clip notes update`,
 `clip notes quantize|humanize|velocity-scale|transpose`, `arrangement clip notes add`, and
 `clip cut-to-drum-rack` trigger clip creation) require the Live 12+ extended note API
@@ -552,6 +575,12 @@ the Remote Script and file access on its own.
   `RelativePathType`. Findings list relative paths and file names, not absolute paths.
 - `set diff --from <a.als> --to <b.als>`: semantic `added` / `removed` / `changed`
   deltas, with tracks matched by their set-local ID.
+- `set tempo set --path <set.als> --out <new.als> --bpm <bpm>`: write the manual tempo.
+  BPM must be inside Live's 20-999 range. A set whose tempo is automated keeps playing
+  the envelope, so the command refuses with `INVALID_ARGUMENT` instead of writing a value
+  that would never be heard; shape the envelope with `set automation write --main
+  --target mixer.tempo` instead. `result` reports `tempo`, the previous effective value
+  (`previous_tempo`, including an envelope default), and `tempo_automated`.
 - `set automation write --path <set.als> --out <new.als> <selector> --target <target>
   --points-json <json>`: write one arrangement automation lane, replacing any lane for
   the same parameter. This is the path for arrangement automation, which the Remote

@@ -44,6 +44,9 @@ Stable action names and CLI mappings for automation wrappers.
 | `get_master_info` | `uv run ableton-cli --output json master info` | Read master track name, volume, and panning. |
 | `get_master_meter` | `uv run ableton-cli --output json master meter get --samples <n> --interval-ms <ms>` | Read the main output meter peak and mean over a sampling window. |
 | `list_master_devices` | `uv run ableton-cli --output json master devices list` | List master track devices and parameters. |
+| `set_set_tempo` | `uv run ableton-cli --output json set tempo set --path <als> --out <new-als> --bpm <bpm>` | Write the manual tempo of an offline Live Set; refuses when the tempo is automated. |
+| `analyze_clip_notes` | `uv run ableton-cli --output json clip notes analyze <track> <clip> [--key <key>] [--window-beats <beats>]` | Read clip notes and report the chord per beat window, with roman numerals when a key is given. |
+| `audit_mixer` | `uv run ableton-cli --output json mixer audit [--unity-volume <value>] [--tolerance <value>]` | Audit fader, send, solo and mute state against the unity reference; returns findings and a per-track table. |
 | `set_mixer_crossfader` | `uv run ableton-cli --output json mixer crossfader set <value>` | Update mixer crossfader position in range -1.0 to 1.0. |
 | `set_mixer_cue_routing` | `uv run ableton-cli --output json mixer cue-routing set <routing>` | Update cue routing using an exact routing name. |
 | `get_track_routing_input` | `uv run ableton-cli --output json track routing input get --track-index <track>` | Read current and available input routing for one track. |

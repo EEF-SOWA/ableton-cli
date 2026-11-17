@@ -110,16 +110,21 @@ def _track(document: LiveSetDocument, index: int, track: ET.Element) -> dict[str
 
 
 def _tracks(document: LiveSetDocument) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    elements = list(require(document, document.live_set, "Tracks", where=""))
-    for track in elements:
-        if track.tag != RETURN_TRACK_TAG and track.tag not in TRACK_TYPES:
-            raise schema_unsupported(document, track.tag, f"unknown track type {track.tag}")
+    elements = _validated_track_elements(document)
     regular = [track for track in elements if track.tag in TRACK_TYPES]
     returns = [track for track in elements if track.tag == RETURN_TRACK_TAG]
     return (
         [_track(document, index, track) for index, track in enumerate(regular)],
         [{"index": index, **_track_base(document, track)} for index, track in enumerate(returns)],
     )
+
+
+def _validated_track_elements(document: LiveSetDocument) -> list[Any]:
+    elements = list(require(document, document.live_set, "Tracks", where=""))
+    for track in elements:
+        if track.tag != RETURN_TRACK_TAG and track.tag not in TRACK_TYPES:
+            raise schema_unsupported(document, track.tag, f"unknown track type {track.tag}")
+    return elements
 
 
 def _locators(document: LiveSetDocument) -> list[dict[str, Any]]:

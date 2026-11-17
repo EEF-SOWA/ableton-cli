@@ -222,23 +222,50 @@ def bass_pattern_notes(
     notes: list[Note] = []
     for bar in range(bar_count):
         pitch = root_pitches[bar % len(root_pitches)]
-        hits = [index for index, symbol in enumerate(steps) if symbol != "."]
-        for position, index in enumerate(hits):
-            next_index = hits[position + 1] if position + 1 < len(hits) else STEPS_PER_BAR
-            span = (next_index - index) * step_beats
-            start = (bar * STEPS_PER_BAR + index) * step_beats
-            notes.append(
-                _humanized(
-                    _note(
-                        pitch=pitch,
-                        start=start,
-                        duration=span * gate,
-                        velocity=velocity if steps[index] == "x" else int(velocity * 0.6),
-                    ),
-                    humanize=humanize,
-                    rng=rng,
-                    step_beats=step_beats,
-                )
+        notes.extend(
+            _bass_bar_notes(
+                steps,
+                bar=bar,
+                pitch=pitch,
+                step_beats=step_beats,
+                gate=gate,
+                velocity=velocity,
+                humanize=humanize,
+                rng=rng,
             )
+        )
     notes.sort(key=lambda note: (note["start_time"], note["pitch"]))
+    return notes
+
+
+def _bass_bar_notes(
+    steps: Sequence[str],
+    *,
+    bar: int,
+    pitch: int,
+    step_beats: float,
+    gate: float,
+    velocity: int,
+    humanize: float,
+    rng: random.Random | None,
+) -> list[Note]:
+    hits = [index for index, symbol in enumerate(steps) if symbol != "."]
+    notes: list[Note] = []
+    for position, index in enumerate(hits):
+        next_index = hits[position + 1] if position + 1 < len(hits) else STEPS_PER_BAR
+        span = (next_index - index) * step_beats
+        start = (bar * STEPS_PER_BAR + index) * step_beats
+        notes.append(
+            _humanized(
+                _note(
+                    pitch=pitch,
+                    start=start,
+                    duration=span * gate,
+                    velocity=velocity if steps[index] == "x" else int(velocity * 0.6),
+                ),
+                humanize=humanize,
+                rng=rng,
+                step_beats=step_beats,
+            )
+        )
     return notes

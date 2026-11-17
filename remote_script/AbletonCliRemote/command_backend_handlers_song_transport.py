@@ -303,6 +303,10 @@ def _handle_master_devices_list(backend: CommandBackend, _args: dict[str, Any]) 
     return backend.master_devices_list()
 
 
+def _handle_mixer_audit(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
+    return backend.mixer_audit()
+
+
 def _handle_mixer_crossfader_get(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
     return backend.mixer_crossfader_get()
 
@@ -428,6 +432,7 @@ SONG_TRANSPORT_HANDLERS: dict[str, Handler] = {
     "master_panning_get": _handle_master_panning_get,
     "master_panning_set": _handle_master_panning_set,
     "master_devices_list": _handle_master_devices_list,
+    "mixer_audit": _handle_mixer_audit,
     "mixer_crossfader_get": _handle_mixer_crossfader_get,
     "mixer_crossfader_set": _handle_mixer_crossfader_set,
     "mixer_cue_volume_get": _handle_mixer_cue_volume_get,

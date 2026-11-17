@@ -131,14 +131,39 @@ def create_group(
     _validate_group_targets(document, regular, unique_indices)
     group_id = max((int(tr.get("Id", "0")) for tr in all_tracks), default=0) + 1
     next_id = _allocate_ids(document)
+    _insert_group_track(
+        document,
+        tracks_el=tracks_el,
+        all_tracks=all_tracks,
+        regular=regular,
+        unique_indices=unique_indices,
+        group_id=group_id,
+        name=cleaned_name,
+        color=color,
+        next_id=next_id,
+    )
+    members = _assign_group_id(document, regular, unique_indices, group_id)
+    require(document, document.live_set, "NextPointeeId", where="").set("Value", str(next_id[0]))
+    return {"group_id": group_id, "name": cleaned_name, "member_tracks": members}
+
+
+def _insert_group_track(
+    document: LiveSetDocument,
+    *,
+    tracks_el: Any,
+    all_tracks: list[Any],
+    regular: list[Any],
+    unique_indices: list[int],
+    group_id: int,
+    name: str,
+    color: int,
+    next_id: Any,
+) -> None:
     group_el = _build_group_track(
         track_id=group_id,
-        name=cleaned_name,
+        name=name,
         color=color,
         send_count=sum(1 for tr in all_tracks if tr.tag == "ReturnTrack"),
         next_id=next_id,
     )
     tracks_el.insert(all_tracks.index(regular[min(unique_indices)]), group_el)
-    members = _assign_group_id(document, regular, unique_indices, group_id)
-    require(document, document.live_set, "NextPointeeId", where="").set("Value", str(next_id[0]))
-    return {"group_id": group_id, "name": cleaned_name, "member_tracks": members}

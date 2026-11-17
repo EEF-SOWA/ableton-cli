@@ -137,6 +137,13 @@ def _handle_get_browser_items(backend: CommandBackend, args: dict[str, Any]) -> 
     return backend.get_browser_items(path, item_type, limit, offset)
 
 
+def _handle_invalidate_browser_cache(
+    backend: CommandBackend, args: dict[str, Any]
+) -> dict[str, Any]:
+    del args
+    return backend.invalidate_browser_cache()
+
+
 def _handle_search_browser_items(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
     query = _non_empty_string("query", args.get("query"))
     path_raw = args.get("path")
@@ -172,6 +179,7 @@ def _handle_load_drum_kit(backend: CommandBackend, args: dict[str, Any]) -> dict
 BROWSER_HANDLERS: dict[str, Handler] = {
     "load_instrument_or_effect": _handle_load_instrument_or_effect,
     "get_browser_tree": _handle_get_browser_tree,
+    "invalidate_browser_cache": _handle_invalidate_browser_cache,
     "get_browser_items_at_path": _handle_get_browser_items_at_path,
     "get_browser_item": _handle_get_browser_item,
     "get_browser_categories": _handle_get_browser_categories,

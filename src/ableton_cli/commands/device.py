@@ -70,17 +70,7 @@ def _alias_parameter_ref(
             hint="Run 'device learn --name <alias>' first, or check the profile file.",
         ) from exc
     listing = get_client(ctx).device_parameters_list(track_ref, device_ref)
-    actual_device = str(listing.get("device_name", ""))
-    actual_class = str(listing.get("class_name", ""))
-    if actual_device != entry["device_name"] or actual_class != entry["class_name"]:
-        raise invalid_argument(
-            message=(
-                f"alias {parameter_alias!r} was learned on "
-                f"{entry['device_name']!r} ({entry['class_name']}), but this device is "
-                f"{actual_device!r} ({actual_class})"
-            ),
-            hint="Re-learn the alias on this device, or pass an explicit parameter selector.",
-        )
+    _require_alias_device(parameter_alias, entry, listing)
     match = next(
         (
             item
@@ -103,6 +93,25 @@ def _alias_parameter_ref(
         parameter_query=None,
         parameter_key=None,
         parameter_ref=None,
+    )
+
+
+def _require_alias_device(
+    parameter_alias: str,
+    entry: dict[str, object],
+    listing: dict[str, object],
+) -> None:
+    actual_device = str(listing.get("device_name", ""))
+    actual_class = str(listing.get("class_name", ""))
+    if actual_device == entry["device_name"] and actual_class == entry["class_name"]:
+        return
+    raise invalid_argument(
+        message=(
+            f"alias {parameter_alias!r} was learned on "
+            f"{entry['device_name']!r} ({entry['class_name']}), but this device is "
+            f"{actual_device!r} ({actual_class})"
+        ),
+        hint="Re-learn the alias on this device, or pass an explicit parameter selector.",
     )
 
 
@@ -917,21 +926,30 @@ def _poll_changed_parameters(
     while time.monotonic() < deadline:
         time.sleep(interval_ms / 1000.0)
         current = client.device_parameters_list(track_ref, device_ref)
-        current_by_index = {int(item["index"]): item for item in current.get("parameters", [])}
-        for previous in baseline.get("parameters", []):
-            index = int(previous["index"])
-            latest = current_by_index.get(index)
-            if latest is None:
-                continue
-            if abs(float(latest["value"]) - float(previous["value"])) > 1e-9:
-                changed[index] = {
-                    "index": index,
-                    "name": str(latest["name"]),
-                    "stable_ref": latest.get("stable_ref"),
-                    "baseline_value": previous["value"],
-                    "value": latest["value"],
-                }
+        changed.update(_changed_parameters(baseline, current))
     return baseline, [changed[index] for index in sorted(changed)]
+
+
+def _changed_parameters(
+    baseline: dict[str, object],
+    current: dict[str, object],
+) -> dict[int, dict[str, object]]:
+    current_by_index = {int(item["index"]): item for item in current.get("parameters", [])}
+    changed: dict[int, dict[str, object]] = {}
+    for previous in baseline.get("parameters", []):
+        index = int(previous["index"])
+        latest = current_by_index.get(index)
+        if latest is None:
+            continue
+        if abs(float(latest["value"]) - float(previous["value"])) > 1e-9:
+            changed[index] = {
+                "index": index,
+                "name": str(latest["name"]),
+                "stable_ref": latest.get("stable_ref"),
+                "baseline_value": previous["value"],
+                "value": latest["value"],
+            }
+    return changed
 
 
 @device_app.command("learn")
@@ -971,14 +989,7 @@ def device_learn(
         command = "device learn"
         if get_runtime(ctx).read_only:
             raise read_only_violation(command)
-        if duration_ms < 1 or interval_ms < 1 or interval_ms > duration_ms:
-            raise invalid_argument(
-                message=(
-                    "duration_ms must be >= 1 and interval_ms must be in "
-                    f"[1, duration_ms], got {duration_ms}/{interval_ms}"
-                ),
-                hint="Use --duration-ms 5000 --interval-ms 200.",
-            )
+        _validate_learn_window(duration_ms, interval_ms)
         resolved_track_ref, resolved_device_ref = _device_target_refs(
             track_index=track_index,
             track_name=track_name,
@@ -1001,46 +1012,7 @@ def device_learn(
             duration_ms=duration_ms,
             interval_ms=interval_ms,
         )
-        if name is not None and not changed:
-            raise AppError(
-                error_code=ErrorCode.INVALID_ARGUMENT,
-                message="no parameter changed during the learn window",
-                hint="Move exactly one parameter in Live while device learn runs.",
-                exit_code=ExitCode.INVALID_ARGUMENT,
-                details={"changed": changed},
-            )
-        if name is None:
-            return {
-                "device_name": baseline.get("device_name"),
-                "class_name": baseline.get("class_name"),
-                "changed": changed,
-                "alias": None,
-                "profile": str(profile_path()),
-            }
-        if len(changed) != 1:
-            raise AppError(
-                error_code=ErrorCode.INVALID_ARGUMENT,
-                message=f"expected exactly one changed parameter, got {len(changed)}",
-                hint="Change one parameter at a time, or rerun without --name to inspect.",
-                exit_code=ExitCode.INVALID_ARGUMENT,
-                details={"changed": changed},
-            )
-        target = changed[0]
-        entry = save_alias(
-            name,
-            device_name=str(baseline.get("device_name", "")),
-            class_name=str(baseline.get("class_name", "")),
-            parameter_name=str(target["name"]),
-            parameter_index=int(target["index"]),
-            force=force,
-        )
-        return {
-            "device_name": baseline.get("device_name"),
-            "class_name": baseline.get("class_name"),
-            "changed": changed,
-            "alias": {"name": name.strip(), **entry},
-            "profile": str(profile_path()),
-        }
+        return _learn_result(baseline, changed, name=name, force=force)
 
     execute_command(
         ctx,
@@ -1054,6 +1026,67 @@ def device_learn(
         },
         action=_run,
     )
+
+
+def _validate_learn_window(duration_ms: int, interval_ms: int) -> None:
+    if duration_ms >= 1 and 1 <= interval_ms <= duration_ms:
+        return
+    raise invalid_argument(
+        message=(
+            "duration_ms must be >= 1 and interval_ms must be in "
+            f"[1, duration_ms], got {duration_ms}/{interval_ms}"
+        ),
+        hint="Use --duration-ms 5000 --interval-ms 200.",
+    )
+
+
+def _learn_result(
+    baseline: dict[str, object],
+    changed: list[dict[str, object]],
+    *,
+    name: str | None,
+    force: bool,
+) -> dict[str, object]:
+    if name is not None and not changed:
+        raise AppError(
+            error_code=ErrorCode.INVALID_ARGUMENT,
+            message="no parameter changed during the learn window",
+            hint="Move exactly one parameter in Live while device learn runs.",
+            exit_code=ExitCode.INVALID_ARGUMENT,
+            details={"changed": changed},
+        )
+    if name is None:
+        return {
+            "device_name": baseline.get("device_name"),
+            "class_name": baseline.get("class_name"),
+            "changed": changed,
+            "alias": None,
+            "profile": str(profile_path()),
+        }
+    if len(changed) != 1:
+        raise AppError(
+            error_code=ErrorCode.INVALID_ARGUMENT,
+            message=f"expected exactly one changed parameter, got {len(changed)}",
+            hint="Change one parameter at a time, or rerun without --name to inspect.",
+            exit_code=ExitCode.INVALID_ARGUMENT,
+            details={"changed": changed},
+        )
+    target = changed[0]
+    entry = save_alias(
+        name,
+        device_name=str(baseline.get("device_name", "")),
+        class_name=str(baseline.get("class_name", "")),
+        parameter_name=str(target["name"]),
+        parameter_index=int(target["index"]),
+        force=force,
+    )
+    return {
+        "device_name": baseline.get("device_name"),
+        "class_name": baseline.get("class_name"),
+        "changed": changed,
+        "alias": {"name": name.strip(), **entry},
+        "profile": str(profile_path()),
+    }
 
 
 device_app.add_typer(parameters_app, name="parameters")

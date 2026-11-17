@@ -52,6 +52,23 @@ def _validate_one_of(schema: dict[str, Any], value: Any, *, path: str) -> bool:
     if not isinstance(raw_options, list) or not raw_options:
         raise RuntimeError("oneOf must be a non-empty list")
 
+    matched_count, last_error = _match_schema_options(raw_options, value, path=path)
+    if matched_count == 1:
+        return True
+    if matched_count > 1:
+        raise ContractValidationError(path=path, message="matches multiple allowed schemas")
+    message = "does not match any allowed schema"
+    if last_error is not None:
+        message = f"{message}: {last_error.path} {last_error.message}"
+    raise ContractValidationError(path=path, message=message)
+
+
+def _match_schema_options(
+    raw_options: list[Any],
+    value: Any,
+    *,
+    path: str,
+) -> tuple[int, ContractValidationError | None]:
     matched_count = 0
     last_error: ContractValidationError | None = None
     for option in raw_options:
@@ -63,15 +80,7 @@ def _validate_one_of(schema: dict[str, Any], value: Any, *, path: str) -> bool:
             last_error = exc
             continue
         matched_count += 1
-
-    if matched_count == 1:
-        return True
-    if matched_count == 0:
-        message = "does not match any allowed schema"
-        if last_error is not None:
-            message = f"{message}: {last_error.path} {last_error.message}"
-        raise ContractValidationError(path=path, message=message)
-    raise ContractValidationError(path=path, message="matches multiple allowed schemas")
+    return matched_count, last_error
 
 
 def validate_value(schema: dict[str, Any], value: Any, *, path: str) -> None:

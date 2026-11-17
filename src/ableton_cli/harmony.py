@@ -447,16 +447,30 @@ def voice_lead(previous: Sequence[int], candidate: Sequence[int]) -> list[int]:
     """
     if not previous or not candidate:
         return list(candidate)
-    options: list[list[int]] = []
-    for octave in (-12, 0, 12):
-        shifted = [pitch + octave for pitch in candidate]
-        for rotation in range(len(shifted)):
-            rotated = sorted(shifted[rotation:] + [pitch + 12 for pitch in shifted[:rotation]])
-            if all(NOTE_PITCH_MIN <= pitch <= NOTE_PITCH_MAX for pitch in rotated):
-                options.append(rotated)
+    options = _voicing_options(candidate)
     if not options:
         return list(candidate)
     return min(options, key=lambda option: (_movement(previous, option), option))
+
+
+def _voicing_options(candidate: Sequence[int]) -> list[list[int]]:
+    options: list[list[int]] = []
+    for octave in (-12, 0, 12):
+        options.extend(_rotations([pitch + octave for pitch in candidate]))
+    return options
+
+
+def _rotations(shifted: Sequence[int]) -> list[list[int]]:
+    rotations: list[list[int]] = []
+    for rotation in range(len(shifted)):
+        rotated = sorted(shifted[rotation:] + [pitch + 12 for pitch in shifted[:rotation]])
+        if _fits_pitch_range(rotated):
+            rotations.append(rotated)
+    return rotations
+
+
+def _fits_pitch_range(pitches: Sequence[int]) -> bool:
+    return all(NOTE_PITCH_MIN <= pitch <= NOTE_PITCH_MAX for pitch in pitches)
 
 
 def progression_notes(
@@ -529,16 +543,20 @@ def _append_chord_hits(
             )
 
 
-def _parse_rhythm_slots(rhythm: str | None) -> tuple[bool, ...]:
-    if rhythm is None:
-        return (True,)
+def _clean_rhythm(rhythm: str) -> str:
     cleaned = "".join(ch for ch in rhythm.strip() if not ch.isspace())
     if not cleaned:
         raise HarmonyError("rhythm must not be empty")
     invalid = [ch for ch in cleaned if ch not in {"x", "X", "~", "."}]
     if invalid:
         raise HarmonyError(f"unsupported rhythm symbol {invalid[0]!r}; use x, ~, or .")
-    slots = [ch in {"x", "X"} for ch in cleaned]
+    return cleaned
+
+
+def _parse_rhythm_slots(rhythm: str | None) -> tuple[bool, ...]:
+    if rhythm is None:
+        return (True,)
+    slots = [ch in {"x", "X"} for ch in _clean_rhythm(rhythm)]
     if not any(slots):
         raise HarmonyError("rhythm must contain at least one hit (x)")
     return tuple(slots)

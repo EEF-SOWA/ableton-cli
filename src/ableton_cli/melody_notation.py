@@ -131,22 +131,36 @@ def _abc_key_accidentals(raw_key: str) -> dict[str, int]:
 
 
 def _split_abc_headers(text: str) -> tuple[float, dict[str, int], str]:
+    headers, body_lines = _partition_abc_lines(text)
     unit_beats = 0.5
     key_acc: dict[str, int] = {}
+    for field, val in headers:
+        if field == "L":
+            unit_beats = _parse_abc_unit_beats(val)
+        if field == "K":
+            key_acc = _abc_key_accidentals(val)
+    return unit_beats, key_acc, " ".join(body_lines)
+
+
+def _partition_abc_lines(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+    headers: list[tuple[str, str]] = []
     body_lines: list[str] = []
     for raw_line in text.splitlines():
         line = raw_line.split("%", 1)[0].strip()
         if not line:
             continue
-        if not (len(line) >= 2 and line[1] == ":" and line[0].isalpha()):
+        header = _abc_header_field(line)
+        if header is None:
             body_lines.append(line)
-            continue
-        field, val = line[0].upper(), line[2:].strip()
-        if field == "L":
-            unit_beats = _parse_abc_unit_beats(val)
-        elif field == "K":
-            key_acc = _abc_key_accidentals(val)
-    return unit_beats, key_acc, " ".join(body_lines)
+        else:
+            headers.append(header)
+    return headers, body_lines
+
+
+def _abc_header_field(line: str) -> tuple[str, str] | None:
+    if not (len(line) >= 2 and line[1] == ":" and line[0].isalpha()):
+        return None
+    return line[0].upper(), line[2:].strip()
 
 
 def _abc_note(

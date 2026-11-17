@@ -46,6 +46,10 @@ BROWSER_SEARCH_SPEC = BrowserCommandSpec(
     command_name="browser search",
     client_method="search_browser_items",
 )
+BROWSER_RESCAN_SPEC = BrowserCommandSpec(
+    command_name="browser rescan",
+    client_method="invalidate_browser_cache",
+)
 BROWSER_LOAD_SPEC = BrowserCommandSpec(
     command_name="browser load",
     client_method="load_instrument_or_effect",
@@ -417,6 +421,12 @@ def browser_load_drum_kit(
         args={"track": track, "rack_uri": rack_uri, "kit_uri": kit_uri, "kit_path": kit_path},
         method_kwargs=_method_kwargs,
     )
+
+
+@browser_app.command("rescan")
+def browser_rescan(ctx: typer.Context) -> None:
+    """Clear the cached browser search index after Live scans new plug-ins."""
+    run_client_command_spec(ctx, spec=BROWSER_RESCAN_SPEC, args={})
 
 
 def register(app: typer.Typer) -> None:

@@ -46,6 +46,23 @@ def _fail(name: str, hint: str, details: dict[str, Any]) -> DoctorCheck:
     return DoctorCheck(name=name, status="FAIL", hint=hint, details=details)
 
 
+def _protocol_version_check(settings: Settings, remote_protocol: Any) -> DoctorCheck:
+    details = {
+        "cli_protocol_version": settings.protocol_version,
+        "remote_protocol_version": remote_protocol,
+    }
+    if remote_protocol != settings.protocol_version:
+        return _fail(
+            "protocol_version",
+            (
+                "Align protocol_version between CLI and Remote Script "
+                "(use --protocol-version or 'ableton-cli config set protocol_version <n>')."
+            ),
+            details,
+        )
+    return _pass("protocol_version", details)
+
+
 def _remote_script_version_check(ping_result: dict[str, Any]) -> DoctorCheck:
     remote_script_version = ping_result.get("remote_script_version")
     version_details = {
@@ -79,31 +96,7 @@ def _remote_checks(settings: Settings, ping_result: dict[str, Any]) -> list[Doct
     )
 
     remote_protocol = ping_result.get("protocol_version")
-    if remote_protocol != settings.protocol_version:
-        checks.append(
-            _fail(
-                "protocol_version",
-                (
-                    "Align protocol_version between CLI and Remote Script "
-                    "(use --protocol-version or 'ableton-cli config set protocol_version <n>')."
-                ),
-                {
-                    "cli_protocol_version": settings.protocol_version,
-                    "remote_protocol_version": remote_protocol,
-                },
-            )
-        )
-    else:
-        checks.append(
-            _pass(
-                "protocol_version",
-                {
-                    "cli_protocol_version": settings.protocol_version,
-                    "remote_protocol_version": remote_protocol,
-                },
-            )
-        )
-
+    checks.append(_protocol_version_check(settings, remote_protocol))
     checks.append(_remote_script_version_check(ping_result))
 
     try:

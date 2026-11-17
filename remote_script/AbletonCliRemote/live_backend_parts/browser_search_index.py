@@ -6,6 +6,12 @@ from typing import Any
 class LiveBackendBrowserSearchIndexMixin:
     _browser_search_index_cache: dict[str, list[dict[str, Any]]]
 
+    def invalidate_browser_cache(self) -> dict[str, Any]:
+        cache = self._ctx._browser_search_index_cache
+        invalidated_keys = len(cache)
+        cache.clear()
+        return {"invalidated_keys": invalidated_keys}
+
     def _flatten_serialized_tree(self, root: dict[str, Any]) -> list[dict[str, Any]]:
         stack = [root]
         items: list[dict[str, Any]] = []

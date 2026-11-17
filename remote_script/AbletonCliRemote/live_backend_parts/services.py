@@ -22,6 +22,7 @@ from .clip_notes import LiveBackendClipNotesMixin
 from .device_control import LiveBackendDeviceControlMixin
 from .devices import LiveBackendDeviceSharedMixin, LiveBackendFamilyDevicesMixin
 from .devices_racks import LiveBackendDeviceRacksMixin
+from .mixer_audit import LiveBackendMixerAuditMixin
 from .scenes_arrangement import LiveBackendScenesArrangementMixin
 from .service import LiveBackendService
 from .song_transport import (
@@ -38,6 +39,7 @@ class SongTransportService(
     LiveBackendSongSessionMixin,
     LiveBackendSongScaleMixin,
     LiveBackendTransportMixerMixin,
+    LiveBackendMixerAuditMixin,
 ):
     """Song/session state, transport, mixer, tracks, returns and master."""
 

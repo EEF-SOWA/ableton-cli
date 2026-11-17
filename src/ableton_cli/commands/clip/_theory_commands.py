@@ -7,6 +7,11 @@ from typing import Annotated, Any
 
 import typer
 
+from ...chord_analysis import (
+    DEFAULT_WINDOW_BEATS,
+    ChordAnalysisError,
+    analyze_notes,
+)
 from ...errors import AppError, ErrorCode, ExitCode
 from ...groove_apply import apply_groove
 from ...music_theory import (
@@ -19,6 +24,7 @@ from ...music_theory import (
     retrograde_notes,
     transpose_in_scale,
 )
+from ...runtime import execute_command
 from .._params import (
     ClipArgument,
     EndTimeFilterOption,
@@ -60,6 +66,7 @@ def register_theory_commands(notes_app: typer.Typer) -> None:
     notes_app.command("ratchet")(clip_notes_ratchet)
     notes_app.command("retrograde")(clip_notes_retrograde)
     notes_app.command("apply-groove")(clip_notes_apply_groove)
+    notes_app.command("analyze")(clip_notes_analyze)
 
 
 def _music_theory_error(exc: MusicTheoryError, *, hint: str) -> AppError:
@@ -543,4 +550,90 @@ def clip_notes_apply_groove(
             "pitch": pitch,
         },
         action=_run,
+    )
+
+
+def clip_notes_analyze(
+    ctx: typer.Context,
+    track: TrackArgument,
+    clip: ClipArgument,
+    key: Annotated[
+        str | None,
+        typer.Option("--key", help="Key for roman numerals, e.g. 'F minor' or 'C'"),
+    ] = None,
+    window_beats: Annotated[
+        float,
+        typer.Option("--window-beats", help="Analysis window length in beats"),
+    ] = DEFAULT_WINDOW_BEATS,
+    start_time: StartTimeFilterOption = None,
+    end_time: EndTimeFilterOption = None,
+    pitch: PitchFilterOption = None,
+) -> None:
+    def _run() -> dict[str, object]:
+        filters = validated_transform_filters(
+            track=track, clip=clip, start_time=start_time, end_time=end_time, pitch=pitch
+        )
+        if window_beats <= 0:
+            raise invalid_argument(
+                message=f"window_beats must be > 0, got {window_beats}",
+                hint="Pass --window-beats with a positive beat length.",
+            )
+        existing = resolve_client(ctx).get_clip_notes(
+            track=track,
+            clip=clip,
+            start_time=filters["start_time"],
+            end_time=filters["end_time"],
+            pitch=filters["pitch"],
+        )
+        try:
+            analysis = analyze_notes(
+                notes_without_ids(existing["notes"]),
+                key=key,
+                window_beats=window_beats,
+            )
+        except ChordAnalysisError as exc:
+            raise invalid_argument(
+                message=str(exc),
+                hint="Pass --window-beats > 0 and --key like 'F minor' or 'C'.",
+            ) from exc
+        return {"track": track, "clip": clip, **analysis}
+
+    execute_command(
+        ctx,
+        command="clip notes analyze",
+        args={
+            "track": track,
+            "clip": clip,
+            "key": key,
+            "window_beats": window_beats,
+            "start_time": start_time,
+            "end_time": end_time,
+            "pitch": pitch,
+        },
+        action=_run,
+        human_formatter=_format_chord_analysis,
+    )
+
+
+def _format_chord_analysis(result: dict[str, object]) -> str:
+    summary = result.get("summary") or {}
+    lines = [
+        "clip notes analyze: {windows} windows, {chords} chords ({distinct})".format(
+            windows=summary.get("window_count", 0),
+            chords=summary.get("chord_count", 0),
+            distinct=", ".join(summary.get("distinct_chords") or []) or "-",
+        )
+    ]
+    lines.extend(_format_window_line(window) for window in result.get("windows") or [])
+    return "\n".join(lines)
+
+
+def _format_window_line(window: dict[str, object]) -> str:
+    chord = window.get("chord") or {}
+    return "  {start:>6.2f}-{end:<6.2f} {symbol:<8} {roman:<8} [{pitches}]".format(
+        start=window.get("start_time", 0.0),
+        end=window.get("end_time", 0.0),
+        symbol=chord.get("symbol") or "-",
+        roman=window.get("roman_numeral") or "",
+        pitches=", ".join(window.get("pitch_names") or []),
     )

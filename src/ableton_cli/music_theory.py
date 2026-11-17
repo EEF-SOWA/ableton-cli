@@ -163,24 +163,32 @@ def arpeggiate(
     result: list[Note] = []
     for chord in _group_into_chords(notes):
         start = chord[0]["start_time"]
-        if mode == "up":
-            ordered = sorted(chord, key=lambda note: note["pitch"])
-        elif mode == "down":
-            ordered = sorted(chord, key=lambda note: note["pitch"], reverse=True)
-        elif mode == "updown":
-            ascending = sorted(chord, key=lambda note: note["pitch"])
-            descending = list(reversed(ascending))[1:-1] if len(ascending) > 2 else []
-            ordered = ascending + descending
-        else:  # random
-            ordered = list(chord)
-            rng.shuffle(ordered)
-
+        ordered = _ordered_chord(chord, mode=mode, rng=rng)
         for step, note in enumerate(ordered):
             new_note = dict(note)
             new_note["start_time"] = start + step * rate_beats
             new_note["duration"] = rate_beats * gate
             result.append(new_note)
     return result
+
+
+def _ordered_chord(
+    chord: Sequence[Note],
+    *,
+    mode: str,
+    rng: random.Random,
+) -> list[Note]:
+    if mode == "up":
+        return sorted(chord, key=lambda note: note["pitch"])
+    if mode == "down":
+        return sorted(chord, key=lambda note: note["pitch"], reverse=True)
+    if mode == "updown":
+        ascending = sorted(chord, key=lambda note: note["pitch"])
+        descending = list(reversed(ascending))[1:-1] if len(ascending) > 2 else []
+        return ascending + descending
+    shuffled = list(chord)
+    rng.shuffle(shuffled)
+    return shuffled
 
 
 def bjorklund(steps: int, pulses: int) -> list[bool]:

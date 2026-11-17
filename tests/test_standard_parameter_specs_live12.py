@@ -86,10 +86,47 @@ def test_standard_effect_key_targets_the_live_12_parameter(
 def test_reverb_keys_describe_the_live_12_input_filter() -> None:
     # Live 12 Reverb has one band-pass input filter (frequency and width),
     # not separate low-cut and high-cut frequencies.
-    assert standard_effect_keys("reverb") == [
+    keys = standard_effect_keys("reverb")
+
+    assert keys[:5] == [
         "decay_time",
         "pre_delay",
         "size",
         "input_filter_freq",
         "input_filter_width",
     ]
+    assert "diffusion" in keys
+    assert "stereo_image" in keys
+    assert "dry_wet" in keys
+
+
+def test_eq8_keys_cover_every_band() -> None:
+    keys = standard_effect_keys("eq8")
+
+    for band in range(1, 9):
+        assert f"band{band}_freq" in keys
+        assert f"band{band}_gain" in keys
+        assert f"band{band}_q" in keys
+
+
+@pytest.mark.parametrize(
+    ("effect_type", "key", "live_name"),
+    [
+        ("eq8", "band5_gain", "5 Gain A"),
+        ("eq8", "band8_freq", "8 Frequency A"),
+        ("reverb", "diffusion", "Diffusion"),
+        ("reverb", "high_shelf_gain", "HiShelf Gain"),
+        ("compressor", "knee", "Knee"),
+        ("utility", "mono", "Mono"),
+        ("auto_filter", "filter_type", "Filter Type"),
+    ],
+)
+def test_extended_effect_keys_resolve_to_captured_live_12_names(
+    effect_type: str, key: str, live_name: str
+) -> None:
+    names = _LIVE_12_NAMES["effects"][effect_type]
+
+    indexes, missing = resolve_standard_effect_key_indexes(names, effect_type)
+
+    assert missing == []
+    assert names[indexes[key]] == live_name
