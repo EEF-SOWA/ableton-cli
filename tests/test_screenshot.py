@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ableton_cli.errors import AppError
-from ableton_cli.screenshot import capture_screenshot
+from ableton_cli.screenshot import WindowInfo, capture_screenshot, find_window
 
 
 class _Completed:
@@ -34,7 +34,7 @@ def test_capture_screenshot_writes_png_and_reports_size(monkeypatch, tmp_path: P
 
     expected_path = tmp_path / "shot.png"
     assert calls == [["screencapture", "-x", str(expected_path)]]
-    assert result == {"path": str(expected_path), "bytes": 9, "region": None}
+    assert result == {"path": str(expected_path), "bytes": 9, "region": None, "window": None}
 
 
 def test_capture_screenshot_passes_region(monkeypatch, tmp_path: Path) -> None:
@@ -86,3 +86,60 @@ def test_screencapture_timeout_is_reported(monkeypatch, tmp_path: Path) -> None:
         capture_screenshot(path=tmp_path / "shot.png")
 
     assert excinfo.value.error_code == "TIMEOUT"
+
+
+WINDOWS = [
+    WindowInfo(owner="Live", title="Set", number=101, x=0, y=38, width=1800, height=1072),
+    WindowInfo(owner="Live", title="Silk", number=202, x=1000, y=200, width=600, height=500),
+    WindowInfo(owner="Dock", title="", number=303, x=0, y=0, width=1800, height=24),
+]
+
+
+def test_find_window_matches_title_case_insensitively() -> None:
+    assert find_window(WINDOWS, "silk") == WINDOWS[1]
+
+
+def test_find_window_prefers_largest_match() -> None:
+    assert find_window(WINDOWS, "live") == WINDOWS[0]
+
+
+def test_find_window_reports_missing_window_with_hint() -> None:
+    with pytest.raises(AppError) as excinfo:
+        find_window(WINDOWS, "Serum")
+
+    assert excinfo.value.error_code == "INVALID_ARGUMENT"
+    assert "wrench" in (excinfo.value.hint or "")
+
+
+def test_capture_window_passes_matched_window_id(monkeypatch, tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    _fake_screencapture(monkeypatch, calls)
+    monkeypatch.setattr("ableton_cli.screenshot.list_onscreen_windows", lambda: WINDOWS)
+
+    result = capture_screenshot(path=tmp_path / "shot.png", window="Silk")
+
+    assert calls[0][:5] == ["screencapture", "-x", "-l", "202", "-o"]
+    assert result["region"] is None
+    assert result["window"] == "Silk"
+
+
+def test_capture_window_and_region_are_exclusive(tmp_path: Path) -> None:
+    with pytest.raises(AppError) as excinfo:
+        capture_screenshot(path=tmp_path / "shot.png", region="0,0,10,10", window="Silk")
+
+    assert excinfo.value.error_code == "INVALID_ARGUMENT"
+
+
+def test_capture_window_without_window_id_is_rejected(monkeypatch, tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    _fake_screencapture(monkeypatch, calls)
+    monkeypatch.setattr(
+        "ableton_cli.screenshot.list_onscreen_windows",
+        lambda: [WindowInfo(owner="Live", title="Silk", number=0, x=0, y=0, width=600, height=500)],
+    )
+
+    with pytest.raises(AppError) as excinfo:
+        capture_screenshot(path=tmp_path / "shot.png", window="Silk")
+
+    assert excinfo.value.error_code == "INVALID_ARGUMENT"
+    assert calls == []

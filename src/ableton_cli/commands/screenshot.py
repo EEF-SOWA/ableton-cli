@@ -21,10 +21,17 @@ def register(app: typer.Typer) -> None:
             str | None,
             typer.Option("--region", help="Capture region as x,y,w,h"),
         ] = None,
+        window: Annotated[
+            str | None,
+            typer.Option(
+                "--window",
+                help="Capture one window whose title or owner contains this text",
+            ),
+        ] = None,
     ) -> None:
         execute_command(
             ctx,
             command="screenshot",
-            args={"path": str(path) if path else None, "region": region},
-            action=lambda: capture_screenshot(path=path, region=region),
+            args={"path": str(path) if path else None, "region": region, "window": window},
+            action=lambda: capture_screenshot(path=path, region=region, window=window),
         )

@@ -42,10 +42,14 @@ To verify that the latest Remote Script is active, run `uv run ableton-cli --out
 ```bash
 uv run ableton-cli screenshot
 uv run ableton-cli screenshot --path ~/Desktop/live.png
+uv run ableton-cli screenshot --window Live --path /tmp/live-window.png
+uv run ableton-cli screenshot --window Serum --path /tmp/serum.png
 uv run ableton-cli screenshot --region 0,0,1440,900 --path /tmp/live-region.png
 ```
 
-Captures the screen with the macOS `screencapture` tool and prints the PNG path and byte size. The terminal app needs Screen Recording permission.
+Captures the screen with the macOS `screencapture` tool and prints the PNG path and byte size. `--window` matches a window title or owner (case-insensitive), picks the largest match, and captures that window alone, so overlapping windows stay out of the image. The terminal app needs Screen Recording permission.
+
+`--window TEXT` captures one on-screen window whose title or owner contains the text. Use it for an open plug-in window, for example `uv run ableton-cli screenshot --window Silk --path /tmp/silk.png`. The window must already be open: open a plug-in window in Live with the wrench icon in the device title bar. The command picks the largest matching window and reports its title in `result.window`. `--window` and `--region` cannot be combined.
 
 ### Song / Session
 

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
 import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .errors import AppError, ErrorCode, ExitCode
 
@@ -29,6 +30,109 @@ def _invalid_argument(message: str, hint: str) -> AppError:
 def default_screenshot_path() -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     return Path(tempfile.gettempdir()) / f"ableton-live-{stamp}.png"
+
+
+class WindowInfo(NamedTuple):
+    owner: str
+    title: str
+    number: int
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+_CF_UTF8 = 0x08000100
+_CF_FLOAT64 = 6
+_CG_ON_SCREEN_ONLY = 1
+_CG_NULL_WINDOW = 0
+
+
+def _core_libs() -> tuple[ctypes.CDLL, ctypes.CDLL]:
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ptr = ctypes.c_void_p
+    cg.CGWindowListCopyWindowInfo.restype = ptr
+    cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    cf.CFArrayGetCount.restype = ctypes.c_long
+    cf.CFArrayGetCount.argtypes = [ptr]
+    cf.CFArrayGetValueAtIndex.restype = ptr
+    cf.CFArrayGetValueAtIndex.argtypes = [ptr, ctypes.c_long]
+    cf.CFDictionaryGetValue.restype = ptr
+    cf.CFDictionaryGetValue.argtypes = [ptr, ptr]
+    cf.CFStringCreateWithCString.restype = ptr
+    cf.CFStringCreateWithCString.argtypes = [ptr, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFStringGetCString.argtypes = [ptr, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFNumberGetValue.restype = ctypes.c_bool
+    cf.CFNumberGetValue.argtypes = [ptr, ctypes.c_int, ctypes.c_void_p]
+    cf.CFRelease.argtypes = [ptr]
+    return cg, cf
+
+
+def _dict_value(cf: ctypes.CDLL, dictionary: int | None, key: str) -> int | None:
+    cf_key = cf.CFStringCreateWithCString(None, key.encode(), _CF_UTF8)
+    try:
+        return cf.CFDictionaryGetValue(dictionary, cf_key)
+    finally:
+        cf.CFRelease(cf_key)
+
+
+def _string(cf: ctypes.CDLL, value: int | None) -> str:
+    if not value:
+        return ""
+    buffer = ctypes.create_string_buffer(4096)
+    if not cf.CFStringGetCString(value, buffer, len(buffer), _CF_UTF8):
+        return ""
+    return buffer.value.decode("utf-8", "replace")
+
+
+def _number(cf: ctypes.CDLL, value: int | None) -> int:
+    if not value:
+        return 0
+    out = ctypes.c_double()
+    cf.CFNumberGetValue(value, _CF_FLOAT64, ctypes.byref(out))
+    return int(out.value)
+
+
+def list_onscreen_windows() -> list[WindowInfo]:
+    cg, cf = _core_libs()
+    array = cg.CGWindowListCopyWindowInfo(_CG_ON_SCREEN_ONLY, _CG_NULL_WINDOW)
+    if not array:
+        return []
+    try:
+        windows: list[WindowInfo] = []
+        for index in range(cf.CFArrayGetCount(array)):
+            info = cf.CFArrayGetValueAtIndex(array, index)
+            bounds = _dict_value(cf, info, "kCGWindowBounds")
+            if not bounds:
+                continue
+            windows.append(
+                WindowInfo(
+                    owner=_string(cf, _dict_value(cf, info, "kCGWindowOwnerName")),
+                    title=_string(cf, _dict_value(cf, info, "kCGWindowName")),
+                    number=_number(cf, _dict_value(cf, info, "kCGWindowNumber")),
+                    x=_number(cf, _dict_value(cf, bounds, "X")),
+                    y=_number(cf, _dict_value(cf, bounds, "Y")),
+                    width=_number(cf, _dict_value(cf, bounds, "Width")),
+                    height=_number(cf, _dict_value(cf, bounds, "Height")),
+                )
+            )
+        return windows
+    finally:
+        cf.CFRelease(array)
+
+
+def find_window(windows: list[WindowInfo], query: str) -> WindowInfo:
+    needle = query.casefold()
+    matches = [w for w in windows if needle in w.title.casefold() or needle in w.owner.casefold()]
+    if not matches:
+        raise _invalid_argument(
+            f"no on-screen window matches {query!r}",
+            "Open the plug-in window in Live with the wrench icon in the device title bar, "
+            "then retry. Screen Recording permission is needed to read window titles.",
+        )
+    return max(matches, key=lambda w: w.width * w.height)
 
 
 def _validated_region(region: str) -> str:
@@ -53,10 +157,17 @@ def _validated_region(region: str) -> str:
     return ",".join(str(value) for value in values)
 
 
-def capture_screenshot(*, path: Path | None = None, region: str | None = None) -> dict[str, Any]:
+def capture_screenshot(
+    *, path: Path | None = None, region: str | None = None, window: str | None = None
+) -> dict[str, Any]:
     target = (path or default_screenshot_path()).expanduser()
     if target.suffix.lower() != ".png":
         target = target.with_suffix(".png")
+    if region is not None and window is not None:
+        raise _invalid_argument(
+            "pass either region or window, not both",
+            "Use --region for a screen rectangle or --window for a window title.",
+        )
     validated_region = _validated_region(region) if region is not None else None
 
     # shortcut: macOS only, add Windows and Linux backends when someone needs them
@@ -68,8 +179,23 @@ def capture_screenshot(*, path: Path | None = None, region: str | None = None) -
             exit_code=ExitCode.EXECUTION_FAILED,
         )
 
+    window_title = None
+    window_number = 0
+    if window is not None:
+        found = find_window(list_onscreen_windows(), window)
+        if not found.number:
+            raise _invalid_argument(
+                f"could not read a window id for {window!r}",
+                "Grant Screen Recording permission, then retry the capture.",
+            )
+        window_number = found.number
+        window_title = found.title or found.owner
+
     command = ["screencapture", "-x"]
-    if validated_region is not None:
+    if window_number:
+        # -l captures that window's own buffer, so overlapping windows stay out of the image.
+        command.extend(["-l", str(window_number), "-o"])
+    elif validated_region is not None:
         command.extend(["-R", validated_region])
     command.append(str(target))
 
@@ -110,4 +236,4 @@ def capture_screenshot(*, path: Path | None = None, region: str | None = None) -
             details={"path": str(target)},
         )
 
-    return {"path": str(target), "bytes": size, "region": validated_region}
+    return {"path": str(target), "bytes": size, "region": validated_region, "window": window_title}
