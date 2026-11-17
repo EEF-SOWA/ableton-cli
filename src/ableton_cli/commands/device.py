@@ -220,6 +220,7 @@ def set_device_parameter(
     parameter_key: ParameterKeyOption = None,
     parameter_ref: ParameterStableRefOption = None,
 ) -> None:
+    """Set a parameter value; --parameter-name alias:<name> reuses a learned alias."""
     resolved_cache: list[tuple[dict[str, object], dict[str, object], dict[str, object]]] = []
 
     def _resolved_refs() -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
@@ -618,7 +619,7 @@ def device_parameter_set_display(
     parameter_key: ParameterKeyOption = None,
     parameter_ref: ParameterStableRefOption = None,
 ) -> None:
-    """Set a parameter in the units Live displays (dB, Hz, ms, %)."""
+    """Set a parameter in display units; --parameter-name alias:<name> reuses a learned alias."""
     _run_device_parameter_command(
         ctx,
         spec=DEVICE_PARAMETER_SET_DISPLAY_SPEC,
