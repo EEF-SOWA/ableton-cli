@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 
+from ..audio_synthesis import AudioSynthesisError, load_audio_spec, render_audio_spec
 from ..remix.analyze import analyze_audio, import_beatgrid, import_sections
 from ..remix.assets import add_asset, list_assets, remove_asset
 from ..remix.manifest import resolve_manifest_path
@@ -12,6 +13,7 @@ from ..remix.stems import list_stems, split_stems
 from ..runtime import execute_command
 from . import _audio_groove_commands, _audio_transient_commands
 from ._params import ProjectOption
+from ._validation import invalid_argument
 
 audio_app = typer.Typer(help="Audio asset and analysis commands", no_args_is_help=True)
 asset_app = typer.Typer(help="Audio asset registry commands", no_args_is_help=True)
@@ -163,6 +165,28 @@ def audio_stems_list(
         command="audio stems list",
         args={"project": str(project)},
         action=lambda: list_stems(project),
+    )
+
+
+@audio_app.command("render")
+def audio_render(
+    ctx: typer.Context,
+    spec: Annotated[Path, typer.Option("--spec", help="Path to JSON or TOML synthesis spec")],
+    out: Annotated[Path, typer.Option("--out", help="Destination WAV file path")],
+    seed: Annotated[int | None, typer.Option("--seed", help="Random seed for noise layers")] = None,
+) -> None:
+    def _run() -> dict[str, object]:
+        try:
+            loaded = load_audio_spec(spec)
+            return render_audio_spec(loaded, out_path=out, seed=seed)
+        except AudioSynthesisError as exc:
+            raise invalid_argument(message=str(exc), hint="Check --spec and --out.") from exc
+
+    execute_command(
+        ctx,
+        command="audio render",
+        args={"spec": str(spec), "out": str(out), "seed": seed},
+        action=_run,
     )
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, TypeVar
@@ -459,6 +460,8 @@ def parse_pattern_notes(
     pattern_length: float,
     velocity: int,
     gate: float = 1.0,
+    cycles: int = 1,
+    seed: int | None = None,
 ) -> list[dict[str, Any]]:
     try:
         node = parse_pattern(pattern)
@@ -473,11 +476,13 @@ def parse_pattern_notes(
             pattern_length=pattern_length,
             default_velocity=velocity,
             gate=gate,
+            cycles=cycles,
+            rng=None if seed is None else random.Random(seed),
         )
     except ValueError as exc:
         raise invalid_argument(
             message=str(exc),
-            hint="Use --pattern-length > 0 and --gate in (0.0, 1.0].",
+            hint="Use --pattern-length > 0, --cycles >= 1, and --gate in (0.0, 1.0].",
         ) from exc
 
 

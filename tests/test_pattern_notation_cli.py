@@ -70,6 +70,39 @@ def test_clip_notes_add_rejects_pattern_and_notes_json_together(
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
 
 
+def test_clip_notes_add_pattern_supports_cycles_and_seed(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import clip
+
+    monkeypatch.setattr(clip, "get_client", lambda ctx: _NotesClientStub())
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "clip",
+            "notes",
+            "add",
+            "0",
+            "0",
+            "--pattern",
+            "<c3 e3>?1.0",
+            "--pattern-length",
+            "8",
+            "--cycles",
+            "2",
+            "--seed",
+            "7",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert [(n["pitch"], n["start_time"]) for n in payload["result"]["notes"]] == [
+        (60, 0.0),
+        (64, 4.0),
+    ]
+
+
 def test_clip_notes_add_rejects_malformed_pattern_with_column_in_message(
     runner, cli_app, monkeypatch
 ) -> None:

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ..music_theory import root_pitch_class
 from ..runtime import execute_command, get_client
+from ..song_build import SongBuildError, compile_song_build_plan, load_song_spec
 from ._client_command_runner import CommandSpec
 from ._client_command_runner import run_client_command as run_client_command_shared
 from ._client_command_runner import run_client_command_spec as run_client_command_spec_shared
@@ -228,6 +230,46 @@ def song_scale_set(
         spec=SONG_SCALE_SET_SPEC,
         args={"root": root, "name": name, "mode": mode},
         method_kwargs=_method_kwargs,
+    )
+
+
+@song_app.command("build")
+def song_build(
+    ctx: typer.Context,
+    spec: Annotated[Path, typer.Argument(help="Path to JSON or TOML song spec")],
+    plan: Annotated[
+        bool, typer.Option("--plan", help="Return compiled diff without applying")
+    ] = False,
+) -> None:
+    def _run() -> dict[str, object]:
+        try:
+            loaded = load_song_spec(spec)
+        except SongBuildError as exc:
+            raise invalid_argument(
+                message=str(exc), hint="Pass a valid JSON or TOML song spec."
+            ) from exc
+        client = get_client(ctx)
+        try:
+            built = compile_song_build_plan(
+                loaded,
+                song_info=client.song_info(),
+                tracks_payload=client.list_tracks(),
+                scenes_payload=client.list_scenes(),
+            )
+        except SongBuildError as exc:
+            raise invalid_argument(
+                message=str(exc), hint="Check tracks, scenes, and clips in spec."
+            ) from exc
+        if plan or built["in_sync"]:
+            return {"spec": str(spec), "applied": False, **built}
+        batch = client.execute_batch(built["steps"])
+        return {"spec": str(spec), "applied": True, **built, "batch": batch}
+
+    execute_command(
+        ctx,
+        command="song build",
+        args={"spec": str(spec), "plan": plan},
+        action=_run,
     )
 
 

@@ -469,6 +469,7 @@ def progression_notes(
     velocity: int = 90,
     gate: float = 0.98,
     start_time: float = 0.0,
+    rhythm: str | None = None,
 ) -> list[Note]:
     """Render ``chords`` as notes-json, one chord per ``beats_per_chord``."""
     if beats_per_chord <= 0:
@@ -479,6 +480,8 @@ def progression_notes(
         raise HarmonyError(
             f"velocity {velocity} is outside [{NOTE_VELOCITY_MIN}, {NOTE_VELOCITY_MAX}]",
         )
+    slots = _parse_rhythm_slots(rhythm)
+    slot_beats = beats_per_chord / len(slots)
 
     notes: list[Note] = []
     previous: list[int] = []
@@ -488,14 +491,54 @@ def progression_notes(
             pitches = voice_lead(previous, pitches)
         previous = pitches
         chord_start = start_time + index * beats_per_chord
+        _append_chord_hits(
+            notes,
+            pitches=pitches,
+            chord_start=chord_start,
+            slot_beats=slot_beats,
+            slots=slots,
+            gate=gate,
+            velocity=velocity,
+        )
+    return notes
+
+
+def _append_chord_hits(
+    notes: list[Note],
+    *,
+    pitches: list[int],
+    chord_start: float,
+    slot_beats: float,
+    slots: tuple[bool, ...],
+    gate: float,
+    velocity: int,
+) -> None:
+    for slot_idx, hit in enumerate(slots):
+        if not hit:
+            continue
+        hit_start = chord_start + slot_idx * slot_beats
         for pitch in pitches:
             notes.append(
                 {
                     "pitch": pitch,
-                    "start_time": round(chord_start, 6),
-                    "duration": round(beats_per_chord * gate, 6),
+                    "start_time": round(hit_start, 6),
+                    "duration": round(slot_beats * gate, 6),
                     "velocity": velocity,
                     "mute": False,
                 }
             )
-    return notes
+
+
+def _parse_rhythm_slots(rhythm: str | None) -> tuple[bool, ...]:
+    if rhythm is None:
+        return (True,)
+    cleaned = "".join(ch for ch in rhythm.strip() if not ch.isspace())
+    if not cleaned:
+        raise HarmonyError("rhythm must not be empty")
+    invalid = [ch for ch in cleaned if ch not in {"x", "X", "~", "."}]
+    if invalid:
+        raise HarmonyError(f"unsupported rhythm symbol {invalid[0]!r}; use x, ~, or .")
+    slots = [ch in {"x", "X"} for ch in cleaned]
+    if not any(slots):
+        raise HarmonyError("rhythm must contain at least one hit (x)")
+    return tuple(slots)

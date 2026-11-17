@@ -1,4 +1,4 @@
-# Mini-notation pattern grammar (v1)
+# Mini-notation pattern grammar (v2)
 
 `--pattern` on `clip notes add` and `arrangement clip create` compiles a small
 Strudel/TidalCycles-inspired mini-notation string into `notes-json`, offline,
@@ -9,9 +9,13 @@ with zero remote round-trips. The compiler lives in
 
 ```
 pattern     = step , { WS , step } ;
-step        = element , [ "*" , int ] ;
-element     = rest | chord | group ;
+step        = element , { modifier } ;
+modifier    = ( "*" , int ) | euclid | chance ;
+euclid      = "(" , int , "," , int , [ "," , int ] , ")" ;
+chance      = "?" , [ float ] ;
+element     = rest | chord | group | alternation ;
 group       = "[" , pattern , "]" ;
+alternation = "<" , pattern , ">" ;
 chord       = note , { "," , note } ;
 note        = pitch , [ "@" , int ] ;
 pitch       = note_name | midi_number ;
@@ -30,13 +34,15 @@ rest        = "~" ;
 - **Rest**: `~`.
 - **Subdivision**: `[a b c]` — the bracketed group occupies one step,
   subdividing it equally; nesting is allowed.
+- **Alternation**: `<a b c>` — rotates across cycles when `--cycles` is > 1.
 - **Repeat**: `x*2` — the preceding element repeated within its slot
   (equivalent to `[x x]`).
+- **Euclidean**: `x(3,8)` or `x(3,8,1)` — distributes `k` pulses over `n`
+  sub-steps with optional rotation.
+- **Chance**: `x?0.5` (or `x?`) — probabilistic inclusion in `[0.0, 1.0]`
+  (pair with `--seed` for reproducible results).
 - **Chord**: `a,b,c` (comma, no spaces) — simultaneous notes sharing the slot.
 - **Per-note velocity**: `c3@90` (falls back to `--velocity`, default `100`).
-
-Nothing else is in scope for v1: no polymeter, no `<>` alternation, no
-euclidean syntax (see `clip notes euclidean` for that).
 
 ## Examples
 

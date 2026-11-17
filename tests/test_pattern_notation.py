@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from ableton_cli.pattern_notation import (
+    Alternation,
+    Chance,
     Chord,
+    Euclidean,
     NoteEvent,
     PatternSyntaxError,
     Repeat,
@@ -209,3 +214,50 @@ def test_compile_rejects_out_of_range_gate() -> None:
     node = parse("c3")
     with pytest.raises(ValueError):
         compile_pattern(node, pattern_length=1.0, gate=1.5)
+
+
+# --- v2 extensions: alternation, euclidean, chance ---------------------------
+
+
+def test_parse_and_compile_alternation_across_cycles() -> None:
+    node = parse("c3 <e3 g3>")
+    assert isinstance(node.steps[1], Alternation)
+
+    events = compile_pattern(node, pattern_length=8.0, cycles=2)
+    assert [(e["pitch"], e["start_time"], e["duration"]) for e in events] == [
+        (60, 0.0, 2.0),
+        (64, 2.0, 2.0),
+        (60, 4.0, 2.0),
+        (67, 6.0, 2.0),
+    ]
+
+
+def test_parse_and_compile_euclidean_with_optional_rotation() -> None:
+    node = parse("36(3,8)")
+    assert node == Sequence((Euclidean(NoteEvent(36), pulses=3, steps=8, rotation=0),))
+
+    events = compile_pattern(node, pattern_length=4.0)
+    assert [e["start_time"] for e in events] == [0.0, 1.5, 3.0]
+    assert all(e["duration"] == 0.5 for e in events)
+
+    rotated = compile_pattern(parse("36(3,8,1)"), pattern_length=4.0)
+    assert [e["start_time"] for e in rotated] == [1.0, 2.5, 3.5]
+
+
+def test_parse_and_compile_chance_is_reproducible_with_seed() -> None:
+    node = parse("c3?0.5 e3?")
+    assert isinstance(node.steps[0], Chance)
+    assert node.steps[0].probability == 0.5
+    assert isinstance(node.steps[1], Chance)
+    assert node.steps[1].probability == 0.5
+
+    first = compile_pattern(node, pattern_length=2.0, cycles=4, rng=random.Random(42))
+    second = compile_pattern(node, pattern_length=2.0, cycles=4, rng=random.Random(42))
+    assert first == second
+    assert 0 < len(first) < 8
+
+
+def test_v2_syntax_errors_report_column() -> None:
+    for bad in ("<c3", "<>", "c3(5,3)", "c3(1,0)", "c3?1.5"):
+        with pytest.raises(PatternSyntaxError):
+            parse(bad)

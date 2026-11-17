@@ -5,24 +5,32 @@ These read set files directly and never contact Live or the Remote Script.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
+from ..envelope_shapes import generate_shape_points
 from ..errors import read_only_violation
 from ..liveset.diff import diff_live_sets
 from ..liveset.document import load_live_set
 from ..liveset.inspect import inspect_live_set
 from ..liveset.lint import lint_live_set, require_no_errors
 from ..liveset.ops.automation import AutomationScope, write_automation
+from ..liveset.ops.groups import create_group
+from ..liveset.ops.locators import replace_locators
 from ..liveset.save import require_new_output, save_live_set
 from ..runtime import execute_command, get_runtime
 from ._validation import invalid_argument, parse_envelope_points_json
 
 set_app = typer.Typer(help="Offline Live Set (.als) file commands", no_args_is_help=True)
 automation_app = typer.Typer(help="Arrangement automation lanes", no_args_is_help=True)
+locators_app = typer.Typer(help="Arrangement locators", no_args_is_help=True)
+group_app = typer.Typer(help="Track group commands", no_args_is_help=True)
 set_app.add_typer(automation_app, name="automation")
+set_app.add_typer(locators_app, name="locators")
+set_app.add_typer(group_app, name="group")
 
 SetPathOption = Annotated[Path, typer.Option("--path", help="Live Set (.als) path")]
 
@@ -135,6 +143,150 @@ def set_automation_write(
             "return_track_index": return_track_index,
             "main": main,
         },
+        action=_run,
+    )
+
+
+def _run_automation_shape(
+    ctx: typer.Context,
+    path: Path,
+    out: Path,
+    target: str,
+    scope: AutomationScope,
+    shape_spec: dict[str, Any],
+) -> dict[str, Any]:
+    if get_runtime(ctx).read_only:
+        raise read_only_violation("set automation shape")
+    shape = str(shape_spec["shape"])
+    try:
+        points = generate_shape_points(
+            shape,
+            from_value=float(shape_spec["from_value"]),
+            to_value=float(shape_spec["to_value"]),
+            start=float(shape_spec["start"]),
+            length=float(shape_spec["length"]),
+            resolution=int(shape_spec["resolution"]),
+            rate=float(shape_spec["rate"]),
+        )
+    except ValueError as exc:
+        raise invalid_argument(
+            message=str(exc),
+            hint="Check --shape, --length, and --resolution.",
+        ) from exc
+    require_new_output(path, out)
+    document = load_live_set(path)
+    summary = write_automation(document, scope, target, points)
+    save_live_set(document, out)
+    return {"path": str(path), "out": str(out), "shape": shape, **summary}
+
+
+@automation_app.command("shape")
+def set_automation_shape(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    target: Annotated[str, typer.Option("--target", help="Automation target")],
+    shape: Annotated[str, typer.Option("--shape", help="ramp|exp|scurve|lfo-sine|lfo-square")],
+    from_value: Annotated[float, typer.Option("--from", help="Starting value")],
+    to_value: Annotated[float, typer.Option("--to", help="Ending value")],
+    start: Annotated[float, typer.Option("--start", help="Start beat")] = 0.0,
+    length: Annotated[float, typer.Option("--length", help="Duration in beats")] = 4.0,
+    resolution: Annotated[int, typer.Option("--resolution", help="Breakpoint count")] = 16,
+    rate: Annotated[float, typer.Option("--rate", help="Cycles over length for LFO shapes")] = 1.0,
+    track_index: Annotated[int | None, typer.Option("--track-index", min=0)] = None,
+    track_name: Annotated[str | None, typer.Option("--track-name")] = None,
+    return_track_index: Annotated[int | None, typer.Option("--return-track-index", min=0)] = None,
+    main: Annotated[bool, typer.Option("--main")] = False,
+) -> None:
+    execute_command(
+        ctx,
+        command="set automation shape",
+        args={"path": str(path), "out": str(out), "target": target, "shape": shape},
+        action=lambda: _run_automation_shape(
+            ctx,
+            path,
+            out,
+            target,
+            _automation_scope(track_index, track_name, return_track_index, main),
+            {
+                "shape": shape,
+                "from_value": from_value,
+                "to_value": to_value,
+                "start": start,
+                "length": length,
+                "resolution": resolution,
+                "rate": rate,
+            },
+        ),
+    )
+
+
+@locators_app.command("replace")
+def set_locators_replace(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    locators_json: Annotated[
+        str, typer.Option("--locators-json", help="JSON array of {time,name}")
+    ],
+) -> None:
+    command = "set locators replace"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        try:
+            locators = json.loads(locators_json)
+        except json.JSONDecodeError as exc:
+            raise invalid_argument(
+                message=f"locators_json must be valid JSON: {exc.msg}",
+                hint="Pass a JSON array.",
+            ) from exc
+        if not isinstance(locators, list):
+            raise invalid_argument(
+                message="locators_json must decode to an array",
+                hint="Pass a JSON array.",
+            )
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = replace_locators(document, locators)
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={"path": str(path), "out": str(out)},
+        action=_run,
+    )
+
+
+@group_app.command("create")
+def set_group_create(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    name: Annotated[str, typer.Option("--name", help="Group track name")],
+    track_index: Annotated[
+        list[int], typer.Option("--track-index", min=0, help="Track indices to group")
+    ],
+    color: Annotated[int, typer.Option("--color", help="Group track color index")] = 0,
+) -> None:
+    command = "set group create"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = create_group(document, track_indices=track_index, name=name, color=color)
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={"path": str(path), "out": str(out), "name": name, "track_index": track_index},
         action=_run,
     )
 

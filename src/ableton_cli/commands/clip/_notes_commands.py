@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from ...midi_import import MidiImportError, parse_midi_file
 from .._params import (
     ClipArgument,
     EndTimeFilterOption,
@@ -40,6 +42,7 @@ def register_notes_commands(notes_app: typer.Typer) -> None:
     notes_app.command("replace")(clip_notes_replace)
     notes_app.command("update")(clip_notes_update)
     notes_app.command("import-browser")(clip_notes_import_browser)
+    notes_app.command("import-midi")(clip_notes_import_midi)
     notes_app.command("quantize")(clip_notes_quantize)
     notes_app.command("humanize")(clip_notes_humanize)
     notes_app.command("velocity-scale")(clip_notes_velocity_scale)
@@ -68,6 +71,14 @@ def clip_notes_add(
         float,
         typer.Option("--gate", help="Sustain fraction of each pattern step, in (0.0, 1.0]"),
     ] = 1.0,
+    cycles: Annotated[
+        int,
+        typer.Option("--cycles", help="Number of cycles to compile across --pattern-length"),
+    ] = 1,
+    seed: Annotated[
+        int | None,
+        typer.Option("--seed", help="Random seed for probabilistic '?' steps in --pattern"),
+    ] = None,
 ) -> None:
     def _run() -> dict[str, object]:
         valid_track, valid_clip = validate_track_and_clip(track=track, clip=clip)
@@ -76,7 +87,12 @@ def clip_notes_add(
         )
         if pattern is not None:
             notes = parse_pattern_notes(
-                pattern, pattern_length=pattern_length, velocity=velocity, gate=gate
+                pattern,
+                pattern_length=pattern_length,
+                velocity=velocity,
+                gate=gate,
+                cycles=cycles,
+                seed=seed,
             )
         else:
             notes = parse_notes_input(notes_json=notes_json, notes_file=notes_file)
@@ -275,6 +291,78 @@ def clip_notes_import_browser(
             "import_groove": import_groove,
         },
         action=_run,
+    )
+
+
+def _run_import_midi(
+    ctx: typer.Context, *, track: int, clip: int, file: Path, midi_track: int | None, mode: str
+) -> dict[str, object]:
+    valid_track, valid_clip = validate_track_and_clip(track=track, clip=clip)
+    valid_mode = require_non_empty_string("mode", mode, hint="Use --mode add or replace.").lower()
+    if valid_mode not in {"add", "replace"}:
+        raise invalid_argument(
+            message=f"mode must be one of add/replace, got {mode!r}",
+            hint="Use --mode add or replace.",
+        )
+    if midi_track is not None and midi_track < 0:
+        raise invalid_argument(
+            message=f"midi_track must be >= 0, got {midi_track}",
+            hint="Use a non-negative 0-based --midi-track index.",
+        )
+    try:
+        parsed = parse_midi_file(file, midi_track=midi_track)
+    except MidiImportError as exc:
+        raise invalid_argument(
+            message=str(exc),
+            hint="Pass a valid PPQ Standard MIDI File (format 0 or 1).",
+        ) from exc
+    notes = parsed["notes"]
+    client = resolve_client(ctx)
+    result = (
+        client.replace_clip_notes(valid_track, valid_clip, notes)
+        if valid_mode == "replace"
+        else client.add_notes_to_clip(valid_track, valid_clip, notes)
+    )
+    return {
+        **result,
+        "imported_count": len(notes),
+        "mode": valid_mode,
+        "midi_format": parsed["format"],
+        "ppq": parsed["ppq"],
+        "midi_track": midi_track,
+    }
+
+
+def clip_notes_import_midi(
+    ctx: typer.Context,
+    track: TrackArgument,
+    clip: ClipArgument,
+    file: Annotated[
+        Path,
+        typer.Option("--file", help="Path to a Standard MIDI File (.mid)"),
+    ],
+    midi_track: Annotated[
+        int | None,
+        typer.Option("--midi-track", help="0-based SMF track index (default: merge all)"),
+    ] = None,
+    mode: Annotated[
+        str,
+        typer.Option("--mode", help="Note import mode: add|replace"),
+    ] = "add",
+) -> None:
+    execute_clip_command(
+        ctx,
+        command="clip notes import-midi",
+        args={
+            "track": track,
+            "clip": clip,
+            "file": str(file),
+            "midi_track": midi_track,
+            "mode": mode,
+        },
+        action=lambda: _run_import_midi(
+            ctx, track=track, clip=clip, file=file, midi_track=midi_track, mode=mode
+        ),
     )
 
 

@@ -2,14 +2,18 @@
 
 A small Strudel/TidalCycles-inspired grammar compiled to notes-json. Pure
 offline compiler: zero imports from client/commands layers, feeds the
-existing ``clip notes add`` / ``arrangement clip create`` notes-json paths.
+existing clip notes add / arrangement clip create notes-json paths.
 
-Grammar (v1, EBNF)::
+Grammar (v2, EBNF)::
 
     pattern     = step , { WS , step } ;
-    step        = element , [ "*" , int ] ;
-    element     = rest | chord | group ;
+    step        = element , { modifier } ;
+    modifier    = ( "*" , int ) | euclid | chance ;
+    euclid      = "(" , int , "," , int , [ "," , int ] , ")" ;
+    chance      = "?" , [ float ] ;
+    element     = rest | chord | group | alternation ;
     group       = "[" , pattern , "]" ;
+    alternation = "<" , pattern , ">" ;
     chord       = note , { "," , note } ;
     note        = pitch , [ "@" , int ] ;
     pitch       = note_name | midi_number ;
@@ -20,14 +24,15 @@ Grammar (v1, EBNF)::
     rest        = "~" ;
 
 Octave convention matches Ableton Live's own display: C3 = MIDI 60.
-Nothing else is in scope for v1: no polymeter, no ``<>`` alternation, no
-euclid syntax (see ``music_theory.euclidean_notes`` for that).
 """
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 from typing import Any
+
+from .music_theory import bjorklund, rotate_pattern
 
 _NOTE_LETTER_PITCH_CLASS: dict[str, int] = {
     "c": 0,
@@ -76,7 +81,26 @@ class Sequence:
     steps: tuple[PatternNode, ...]
 
 
-PatternNode = Rest | NoteEvent | Chord | Repeat | Sequence
+@dataclass(frozen=True, slots=True)
+class Alternation:
+    steps: tuple[PatternNode, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Euclidean:
+    node: PatternNode
+    pulses: int
+    steps: int
+    rotation: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Chance:
+    node: PatternNode
+    probability: float = 0.5
+
+
+PatternNode = Rest | NoteEvent | Chord | Repeat | Sequence | Alternation | Euclidean | Chance
 
 
 class _Parser:
@@ -103,15 +127,77 @@ class _Parser:
         return self._text[self._pos] if self._pos < self._length else None
 
     def _parse_step(self) -> PatternNode:
-        element = self._parse_element()
-        if self._peek() == "*":
+        node = self._parse_element()
+        while (char := self._peek()) in ("*", "(", "?"):
+            node = self._parse_suffix(node, char)
+        return node
+
+    def _parse_suffix(self, node: PatternNode, char: str) -> PatternNode:
+        if char == "*":
+            return self._parse_repeat_suffix(node)
+        if char == "(":
+            return self._parse_euclidean_suffix(node)
+        return self._parse_chance_suffix(node)
+
+    def _parse_repeat_suffix(self, node: PatternNode) -> PatternNode:
+        self._pos += 1
+        column = self._pos + 1
+        count = self._parse_int()
+        if count < 1:
+            raise PatternSyntaxError(f"repeat count must be >= 1, got {count}", column)
+        return Repeat(node, count)
+
+    def _parse_euclidean_suffix(self, node: PatternNode) -> PatternNode:
+        column = self._pos + 1
+        self._pos += 1
+        self._skip_ws()
+        pulses = self._parse_int()
+        self._consume_comma(column)
+        steps = self._parse_int()
+        rotation = 0
+        self._skip_ws()
+        if self._peek() == ",":
             self._pos += 1
-            column = self._pos + 1
-            count = self._parse_int()
-            if count < 1:
-                raise PatternSyntaxError(f"repeat count must be >= 1, got {count}", column)
-            return Repeat(element, count)
-        return element
+            self._skip_ws()
+            rotation = self._parse_int()
+            self._skip_ws()
+        if self._peek() != ")":
+            raise PatternSyntaxError("expected ')' in euclidean modifier", self._pos + 1)
+        self._pos += 1
+        if steps < 1:
+            raise PatternSyntaxError(f"euclidean steps must be >= 1, got {steps}", column)
+        if not (0 <= pulses <= steps):
+            raise PatternSyntaxError(
+                f"euclidean pulses must be in [0, {steps}], got {pulses}", column
+            )
+        return Euclidean(node=node, pulses=pulses, steps=steps, rotation=rotation)
+
+    def _consume_comma(self, column: int) -> None:
+        self._skip_ws()
+        if self._peek() != ",":
+            raise PatternSyntaxError("expected ',' in euclidean modifier", column)
+        self._pos += 1
+        self._skip_ws()
+
+    def _parse_chance_suffix(self, node: PatternNode) -> PatternNode:
+        self._pos += 1
+        column = self._pos + 1
+        start = self._pos
+        while self._pos < self._length and (
+            self._text[self._pos].isdigit() or self._text[self._pos] == "."
+        ):
+            self._pos += 1
+        if self._pos == start:
+            return Chance(node=node, probability=0.5)
+        try:
+            probability = float(self._text[start : self._pos])
+        except ValueError as exc:
+            raise PatternSyntaxError("invalid probability value", column) from exc
+        if not (0.0 <= probability <= 1.0):
+            raise PatternSyntaxError(
+                f"probability must be in [0.0, 1.0], got {probability}", column
+            )
+        return Chance(node=node, probability=probability)
 
     def _parse_element(self) -> PatternNode:
         column = self._pos + 1
@@ -122,25 +208,27 @@ class _Parser:
             self._pos += 1
             return Rest()
         if char == "[":
-            return self._parse_group()
+            return Sequence(self._parse_delimited("]", column, "group"))
+        if char == "<":
+            return Alternation(self._parse_delimited(">", column, "alternation"))
         return self._parse_chord()
 
-    def _parse_group(self) -> Sequence:
-        column = self._pos + 1
-        self._pos += 1  # consume '['
+    def _parse_delimited(self, closing: str, column: int, label: str) -> tuple[PatternNode, ...]:
+        opener = self._text[self._pos]
+        self._pos += 1
         self._skip_ws()
         steps: list[PatternNode] = []
         while True:
             if self._pos >= self._length:
-                raise PatternSyntaxError("unclosed '['", column)
-            if self._text[self._pos] == "]":
+                raise PatternSyntaxError(f"unclosed '{opener}'", column)
+            if self._text[self._pos] == closing:
                 self._pos += 1
                 break
             steps.append(self._parse_step())
             self._skip_ws()
         if not steps:
-            raise PatternSyntaxError("empty group '[]'", column)
-        return Sequence(tuple(steps))
+            raise PatternSyntaxError(f"empty {label} '{opener}{closing}'", column)
+        return tuple(steps)
 
     def _parse_chord(self) -> PatternNode:
         notes = [self._parse_note()]
@@ -217,6 +305,110 @@ def parse(pattern: str) -> Sequence:
     return _Parser(pattern).parse()
 
 
+def _compile_note(
+    node: NoteEvent, *, start: float, length: float, default_velocity: int, gate: float
+) -> list[dict[str, Any]]:
+    velocity = node.velocity if node.velocity is not None else default_velocity
+    return [
+        {
+            "pitch": node.pitch,
+            "start_time": round(start, 6),
+            "duration": round(length * gate, 6),
+            "velocity": velocity,
+            "mute": False,
+        }
+    ]
+
+
+def _compile_euclid(
+    node: Euclidean,
+    *,
+    start: float,
+    length: float,
+    default_velocity: int,
+    gate: float,
+    cycle_index: int,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    hits = rotate_pattern(bjorklund(node.steps, node.pulses), node.rotation)
+    nodes = tuple(node.node if hit else Rest() for hit in hits)
+    return _compile_sequence(
+        nodes,
+        start=start,
+        step_length=length / node.steps,
+        default_velocity=default_velocity,
+        gate=gate,
+        cycle_index=cycle_index,
+        rng=rng,
+    )
+
+
+def _compile_composite(
+    node: PatternNode,
+    *,
+    start: float,
+    length: float,
+    default_velocity: int,
+    gate: float,
+    cycle_index: int,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    if isinstance(node, Chord):
+        return _compile_all(
+            node.notes,
+            start=start,
+            length=length,
+            default_velocity=default_velocity,
+            gate=gate,
+            cycle_index=cycle_index,
+            rng=rng,
+        )
+    if isinstance(node, (Repeat, Sequence)):
+        steps = (node.node,) * node.count if isinstance(node, Repeat) else node.steps
+        return _compile_sequence(
+            steps,
+            start=start,
+            step_length=length / len(steps),
+            default_velocity=default_velocity,
+            gate=gate,
+            cycle_index=cycle_index,
+            rng=rng,
+        )
+    if isinstance(node, Alternation):
+        return _compile_node(
+            node.steps[cycle_index % len(node.steps)],
+            start=start,
+            length=length,
+            default_velocity=default_velocity,
+            gate=gate,
+            cycle_index=cycle_index,
+            rng=rng,
+        )
+    if isinstance(node, Euclidean):
+        return _compile_euclid(
+            node,
+            start=start,
+            length=length,
+            default_velocity=default_velocity,
+            gate=gate,
+            cycle_index=cycle_index,
+            rng=rng,
+        )
+    if isinstance(node, Chance):
+        if rng.random() >= node.probability:
+            return []
+        return _compile_node(
+            node.node,
+            start=start,
+            length=length,
+            default_velocity=default_velocity,
+            gate=gate,
+            cycle_index=cycle_index,
+            rng=rng,
+        )
+    raise TypeError(f"Unknown pattern node: {node!r}")
+
+
 def _compile_node(
     node: PatternNode,
     *,
@@ -224,58 +416,76 @@ def _compile_node(
     length: float,
     default_velocity: int,
     gate: float,
+    cycle_index: int,
+    rng: random.Random,
 ) -> list[dict[str, Any]]:
     if isinstance(node, Rest):
         return []
     if isinstance(node, NoteEvent):
-        velocity = node.velocity if node.velocity is not None else default_velocity
-        return [
-            {
-                "pitch": node.pitch,
-                "start_time": round(start, 6),
-                "duration": round(length * gate, 6),
-                "velocity": velocity,
-                "mute": False,
-            }
-        ]
-    if isinstance(node, Chord):
-        events: list[dict[str, Any]] = []
-        for note in node.notes:
-            events.extend(
-                _compile_node(
-                    note, start=start, length=length, default_velocity=default_velocity, gate=gate
-                )
+        return _compile_note(
+            node, start=start, length=length, default_velocity=default_velocity, gate=gate
+        )
+    return _compile_composite(
+        node,
+        start=start,
+        length=length,
+        default_velocity=default_velocity,
+        gate=gate,
+        cycle_index=cycle_index,
+        rng=rng,
+    )
+
+
+def _compile_all(
+    nodes: tuple[PatternNode, ...],
+    *,
+    start: float,
+    length: float,
+    default_velocity: int,
+    gate: float,
+    cycle_index: int,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for note in nodes:
+        events.extend(
+            _compile_node(
+                note,
+                start=start,
+                length=length,
+                default_velocity=default_velocity,
+                gate=gate,
+                cycle_index=cycle_index,
+                rng=rng,
             )
-        return events
-    if isinstance(node, Repeat):
-        step_length = length / node.count
-        events = []
-        for index in range(node.count):
-            events.extend(
-                _compile_node(
-                    node.node,
-                    start=start + index * step_length,
-                    length=step_length,
-                    default_velocity=default_velocity,
-                    gate=gate,
-                )
+        )
+    return events
+
+
+def _compile_sequence(
+    steps: tuple[PatternNode, ...],
+    *,
+    start: float,
+    step_length: float,
+    default_velocity: int,
+    gate: float,
+    cycle_index: int,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for index, step in enumerate(steps):
+        events.extend(
+            _compile_node(
+                step,
+                start=start + index * step_length,
+                length=step_length,
+                default_velocity=default_velocity,
+                gate=gate,
+                cycle_index=cycle_index,
+                rng=rng,
             )
-        return events
-    if isinstance(node, Sequence):
-        step_length = length / len(node.steps)
-        events = []
-        for index, step in enumerate(node.steps):
-            events.extend(
-                _compile_node(
-                    step,
-                    start=start + index * step_length,
-                    length=step_length,
-                    default_velocity=default_velocity,
-                    gate=gate,
-                )
-            )
-        return events
-    raise TypeError(f"Unknown pattern node: {node!r}")  # pragma: no cover - exhaustive above
+        )
+    return events
 
 
 def compile_pattern(
@@ -284,13 +494,29 @@ def compile_pattern(
     pattern_length: float = 4.0,
     default_velocity: int = 100,
     gate: float = 1.0,
+    cycles: int = 1,
+    rng: random.Random | None = None,
 ) -> list[dict[str, Any]]:
     if pattern_length <= 0:
         raise ValueError("pattern_length must be > 0")
     if not (0.0 < gate <= 1.0):
         raise ValueError("gate must be in (0.0, 1.0]")
-    events = _compile_node(
-        node, start=0.0, length=pattern_length, default_velocity=default_velocity, gate=gate
-    )
+    if cycles < 1:
+        raise ValueError("cycles must be >= 1")
+    active_rng = random.Random() if rng is None else rng
+    cycle_length = pattern_length / cycles
+    events: list[dict[str, Any]] = []
+    for cycle_index in range(cycles):
+        events.extend(
+            _compile_node(
+                node,
+                start=cycle_index * cycle_length,
+                length=cycle_length,
+                default_velocity=default_velocity,
+                gate=gate,
+                cycle_index=cycle_index,
+                rng=active_rng,
+            )
+        )
     events.sort(key=lambda event: (event["start_time"], event["pitch"]))
     return events

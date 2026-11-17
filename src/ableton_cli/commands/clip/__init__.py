@@ -10,6 +10,7 @@ from ...warp_conform import conform_session_clip_warp
 from .._client_command_runner import run_client_command_spec as run_client_command_spec_shared
 from ._active_commands import register_active_commands
 from ._clip_root_commands import register_clip_root_commands
+from ._composition_commands import register_composition_commands
 from ._envelope_commands import register_envelope_commands
 from ._groove_commands import register_groove_commands
 from ._name_commands import register_name_commands
@@ -19,6 +20,8 @@ from ._theory_commands import register_theory_commands
 
 clip_app = typer.Typer(help="Clip commands", no_args_is_help=True)
 notes_app = typer.Typer(help="Clip note commands", no_args_is_help=True)
+chords_app = typer.Typer(help="Clip chord progression commands", no_args_is_help=True)
+melody_app = typer.Typer(help="Clip melody notation commands", no_args_is_help=True)
 envelope_app = typer.Typer(help="Clip automation envelope commands", no_args_is_help=True)
 name_app = typer.Typer(help="Clip naming commands", no_args_is_help=True)
 active_app = typer.Typer(help="Clip active-state commands", no_args_is_help=True)
@@ -49,6 +52,7 @@ def run_client_command_spec(ctx: typer.Context, **kwargs: object) -> None:
 
 register_notes_commands(notes_app)
 register_theory_commands(notes_app)
+register_composition_commands(chords_app, melody_app)
 register_envelope_commands(envelope_app)
 register_name_commands(name_app)
 register_active_commands(active_app)
@@ -115,6 +119,8 @@ def clip_warp_conform(
 
 
 clip_app.add_typer(notes_app, name="notes")
+clip_app.add_typer(chords_app, name="chords")
+clip_app.add_typer(melody_app, name="melody")
 clip_app.add_typer(envelope_app, name="envelope")
 clip_app.add_typer(name_app, name="name")
 clip_app.add_typer(active_app, name="active")

@@ -54,6 +54,7 @@ versions (Live exposes no save/export to scripts); save and export from Live its
 ```bash
 uv run ableton-cli song scale get
 uv run ableton-cli song scale set --root A --name Minor --mode
+uv run ableton-cli song build ./song.toml --plan
 uv run ableton-cli session info
 uv run ableton-cli session snapshot
 uv run ableton-cli session diff --from ./snapshot-before.json --to ./snapshot-after.json
@@ -158,6 +159,7 @@ uv run ableton-cli remix mastering apply --project ./proj/remix_project.json --d
 uv run ableton-cli remix mastering apply --project ./proj/remix_project.json --yes
 uv run ableton-cli remix mastering qa --project ./proj/remix_project.json --render ./renders/remix.wav --strict
 uv run ableton-cli audio stems list --project ./proj/remix_project.json
+uv run ableton-cli audio render --spec ./kick.toml --out /tmp/kick.wav --seed 42
 uv run ableton-cli remix qa --project ./proj/remix_project.json --include-mastering --render ./renders/remix.wav
 uv run ableton-cli remix export-plan --project ./proj/remix_project.json --target /abs/out/remix.wav
 ```
@@ -197,6 +199,9 @@ uv run ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-sends.als --track-name Keys --target send.0 --points-json '[{"time":0,"value":0.1},{"time":32,"value":0.6}]'
 uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-tempo.als --main --target mixer.tempo --points-json '[{"time":0,"value":120},{"time":128,"value":132}]'
+uv run ableton-cli set automation shape --path ./Song\ Project/Song.als --out ./Song\ Project/Song-curve.als --main --target mixer.tempo --shape scurve --from 120 --to 132 --start 0 --length 32 --resolution 8
+uv run ableton-cli set locators replace --path ./Song\ Project/Song.als --out ./Song\ Project/Song-loc.als --locators-json '[{"time":0,"name":"Intro"},{"time":32,"name":"Drop"}]'
+uv run ableton-cli set group create --path ./Song\ Project/Song.als --out ./Song\ Project/Song-grp.als --name Drums --track-index 0 --track-index 1
 ```
 
 `set` commands read `.als` files directly and never contact Live. They accept Live 12
@@ -326,6 +331,9 @@ uv run ableton-cli clip notes clear 0 0 --start-time 0.0 --end-time 1.0
 uv run ableton-cli clip notes replace 0 0 --notes-json '[{"pitch":65,"start_time":0.25,"duration":0.5,"velocity":100,"mute":false}]' --start-time 0.0 --end-time 1.0
 uv run ableton-cli clip notes update 0 0 --notes-json '[{"note_id":3,"velocity":90,"probability":0.75}]'
 uv run ableton-cli clip notes import-browser 0 1 sounds/Bass\ Loop.alc --mode replace --import-length --import-groove
+uv run ableton-cli clip notes import-midi 0 0 --file ./riff.mid --mode replace
+uv run ableton-cli clip chords set 0 0 --key "A minor" --progression "i | VI | III | VII" --voicing close --rhythm "x~x~"
+uv run ableton-cli clip melody set 0 0 --notation compact --text "c3:8 e3:8 g3:4. r:8 c4:4"
 uv run ableton-cli clip notes quantize 0 0 --grid 1/16 --strength 0.8 --start-time 0.0 --end-time 4.0
 uv run ableton-cli clip notes humanize 0 0 --timing 0.05 --velocity 5
 uv run ableton-cli clip notes velocity-scale 0 0 --scale 1.1 --offset -3
