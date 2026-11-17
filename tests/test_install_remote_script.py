@@ -88,3 +88,23 @@ def test_install_remote_script_dry_run_does_not_create_backup_dir(
 
     assert Path(result["backup"]).parent == user_library / REMOTE_SCRIPT_BACKUP_DIR_NAME
     assert not (user_library / REMOTE_SCRIPT_BACKUP_DIR_NAME).exists()
+
+
+def test_install_remote_script_preserves_existing_remote_config(
+    monkeypatch, tmp_path: Path
+) -> None:
+    source_root = tmp_path / "source" / REMOTE_SCRIPT_DIR_NAME
+    source_root.mkdir(parents=True)
+    (source_root / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+
+    target_root = tmp_path / "ableton" / "Remote Scripts"
+    installed = target_root / REMOTE_SCRIPT_DIR_NAME
+    installed.mkdir(parents=True)
+    (installed / "remote_config.json").write_text('{"port": 8766}\n', encoding="utf-8")
+
+    monkeypatch.setattr("ableton_cli.installer.remote_script_source_dir", lambda: source_root)
+    platform_paths = _PlatformPathsStub(candidates=[target_root])
+
+    install_remote_script(dry_run=False, yes=True, platform_paths=platform_paths)
+
+    assert (installed / "remote_config.json").read_text(encoding="utf-8") == '{"port": 8766}\n'

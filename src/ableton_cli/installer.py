@@ -12,6 +12,7 @@ from .errors import AppError, ErrorCode, ExitCode
 from .platform_paths import PlatformPaths
 
 REMOTE_SCRIPT_DIR_NAME = "AbletonCliRemote"
+REMOTE_SCRIPT_CONFIG_FILENAME = "remote_config.json"
 # Sibling of "Remote Scripts": Live imports every folder inside "Remote Scripts" as a
 # control surface, so backups placed there fail to import on every launch.
 REMOTE_SCRIPT_BACKUP_DIR_NAME = "Remote Script Backups"
@@ -101,6 +102,11 @@ def install_remote_script(
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(target), str(backup_path))
             shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            # The source ships no config, so an update would reset the port and token.
+            if backup_path is not None:
+                carried_config = backup_path / REMOTE_SCRIPT_CONFIG_FILENAME
+                if carried_config.exists():
+                    shutil.copyfile(carried_config, target / REMOTE_SCRIPT_CONFIG_FILENAME)
 
         targets.append(str(target))
 
