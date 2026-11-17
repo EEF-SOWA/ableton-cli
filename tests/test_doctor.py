@@ -207,3 +207,58 @@ def test_doctor_passes_when_running_remote_script_matches_cli(monkeypatch) -> No
     checks = _run_doctor_with_ping(monkeypatch, _ping_payload(__version__))
 
     assert checks["remote_script_version"]["status"] == "PASS"
+
+
+def _install_fake_remote_script(
+    tmp_path: Path, *, init_source: str = "x = 1\n"
+) -> tuple[Path, Path]:
+    source = tmp_path / "source" / "AbletonCliRemote"
+    source.mkdir(parents=True)
+    (source / "__init__.py").write_text(init_source, encoding="utf-8")
+    installed_root = tmp_path / "Remote Scripts"
+    installed = installed_root / "AbletonCliRemote"
+    installed.mkdir(parents=True)
+    (installed / "__init__.py").write_text(init_source, encoding="utf-8")
+    return source, installed_root
+
+
+def _run_freshness_check(monkeypatch, source: Path, installed_root: Path) -> dict[str, object]:
+    monkeypatch.setattr("ableton_cli.doctor.remote_script_source_dir", lambda: source)
+    monkeypatch.setattr("ableton_cli.doctor.AbletonClient", lambda settings: _ClientStub())
+    result = run_doctor(
+        Settings(
+            host="127.0.0.1",
+            port=8765,
+            timeout_ms=15000,
+            log_level="INFO",
+            log_file=None,
+            protocol_version=3,
+            config_path="/tmp/not-found.toml",
+        ),
+        platform_paths=_PlatformPathsStub(candidates=[str(installed_root)]),
+        plugin_health=PluginHealth(enabled=True),
+    )
+    return {item["name"]: item for item in result["checks"]}
+
+
+def test_doctor_passes_when_installed_remote_script_matches_package(
+    monkeypatch, tmp_path: Path
+) -> None:
+    source, installed_root = _install_fake_remote_script(tmp_path)
+
+    check = _run_freshness_check(monkeypatch, source, installed_root)["remote_script_up_to_date"]
+
+    assert check["status"] == "PASS"
+
+
+def test_doctor_warns_when_installed_remote_script_is_stale(monkeypatch, tmp_path: Path) -> None:
+    source, installed_root = _install_fake_remote_script(tmp_path)
+    (source / "new_module.py").write_text("y = 2\n", encoding="utf-8")
+    (installed_root / "AbletonCliRemote" / "__init__.py").write_text("x = 0\n", encoding="utf-8")
+
+    check = _run_freshness_check(monkeypatch, source, installed_root)["remote_script_up_to_date"]
+
+    assert check["status"] == "WARN"
+    assert "install-remote-script --yes" in (check["hint"] or "")
+    assert check["details"]["stale_paths"][0]["missing"] == ["new_module.py"]
+    assert check["details"]["stale_paths"][0]["changed"] == ["__init__.py"]

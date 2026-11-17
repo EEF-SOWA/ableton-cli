@@ -13,7 +13,11 @@ from .capabilities import (
 from .client.ableton_client import AbletonClient
 from .config import Settings
 from .errors import AppError
-from .installer import REMOTE_SCRIPT_DIR_NAME
+from .installer import (
+    REMOTE_SCRIPT_CONFIG_FILENAME,
+    REMOTE_SCRIPT_DIR_NAME,
+    remote_script_source_dir,
+)
 from .platform_paths import PlatformPaths
 from .plugins.status import PluginHealth
 
@@ -79,6 +83,64 @@ def _remote_script_version_check(ping_result: dict[str, Any]) -> DoctorCheck:
             version_details,
         )
     return _pass("remote_script_version", version_details)
+
+
+def _remote_script_snapshot(root: Path) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for path in root.rglob("*"):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        if path.suffix == ".pyc" or path.name == REMOTE_SCRIPT_CONFIG_FILENAME:
+            continue
+        files[str(path.relative_to(root))] = path.read_bytes()
+    return files
+
+
+def _remote_script_freshness_check(installed_paths: list[str]) -> DoctorCheck:
+    if not installed_paths:
+        return _warn(
+            "remote_script_up_to_date",
+            "Freshness check skipped because Remote Script files were not found.",
+            {},
+        )
+
+    source = remote_script_source_dir()
+    if not source.exists():
+        return _warn(
+            "remote_script_up_to_date",
+            "Packaged Remote Script source was not found; freshness check skipped.",
+            {"installed_paths": installed_paths},
+        )
+
+    packaged = _remote_script_snapshot(source)
+    stale: list[dict[str, Any]] = []
+    for installed_path in installed_paths:
+        installed = _remote_script_snapshot(Path(installed_path))
+        differences = {
+            "changed": sorted(
+                name
+                for name in packaged.keys() & installed.keys()
+                if packaged[name] != installed[name]
+            ),
+            "missing": sorted(packaged.keys() - installed.keys()),
+            "extra": sorted(installed.keys() - packaged.keys()),
+        }
+        if any(differences.values()):
+            stale.append({"path": installed_path, **differences})
+
+    if stale:
+        return _warn(
+            "remote_script_up_to_date",
+            (
+                "Installed Remote Script differs from the packaged one. "
+                "Run 'ableton-cli install-remote-script --yes' and restart Ableton Live."
+            ),
+            {"stale_paths": stale},
+        )
+    return _pass(
+        "remote_script_up_to_date",
+        {"checked_paths": installed_paths, "file_count": len(packaged)},
+    )
 
 
 def _remote_checks(settings: Settings, ping_result: dict[str, Any]) -> list[DoctorCheck]:
@@ -274,6 +336,8 @@ def run_doctor(
                 {},
             )
         )
+
+    checks.append(_remote_script_freshness_check(installed_paths))
 
     checks.append(_plugins_check(plugin_health))
 
