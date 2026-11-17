@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from ...audio_analysis.groove import extract_groove
+from ...midi_export import MidiExportError, export_midi
 from ...midi_import import MidiImportError, parse_midi_file
 from .._params import (
     ClipArgument,
@@ -27,6 +30,7 @@ from .._validation import (
 )
 from ._shared import (
     execute_clip_command,
+    notes_without_ids,
     require_float_in_range,
     require_int_in_range,
     resolve_client,
@@ -43,6 +47,10 @@ def register_notes_commands(notes_app: typer.Typer) -> None:
     notes_app.command("update")(clip_notes_update)
     notes_app.command("import-browser")(clip_notes_import_browser)
     notes_app.command("import-midi")(clip_notes_import_midi)
+    notes_app.command("export-midi")(clip_notes_export_midi)
+    groove_app = typer.Typer(help="Clip groove profile commands", no_args_is_help=True)
+    groove_app.command("extract")(clip_notes_groove_extract)
+    notes_app.add_typer(groove_app, name="groove")
     notes_app.command("quantize")(clip_notes_quantize)
     notes_app.command("humanize")(clip_notes_humanize)
     notes_app.command("velocity-scale")(clip_notes_velocity_scale)
@@ -363,6 +371,99 @@ def clip_notes_import_midi(
         action=lambda: _run_import_midi(
             ctx, track=track, clip=clip, file=file, midi_track=midi_track, mode=mode
         ),
+    )
+
+
+def clip_notes_export_midi(
+    ctx: typer.Context,
+    track: TrackArgument,
+    clip: ClipArgument,
+    out: Annotated[
+        Path,
+        typer.Option("--out", help="Destination Standard MIDI File (.mid)"),
+    ],
+    bpm: Annotated[
+        float | None,
+        typer.Option("--bpm", help="Tempo meta event; defaults to the Set tempo"),
+    ] = None,
+) -> None:
+    def _run() -> dict[str, object]:
+        valid_track, valid_clip = validate_track_and_clip(track=track, clip=clip)
+        client = resolve_client(ctx)
+        notes = client.get_clip_notes(
+            track=valid_track,
+            clip=valid_clip,
+            start_time=None,
+            end_time=None,
+            pitch=None,
+        )["notes"]
+        tempo = float(bpm) if bpm is not None else float(client.song_info()["tempo"])
+        try:
+            return export_midi(notes_without_ids(notes), out_path=out, bpm=tempo)
+        except MidiExportError as exc:
+            raise invalid_argument(
+                message=str(exc),
+                hint="Export a clip with at least one note and a valid --out path.",
+            ) from exc
+
+    execute_clip_command(
+        ctx,
+        command="clip notes export-midi",
+        args={"track": track, "clip": clip, "out": str(out), "bpm": bpm},
+        action=_run,
+    )
+
+
+def clip_notes_groove_extract(
+    ctx: typer.Context,
+    track: TrackArgument,
+    clip: ClipArgument,
+    grid: Annotated[
+        str,
+        typer.Option("--grid", help="Groove grid: 1/8, 1/16, 1/8T, or 1/16T"),
+    ] = "1/16",
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Write the groove profile JSON to this path"),
+    ] = None,
+) -> None:
+    def _run() -> dict[str, object]:
+        valid_track, valid_clip = validate_track_and_clip(track=track, clip=clip)
+        notes = resolve_client(ctx).get_clip_notes(
+            track=valid_track,
+            clip=valid_clip,
+            start_time=None,
+            end_time=None,
+            pitch=None,
+        )["notes"]
+        if not notes:
+            raise invalid_argument(
+                message="clip has no notes to extract a groove from",
+                hint="Pick a clip that contains MIDI notes.",
+            )
+        transients = [
+            (
+                float(note["start_time"]),
+                max(0.0, min(1.0, int(note["velocity"]) / 127.0)),
+            )
+            for note in notes
+        ]
+        try:
+            profile = extract_groove(transients, grid=grid)
+        except ValueError as exc:
+            raise invalid_argument(
+                message=str(exc),
+                hint="Use a grid that divides the bar, e.g. --grid 1/16.",
+            ) from exc
+        if out is not None:
+            out.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+        return {"path": str(out) if out is not None else None, **profile}
+
+    execute_clip_command(
+        ctx,
+        command="clip notes groove extract",
+        args={"track": track, "clip": clip, "grid": grid, "out": str(out) if out else None},
+        action=_run,
     )
 
 

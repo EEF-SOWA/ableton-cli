@@ -49,6 +49,8 @@ def extract_groove(
     slots_per_bar = round(beats_per_bar / grid_beats)
     if slots_per_bar < 1:
         raise ValueError("grid must divide beats_per_bar into at least one slot")
+    if abs(slots_per_bar * grid_beats - beats_per_bar) > 1e-9:
+        raise ValueError(f"grid {grid!r} does not divide {beats_per_bar:g} beats evenly")
 
     offsets_by_slot: dict[int, list[float]] = {index: [] for index in range(slots_per_bar)}
     velocities_by_slot: dict[int, list[float]] = {index: [] for index in range(slots_per_bar)}

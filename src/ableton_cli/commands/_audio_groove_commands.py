@@ -9,6 +9,7 @@ import typer
 from ..audio_analysis.groove import BEATS_PER_BAR, extract_groove
 from ..audio_analysis.transient import analyze_transients
 from ..runtime import execute_command
+from ._validation import invalid_argument
 
 
 def register(app: typer.Typer) -> None:
@@ -44,7 +45,13 @@ def audio_groove_extract(
         if bars is not None:
             max_beat = bars * BEATS_PER_BAR
             transients = [item for item in transients if item[0] < max_beat]
-        profile = extract_groove(transients, grid=grid)
+        try:
+            profile = extract_groove(transients, grid=grid)
+        except ValueError as exc:
+            raise invalid_argument(
+                message=str(exc),
+                hint="Use a grid that divides the bar, e.g. --grid 1/16.",
+            ) from exc
         if out is not None:
             out.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
         return profile

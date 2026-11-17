@@ -332,6 +332,8 @@ uv run ableton-cli clip notes replace 0 0 --notes-json '[{"pitch":65,"start_time
 uv run ableton-cli clip notes update 0 0 --notes-json '[{"note_id":3,"velocity":90,"probability":0.75}]'
 uv run ableton-cli clip notes import-browser 0 1 sounds/Bass\ Loop.alc --mode replace --import-length --import-groove
 uv run ableton-cli clip notes import-midi 0 0 --file ./riff.mid --mode replace
+uv run ableton-cli clip notes export-midi 0 0 --out /tmp/riff.mid
+uv run ableton-cli clip notes groove extract 0 0 --grid 1/16 --out groove.json
 uv run ableton-cli clip chords set 0 0 --key "A minor" --progression "i | VI | III | VII" --voicing close --rhythm "x~x~"
 uv run ableton-cli clip melody set 0 0 --notation compact --text "c3:8 e3:8 g3:4. r:8 c4:4"
 uv run ableton-cli clip notes quantize 0 0 --grid 1/16 --strength 0.8 --start-time 0.0 --end-time 4.0
