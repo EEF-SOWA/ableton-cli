@@ -16286,6 +16286,7 @@
         "\u2502 --name                      TEXT     Alias to save for the single changed parameter              \u2502",
         "\u2502 --duration-ms               INTEGER  How long to watch for a parameter change [default: 5000]    \u2502",
         "\u2502 --interval-ms               INTEGER  Polling interval while watching [default: 200]              \u2502",
+        "\u2502 --force                              Replace an alias bound to a different parameter             \u2502",
         "\u2502 --help                               Show this message and exit.                                 \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -16707,6 +16708,32 @@
           "type": {
             "class": "IntParamType",
             "name": "integer"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Replace an alias bound to a different parameter",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "force",
+          "nargs": 1,
+          "opts": [
+            "--force"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
           }
         }
       ],
@@ -18537,7 +18564,6 @@
         "\u2502 --parameter-query           TEXT     Unique case-insensitive parameter query                     \u2502",
         "\u2502 --parameter-key             TEXT     Stable synth/effect parameter key                           \u2502",
         "\u2502 --parameter-ref             TEXT     Session-local stable parameter reference                    \u2502",
-        "\u2502 --parameter-alias           TEXT     Alias saved by 'device learn'                               \u2502",
         "\u2502 --help                               Show this message and exit.                                 \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -19032,32 +19058,6 @@
             "class": "StringParamType",
             "name": "text"
           }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Alias saved by 'device learn'",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "parameter_alias",
-          "nargs": 1,
-          "opts": [
-            "--parameter-alias"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "StringParamType",
-            "name": "text"
-          }
         }
       ],
       "path": [
@@ -19100,7 +19100,6 @@
         "\u2502 --parameter-query           TEXT     Unique case-insensitive parameter query                     \u2502",
         "\u2502 --parameter-key             TEXT     Stable synth/effect parameter key                           \u2502",
         "\u2502 --parameter-ref             TEXT     Session-local stable parameter reference                    \u2502",
-        "\u2502 --parameter-alias           TEXT     Alias saved by 'device learn'                               \u2502",
         "\u2502 --help                               Show this message and exit.                                 \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -19586,32 +19585,6 @@
           "nargs": 1,
           "opts": [
             "--parameter-ref"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "StringParamType",
-            "name": "text"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Alias saved by 'device learn'",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "parameter_alias",
-          "nargs": 1,
-          "opts": [
-            "--parameter-alias"
           ],
           "prompt": null,
           "required": false,

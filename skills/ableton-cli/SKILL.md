@@ -296,7 +296,11 @@ uv run ableton-cli master devices list
 uv run ableton-cli device insert Limiter --main
 uv run ableton-cli device parameters list --main --device-name "Glue Compressor"
 uv run ableton-cli device learn --track-index 0 --device-index 0 --name cutoff --duration-ms 5000
-uv run ableton-cli device parameter set 0.4 --track-index 0 --device-index 0 --parameter-alias cutoff
+uv run ableton-cli device parameter set 0.4 --track-index 0 --device-index 0 --parameter-name alias:cutoff
+
+`device learn` refuses to replace an alias bound to a different parameter unless `--force` is
+given. `--parameter-name alias:<name>` fails when the target device is not the one the alias was
+learned on.
 uv run ableton-cli device parameter set-display --main --device-name "Glue Compressor" --parameter-name Threshold -- -10
 uv run ableton-cli device parameter select 4 --main --device-name "Glue Compressor" --parameter-name Ratio
 uv run ableton-cli device move --to-index 0 --main --device-index 2

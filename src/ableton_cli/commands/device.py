@@ -56,7 +56,12 @@ DEVICE_PARAMETER_SET_SPEC = DeviceCommandSpec(
 )
 
 
-def _alias_parameter_ref(parameter_alias: str) -> dict[str, object]:
+def _alias_parameter_ref(
+    ctx: typer.Context,
+    track_ref: dict[str, object],
+    device_ref: dict[str, object],
+    parameter_alias: str,
+) -> dict[str, object]:
     try:
         entry = resolve_alias(parameter_alias)
     except DeviceProfileError as exc:
@@ -64,17 +69,65 @@ def _alias_parameter_ref(parameter_alias: str) -> dict[str, object]:
             message=str(exc),
             hint="Run 'device learn --name <alias>' first, or check the profile file.",
         ) from exc
+    listing = get_client(ctx).device_parameters_list(track_ref, device_ref)
+    actual_device = str(listing.get("device_name", ""))
+    actual_class = str(listing.get("class_name", ""))
+    if actual_device != entry["device_name"] or actual_class != entry["class_name"]:
+        raise invalid_argument(
+            message=(
+                f"alias {parameter_alias!r} was learned on "
+                f"{entry['device_name']!r} ({entry['class_name']}), but this device is "
+                f"{actual_device!r} ({actual_class})"
+            ),
+            hint="Re-learn the alias on this device, or pass an explicit parameter selector.",
+        )
+    match = next(
+        (
+            item
+            for item in listing.get("parameters", [])
+            if str(item.get("name")) == entry["parameter_name"]
+        ),
+        None,
+    )
+    if match is None:
+        raise invalid_argument(
+            message=(
+                f"alias {parameter_alias!r} points to {entry['parameter_name']!r}, "
+                "which this device no longer exposes"
+            ),
+            hint="Re-learn the alias with 'device learn --name ...'.",
+        )
     return build_parameter_ref(
         parameter_index=None,
-        parameter_name=str(entry["parameter_name"]),
+        parameter_name=str(match["name"]),
         parameter_query=None,
         parameter_key=None,
         parameter_ref=None,
     )
 
 
+_PARAMETER_ALIAS_PREFIX = "alias:"
+
+
+def _alias_from_parameter_name(parameter_name: str | None) -> str | None:
+    if parameter_name is None:
+        return None
+    stripped = parameter_name.strip()
+    if not stripped.startswith(_PARAMETER_ALIAS_PREFIX):
+        return None
+    alias = stripped[len(_PARAMETER_ALIAS_PREFIX) :].strip()
+    if not alias:
+        raise invalid_argument(
+            message="alias name must not be empty",
+            hint="Use --parameter-name alias:<name> with a name saved by 'device learn'.",
+        )
+    return alias
+
+
 def _parameter_ref(
-    parameter_alias: str | None,
+    ctx: typer.Context,
+    track_ref: dict[str, object],
+    device_ref: dict[str, object],
     *,
     parameter_index: int | None,
     parameter_name: str | None,
@@ -82,6 +135,7 @@ def _parameter_ref(
     parameter_key: str | None,
     parameter_ref: str | None,
 ) -> dict[str, object]:
+    alias = _alias_from_parameter_name(parameter_name)
     selectors = {
         "parameter_index": parameter_index,
         "parameter_name": parameter_name,
@@ -89,15 +143,20 @@ def _parameter_ref(
         "parameter_key": parameter_key,
         "parameter_ref": parameter_ref,
     }
-    if parameter_alias is None:
+    if alias is None:
         return build_parameter_ref(**selectors)
-    provided = [name for name, value in selectors.items() if value is not None]
+    provided = [
+        name for name, value in selectors.items() if name != "parameter_name" and value is not None
+    ]
     if provided:
         raise invalid_argument(
-            message=f"--parameter-alias cannot be combined with --{provided[0].replace('_', '-')}",
-            hint="Pass either --parameter-alias or one explicit parameter selector.",
+            message=(
+                f"--parameter-name alias:<name> cannot be combined with "
+                f"--{provided[0].replace('_', '-')}"
+            ),
+            hint="Pass only --parameter-name alias:<name> when using an alias.",
         )
-    return _alias_parameter_ref(parameter_alias)
+    return _alias_parameter_ref(ctx, track_ref, device_ref, alias)
 
 
 def run_client_command(
@@ -160,39 +219,41 @@ def set_device_parameter(
     parameter_query: ParameterQueryOption = None,
     parameter_key: ParameterKeyOption = None,
     parameter_ref: ParameterStableRefOption = None,
-    parameter_alias: Annotated[
-        str | None,
-        typer.Option("--parameter-alias", help="Alias saved by 'device learn'"),
-    ] = None,
 ) -> None:
+    resolved_cache: list[tuple[dict[str, object], dict[str, object], dict[str, object]]] = []
+
     def _resolved_refs() -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
-        return (
-            build_device_track_ref(
-                track_index=track_index,
-                track_name=track_name,
-                selected_track=selected_track,
-                track_query=track_query,
-                track_ref=track_ref,
-                return_track_index=return_track_index,
-                return_track_name=return_track_name,
-                main=main,
-            ),
-            build_device_ref(
-                device_index=device_index,
-                device_name=device_name,
-                selected_device=selected_device,
-                device_query=device_query,
-                device_ref=device_ref,
-            ),
-            _parameter_ref(
-                parameter_alias,
-                parameter_index=parameter_index,
-                parameter_name=parameter_name,
-                parameter_query=parameter_query,
-                parameter_key=parameter_key,
-                parameter_ref=parameter_ref,
-            ),
+        if resolved_cache:
+            return resolved_cache[0]
+        resolved_track_ref = build_device_track_ref(
+            track_index=track_index,
+            track_name=track_name,
+            selected_track=selected_track,
+            track_query=track_query,
+            track_ref=track_ref,
+            return_track_index=return_track_index,
+            return_track_name=return_track_name,
+            main=main,
         )
+        resolved_device_ref = build_device_ref(
+            device_index=device_index,
+            device_name=device_name,
+            selected_device=selected_device,
+            device_query=device_query,
+            device_ref=device_ref,
+        )
+        resolved_parameter_ref = _parameter_ref(
+            ctx,
+            resolved_track_ref,
+            resolved_device_ref,
+            parameter_index=parameter_index,
+            parameter_name=parameter_name,
+            parameter_query=parameter_query,
+            parameter_key=parameter_key,
+            parameter_ref=parameter_ref,
+        )
+        resolved_cache.append((resolved_track_ref, resolved_device_ref, resolved_parameter_ref))
+        return resolved_cache[0]
 
     def _method_kwargs() -> dict[str, object]:
         resolved_track_ref, resolved_device_ref, resolved_parameter_ref = _resolved_refs()
@@ -409,15 +470,20 @@ def _run_device_parameter_command(
     extra: dict[str, object],
 ) -> None:
     """Run a command addressed by track+device+parameter selectors."""
+    resolved_cache: list[dict[str, object]] = []
 
     def _resolved() -> dict[str, object]:
+        if resolved_cache:
+            return resolved_cache[0]
         resolved_track_ref, resolved_device_ref = refs()
-        return {
+        payload = {
             "track_ref": resolved_track_ref,
             "device_ref": resolved_device_ref,
-            "parameter_ref": parameter_ref(),
+            "parameter_ref": parameter_ref(resolved_track_ref, resolved_device_ref),
             **extra,
         }
+        resolved_cache.append(payload)
+        return payload
 
     run_client_command_spec(
         ctx,
@@ -510,7 +576,7 @@ def device_parameter_select(
             device_query=device_query,
             device_ref=device_ref,
         ),
-        parameter_ref=lambda: build_parameter_ref(
+        parameter_ref=lambda _track_ref, _device_ref: build_parameter_ref(
             parameter_index=parameter_index,
             parameter_name=parameter_name,
             parameter_query=parameter_query,
@@ -551,10 +617,6 @@ def device_parameter_set_display(
     parameter_query: ParameterQueryOption = None,
     parameter_key: ParameterKeyOption = None,
     parameter_ref: ParameterStableRefOption = None,
-    parameter_alias: Annotated[
-        str | None,
-        typer.Option("--parameter-alias", help="Alias saved by 'device learn'"),
-    ] = None,
 ) -> None:
     """Set a parameter in the units Live displays (dB, Hz, ms, %)."""
     _run_device_parameter_command(
@@ -575,8 +637,10 @@ def device_parameter_set_display(
             device_query=device_query,
             device_ref=device_ref,
         ),
-        parameter_ref=lambda: _parameter_ref(
-            parameter_alias,
+        parameter_ref=lambda track_ref, device_ref: _parameter_ref(
+            ctx,
+            track_ref,
+            device_ref,
             parameter_index=parameter_index,
             parameter_name=parameter_name,
             parameter_query=parameter_query,
@@ -845,6 +909,7 @@ def _poll_changed_parameters(
     duration_ms: int,
     interval_ms: int,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
+    # shortcut: polling misses fast back-and-forth moves, upgrade to MIDI capture if it matters
     baseline = client.device_parameters_list(track_ref, device_ref)
     deadline = time.monotonic() + duration_ms / 1000.0
     changed: dict[int, dict[str, object]] = {}
@@ -896,6 +961,10 @@ def device_learn(
         int,
         typer.Option("--interval-ms", help="Polling interval while watching"),
     ] = 200,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Replace an alias bound to a different parameter"),
+    ] = False,
 ) -> None:
     def _run() -> dict[str, object]:
         command = "device learn"
@@ -962,6 +1031,7 @@ def device_learn(
             class_name=str(baseline.get("class_name", "")),
             parameter_name=str(target["name"]),
             parameter_index=int(target["index"]),
+            force=force,
         )
         return {
             "device_name": baseline.get("device_name"),

@@ -82,6 +82,13 @@ class _SetClient:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
+    def device_parameters_list(self, track_ref: Any, device_ref: Any) -> dict[str, Any]:
+        return {
+            "device_name": "Serum 2",
+            "class_name": "PluginDevice",
+            "parameters": [_parameter(7, "Filter Cutoff", 0.2)],
+        }
+
     def set_device_parameter(
         self, track_ref: Any, device_ref: Any, parameter_ref: Any, value: float
     ) -> dict[str, Any]:
@@ -120,7 +127,7 @@ def test_cli_device_learn_saves_single_changed_parameter(
             "--name",
             "cutoff",
             "--duration-ms",
-            "60",
+            "250",
             "--interval-ms",
             "10",
         ],
@@ -164,7 +171,7 @@ def test_cli_device_learn_requires_name_for_multiple_changes(
             "--device-index",
             "0",
             "--duration-ms",
-            "40",
+            "250",
             "--interval-ms",
             "10",
         ],
@@ -192,7 +199,7 @@ def test_cli_device_learn_requires_name_for_multiple_changes(
             "--name",
             "both",
             "--duration-ms",
-            "40",
+            "250",
             "--interval-ms",
             "10",
         ],
@@ -232,12 +239,84 @@ def test_cli_device_parameter_set_resolves_parameter_alias(
             "0",
             "--device-index",
             "0",
-            "--parameter-alias",
-            "cutoff",
+            "--parameter-name",
+            "alias:cutoff",
         ],
     )
     assert res.exit_code == 0, res.stdout
     assert client.calls[0]["parameter"] == {"mode": "name", "name": "Filter Cutoff"}
+
+
+def test_cli_device_parameter_set_rejects_alias_from_another_device(
+    monkeypatch: pytest.MonkeyPatch, profile_file: Path
+) -> None:
+    save_alias(
+        "cutoff",
+        device_name="Reverb",
+        class_name="PluginDevice",
+        parameter_name="Mix",
+        parameter_index=3,
+    )
+    client = _SetClient()
+    monkeypatch.setattr("ableton_cli.commands.device.get_client", lambda _ctx: client)
+
+    res = runner.invoke(
+        app,
+        [
+            "--output",
+            "json",
+            "device",
+            "parameter",
+            "set",
+            "0.5",
+            "--track-index",
+            "0",
+            "--device-index",
+            "0",
+            "--parameter-name",
+            "alias:cutoff",
+        ],
+    )
+    assert res.exit_code == 2
+    error = json.loads(res.stdout)["error"]
+    assert error["code"] == "INVALID_ARGUMENT"
+    assert "Reverb" in error["message"]
+    assert client.calls == []
+
+
+def test_save_alias_refuses_silent_rebind(profile_file: Path) -> None:
+    save_alias(
+        "mix",
+        device_name="Reverb",
+        class_name="PluginDevice",
+        parameter_name="Mix",
+        parameter_index=3,
+    )
+    with pytest.raises(DeviceProfileError, match="--force"):
+        save_alias(
+            "mix",
+            device_name="Delay",
+            class_name="PluginDevice",
+            parameter_name="Mix",
+            parameter_index=4,
+        )
+    save_alias(
+        "mix",
+        device_name="Delay",
+        class_name="PluginDevice",
+        parameter_name="Mix",
+        parameter_index=4,
+        force=True,
+    )
+    assert resolve_alias("mix")["device_name"] == "Delay"
+
+
+def test_load_aliases_rejects_incomplete_entry(profile_file: Path) -> None:
+    profile_file.write_text(
+        json.dumps({"aliases": {"broken": {"device_name": "Serum 2"}}}), encoding="utf-8"
+    )
+    with pytest.raises(DeviceProfileError, match="incomplete"):
+        load_aliases()
 
 
 def test_cli_device_parameter_set_rejects_alias_with_other_selector(
@@ -266,8 +345,8 @@ def test_cli_device_parameter_set_rejects_alias_with_other_selector(
             "0",
             "--device-index",
             "0",
-            "--parameter-alias",
-            "cutoff",
+            "--parameter-name",
+            "alias:cutoff",
             "--parameter-index",
             "3",
         ],
@@ -310,8 +389,8 @@ def test_cli_device_parameter_set_display_resolves_parameter_alias(
             "0",
             "--device-index",
             "0",
-            "--parameter-alias",
-            "cutoff",
+            "--parameter-name",
+            "alias:cutoff",
         ],
     )
     assert res.exit_code == 0, res.stdout
