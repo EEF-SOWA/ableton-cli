@@ -339,6 +339,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("song scale get", "song_scale_get", _READ),
     _d("song scale set", "song_scale_set", _WRITE),
     _d("song undo", "song_undo", _DESTRUCTIVE),
+    _d("song undo-step", "song_undo_step", _WRITE),
     _d("synth drift keys", "list_standard_synth_keys", _READ),
     _d("synth drift observe", "observe_standard_synth_state", _READ),
     _d("synth drift set", "set_standard_synth_parameter_safe", _WRITE),
@@ -753,6 +754,7 @@ CLIENT_METHOD_SPECS: tuple[ClientMethodSpec, ...] = (
     _m("song_info", (), returns="dict[str, object]"),
     _m("song_new", (), returns="dict[str, object]"),
     _m("song_redo", (), returns="dict[str, object]"),
+    _m("song_undo_step", (_p("action", "str"),), returns="dict[str, object]"),
     _m("song_scale_get", ()),
     _m(
         "song_scale_set",

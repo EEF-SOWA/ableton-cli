@@ -37,6 +37,16 @@ def _handle_song_redo(backend: CommandBackend, _args: dict[str, Any]) -> dict[st
     return backend.song_redo()
 
 
+def _handle_song_undo_step(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    action = args.get("action")
+    if action not in ("begin", "end"):
+        raise _invalid_argument(
+            message=f"action must be 'begin' or 'end', got {action!r}",
+            hint="Begin an undo step before a group of changes and end it after them.",
+        )
+    return backend.song_undo_step(action)
+
+
 def _handle_song_save(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
     path = _non_empty_string("path", args.get("path"))
     return backend.song_save(path)
@@ -412,6 +422,7 @@ SONG_TRANSPORT_HANDLERS: dict[str, Handler] = {
     "song_new": _handle_song_new,
     "song_undo": _handle_song_undo,
     "song_redo": _handle_song_redo,
+    "song_undo_step": _handle_song_undo_step,
     "song_save": _handle_song_save,
     "song_export_audio": _handle_song_export_audio,
     "get_session_info": _handle_get_session_info,

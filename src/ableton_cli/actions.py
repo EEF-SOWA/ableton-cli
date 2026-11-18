@@ -63,6 +63,11 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         capability="Redo the most recently undone Ableton operation when supported by Live API.",
     ),
     StableActionMapping(
+        action="song_undo_step",
+        command="uv run ableton-cli --output json song undo-step <begin|end>",
+        capability="Group the changes made between begin and end into one Live undo step.",
+    ),
+    StableActionMapping(
         action="song_save",
         command="uv run ableton-cli --output json song save --path <als>",
         capability="Save the current Ableton Set to a target path when supported.",

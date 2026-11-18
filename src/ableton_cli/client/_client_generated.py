@@ -594,6 +594,9 @@ class _AbletonClientGeneratedMixin:
     def song_undo(self) -> dict[str, object]:
         return self._call("song_undo")
 
+    def song_undo_step(self, action: str) -> dict[str, object]:
+        return self._call("song_undo_step", {"action": action})
+
     def start_playback(self) -> dict[str, object]:
         return self._call("start_playback")
 

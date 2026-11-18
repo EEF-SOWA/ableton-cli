@@ -38,6 +38,10 @@ SONG_REDO_SPEC = SongCommandSpec(
     command_name="song redo",
     client_method="song_redo",
 )
+SONG_UNDO_STEP_SPEC = SongCommandSpec(
+    command_name="song undo-step",
+    client_method="song_undo_step",
+)
 SONG_CAPTURE_SPEC = SongCommandSpec(
     command_name="song capture",
     client_method="capture_and_insert_scene",
@@ -118,6 +122,19 @@ def song_undo(ctx: typer.Context) -> None:
         ctx,
         spec=SONG_UNDO_SPEC,
         args={},
+    )
+
+
+@song_app.command("undo-step")
+def song_undo_step(
+    ctx: typer.Context,
+    action: Annotated[str, typer.Argument(help="begin or end")],
+) -> None:
+    """Group the changes between begin and end into one Live undo step."""
+    run_client_command_spec(
+        ctx,
+        spec=SONG_UNDO_STEP_SPEC,
+        args={"action": action},
     )
 
 

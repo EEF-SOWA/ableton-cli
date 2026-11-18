@@ -50,6 +50,18 @@ class LiveBackendSongSessionMixin:
         step()
         return True
 
+    def song_undo_step(self, action: str) -> dict[str, Any]:
+        """Opens or closes one undo step, so changes made over several commands undo as one."""
+        song = self._ctx._song()
+        method = getattr(song, f"{action}_undo_step", None)
+        if not callable(method):
+            raise _not_supported_by_live_api(
+                message=f"Song {action}_undo_step is not available in Live API",
+                hint="Use a Live version with Song.begin_undo_step (Live 11.1+).",
+            )
+        method()
+        return {"undo_step": action}
+
     def song_undo(self) -> dict[str, Any]:
         return {"undone": self._history_step("undo")}
 

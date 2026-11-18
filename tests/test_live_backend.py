@@ -2993,9 +2993,13 @@ def test_live_backend_undo_and_redo_use_the_song_history() -> None:
     song.redo = lambda: calls.append("redo")
 
     assert backend.song_undo() == {"undone": True}
+    song.begin_undo_step = lambda: calls.append("begin")
+    song.end_undo_step = lambda: calls.append("end")
+    assert backend.song_undo_step("begin") == {"undo_step": "begin"}
+    backend.song_undo_step("end")
     # nothing to redo: reported, not an error
     assert backend.song_redo() == {"redone": False}
-    assert calls == ["undo"]
+    assert calls == ["undo", "begin", "end"]
 
 
 def test_groove_target_uri_with_slashes_is_not_a_path() -> None:
