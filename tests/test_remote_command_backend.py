@@ -3,7 +3,11 @@ from __future__ import annotations
 import pytest
 
 from ableton_cli.capabilities import required_remote_commands
-from remote_script.AbletonCliRemote.command_backend import CommandError, dispatch_command
+from remote_script.AbletonCliRemote.command_backend import (
+    CommandError,
+    RemoteErrorCode,
+    dispatch_command,
+)
 from remote_script.AbletonCliRemote.command_backend_validators import (
     _parameter_ref,
     _track_ref,
@@ -537,6 +541,15 @@ class _BackendStub:
     def stop_all_clips(self):  # noqa: ANN201
         return {"stopped": True}
 
+    def locators_list(self):  # noqa: ANN201
+        return {"locators": [{"index": 0, "name": "Verse", "time": 0.0}]}
+
+    def locator_add(self, time: float, name: str):  # noqa: ANN201
+        return {"index": 0, "name": name, "time": time}
+
+    def locator_delete(self, index: int):  # noqa: ANN201
+        return {"index": index, "name": "Verse", "time": 0.0, "deleted": True}
+
     def arrangement_record_start(self):  # noqa: ANN201
         return {"recording": True}
 
@@ -1050,6 +1063,35 @@ def test_dispatch_calls_backend_for_tap_tempo_and_metronome() -> None:
     assert dispatch_command(backend, "tap_tempo", {}) == {"tempo": 132.0}
     assert dispatch_command(backend, "metronome_get", {}) == {"enabled": True}
     assert dispatch_command(backend, "metronome_set", {"enabled": False}) == {"enabled": False}
+
+
+def test_dispatch_calls_backend_for_locators() -> None:
+    backend = _BackendStub()
+
+    assert dispatch_command(backend, "locators_list", {})["locators"][0]["name"] == "Verse"
+    assert dispatch_command(backend, "locator_add", {"time": 8, "name": " Chorus "}) == {
+        "index": 0,
+        "name": "Chorus",
+        "time": 8.0,
+    }
+    assert dispatch_command(backend, "locator_delete", {"index": 2})["deleted"] is True
+
+
+@pytest.mark.parametrize(
+    ("command", "args"),
+    (
+        ("locator_add", {"time": -1, "name": "Verse"}),
+        ("locator_add", {"time": 0, "name": "  "}),
+        ("locator_add", {"time": 0}),
+        ("locator_delete", {"index": -1}),
+        ("locator_delete", {"index": "x"}),
+    ),
+)
+def test_dispatch_rejects_invalid_locator_arguments(command: str, args: dict) -> None:
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(_BackendStub(), command, args)
+
+    assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
 
 
 def test_dispatch_calls_backend_for_capture_and_insert_scene() -> None:

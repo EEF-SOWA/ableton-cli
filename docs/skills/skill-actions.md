@@ -22,6 +22,9 @@ Stable action names and CLI mappings for automation wrappers.
 | `transport_rewind` | `uv run ableton-cli --output json transport rewind` | Rewind transport playhead to beat 0. |
 | `arrangement_record_start` | `uv run ableton-cli --output json arrangement record start` | Start arrangement recording when supported by Live API. |
 | `arrangement_record_stop` | `uv run ableton-cli --output json arrangement record stop` | Stop arrangement recording when supported by Live API. |
+| `locators_list` | `uv run ableton-cli --output json arrangement locator list` | List arrangement locators (cue points) sorted by time. |
+| `locator_add` | `uv run ableton-cli --output json arrangement locator add <time> <name>` | Add or rename an arrangement locator at a beat position. |
+| `locator_delete` | `uv run ableton-cli --output json arrangement locator delete <index>` | Delete an arrangement locator by index. |
 | `list_tracks` | `uv run ableton-cli --output json tracks list` | List all tracks and their basic properties. |
 | `create_midi_track` | `uv run ableton-cli --output json tracks create midi [--index <index>]` | Insert a MIDI track at an index or append. |
 | `create_audio_track` | `uv run ableton-cli --output json tracks create audio [--index <index>]` | Insert an audio track at an index or append. |

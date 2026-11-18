@@ -118,6 +118,9 @@ uv run ableton-cli arrangement clip notes get 0 0 --start-time 0.0 --end-time 4.
 uv run ableton-cli arrangement clip notes import-browser 0 0 sounds/Bass\ Loop.alc --mode replace --import-length --import-groove
 uv run ableton-cli arrangement clip delete 0 --start 0 --end 16
 uv run ableton-cli arrangement from-session --scenes "0:24,1:48"
+uv run ableton-cli arrangement locator list
+uv run ableton-cli arrangement locator add 32 Chorus   # renames an existing locator at that beat
+uv run ableton-cli arrangement locator delete 0
 uv run ableton-cli clip fire 0 0
 uv run ableton-cli scenes list
 uv run ableton-cli browser search drift --item-type loadable

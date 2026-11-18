@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from remote_script.AbletonCliRemote.command_backend import CommandError
+from remote_script.AbletonCliRemote.command_backend import CommandError, RemoteErrorCode
 from remote_script.AbletonCliRemote.effect_specs import standard_parameter_alias_map
 from remote_script.AbletonCliRemote.live_backend import LiveBackend
 from remote_script.AbletonCliRemote.live_backend_parts import (
@@ -1204,6 +1204,86 @@ def test_live_backend_transport_and_tempo() -> None:
     assert backend.transport_tempo_set(128.0)["tempo"] == 128.0
     assert backend.transport_tempo_get()["tempo"] == 128.0
     assert backend.stop_playback()["is_playing"] is False
+
+
+class _CuePoint:
+    def __init__(self, time: float, name: str = "") -> None:
+        self.time = time
+        self.name = name
+
+
+def _song_with_cues(*cues: _CuePoint) -> _Song:
+    song = _Song()
+    song.cue_points = list(cues)
+
+    def set_or_delete_cue() -> None:
+        existing = [cue for cue in song.cue_points if cue.time == song.current_song_time]
+        if existing:
+            song.cue_points.remove(existing[0])
+        else:
+            song.cue_points.append(_CuePoint(song.current_song_time))
+
+    song.set_or_delete_cue = set_or_delete_cue
+    return song
+
+
+def _locator_backend(*cues: _CuePoint) -> tuple[LiveBackend, _Song]:
+    surface = _SurfaceStub()
+    song = _song_with_cues(*cues)
+    surface.song = lambda: song
+    return LiveBackend(surface), song
+
+
+def test_live_backend_locator_add_list_sorted_and_restores_playhead() -> None:
+    backend, song = _locator_backend(_CuePoint(16.0, "Chorus"))
+    song.current_song_time = 4.0
+
+    added = backend.locator_add(8.0, "Verse")
+
+    assert added == {"index": 0, "name": "Verse", "time": 8.0}
+    assert song.current_song_time == 4.0
+    assert backend.locators_list()["locators"] == [
+        {"index": 0, "name": "Verse", "time": 8.0},
+        {"index": 1, "name": "Chorus", "time": 16.0},
+    ]
+
+
+def test_live_backend_locator_add_renames_instead_of_toggling_off() -> None:
+    backend, song = _locator_backend(_CuePoint(8.0, "Verse"))
+
+    result = backend.locator_add(8.0, "Drop")
+
+    assert result == {"index": 0, "name": "Drop", "time": 8.0}
+    assert len(song.cue_points) == 1
+
+
+def test_live_backend_locator_delete_removes_and_restores_playhead() -> None:
+    backend, song = _locator_backend(_CuePoint(0.0, "Verse"), _CuePoint(16.0, "Chorus"))
+    song.current_song_time = 4.0
+
+    result = backend.locator_delete(1)
+
+    assert result == {"index": 1, "name": "Chorus", "time": 16.0, "deleted": True}
+    assert [cue.name for cue in song.cue_points] == ["Verse"]
+    assert song.current_song_time == 4.0
+
+
+def test_live_backend_locator_delete_out_of_range_is_explicit() -> None:
+    backend, song = _locator_backend(_CuePoint(0.0, "Verse"))
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.locator_delete(1)
+
+    assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
+    assert "out of range" in exc_info.value.message
+    assert len(song.cue_points) == 1
+
+
+def test_live_backend_locators_not_supported_without_cue_api() -> None:
+    with pytest.raises(CommandError) as exc_info:
+        LiveBackend(_SurfaceStub()).locators_list()
+
+    assert exc_info.value.details["reason"] == "not_supported_by_live_api"
 
 
 def test_live_backend_tap_tempo_metronome_and_capture() -> None:

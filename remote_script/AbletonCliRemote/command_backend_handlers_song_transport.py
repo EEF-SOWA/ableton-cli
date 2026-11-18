@@ -126,6 +126,20 @@ def _handle_capture_and_insert_scene(
     return backend.capture_and_insert_scene()
 
 
+def _handle_locators_list(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
+    return backend.locators_list()
+
+
+def _handle_locator_add(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    time = _non_negative_float("time", args.get("time"))
+    name = _non_empty_string("name", args.get("name"))
+    return backend.locator_add(time, name)
+
+
+def _handle_locator_delete(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    return backend.locator_delete(_track_index("index", args.get("index")))
+
+
 def _handle_transport_position_get(
     backend: CommandBackend,
     _args: dict[str, Any],
@@ -418,6 +432,9 @@ SONG_TRANSPORT_HANDLERS: dict[str, Handler] = {
     "metronome_get": _handle_metronome_get,
     "metronome_set": _handle_metronome_set,
     "capture_and_insert_scene": _handle_capture_and_insert_scene,
+    "locators_list": _handle_locators_list,
+    "locator_add": _handle_locator_add,
+    "locator_delete": _handle_locator_delete,
     "transport_position_get": _handle_transport_position_get,
     "transport_position_set": _handle_transport_position_set,
     "transport_rewind": _handle_transport_rewind,

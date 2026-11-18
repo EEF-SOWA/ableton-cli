@@ -17,12 +17,13 @@ from __future__ import annotations
 #: Changed again for ``tap_tempo``, ``metronome_get``, ``metronome_set`` and
 #: ``capture_and_insert_scene``.
 #: Changed again for ``clip_color_get`` and ``clip_color_set``.
-EXPECTED_COMMAND_SET_HASH = "147c5b5d911259b0574dfdcd7f831d6ec0ea7fe116abf5d00d35c35d5480a0de"
+#: Changed again for ``locators_list``, ``locator_add`` and ``locator_delete``.
+EXPECTED_COMMAND_SET_HASH = "c3b097f6e7e4ab204259cf1d416224971e371b635ee1d4008cc4479623a7a8ba"
 
 #: Size of the remote command set the hash is computed over. Pinned separately
 #: so an accidental add+drop that happens to collide is still caught, and so a
 #: failure message tells you which direction the set moved.
-EXPECTED_REMOTE_COMMAND_COUNT = 183
+EXPECTED_REMOTE_COMMAND_COUNT = 186
 
 
 def test_command_set_hash_is_unchanged() -> None:

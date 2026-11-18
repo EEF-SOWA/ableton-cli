@@ -94,6 +94,21 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         capability="Stop arrangement recording when supported by Live API.",
     ),
     StableActionMapping(
+        action="locators_list",
+        command="uv run ableton-cli --output json arrangement locator list",
+        capability="List arrangement locators (cue points) sorted by time.",
+    ),
+    StableActionMapping(
+        action="locator_add",
+        command="uv run ableton-cli --output json arrangement locator add <time> <name>",
+        capability="Add or rename an arrangement locator at a beat position.",
+    ),
+    StableActionMapping(
+        action="locator_delete",
+        command="uv run ableton-cli --output json arrangement locator delete <index>",
+        capability="Delete an arrangement locator by index.",
+    ),
+    StableActionMapping(
         action="list_tracks",
         command="uv run ableton-cli --output json tracks list",
         capability="List all tracks and their basic properties.",

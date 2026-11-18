@@ -131,6 +131,9 @@ uv run ableton-cli transport rewind
 ### Arrangement
 
 ```bash
+uv run ableton-cli arrangement locator list
+uv run ableton-cli arrangement locator add 32 Chorus
+uv run ableton-cli arrangement locator delete 0
 uv run ableton-cli arrangement record start
 uv run ableton-cli arrangement record stop
 uv run ableton-cli arrangement clip create 0 --start 8 --length 4
@@ -736,6 +739,9 @@ uv run ableton-cli --output json ping
 - `transport_rewind` -> `uv run ableton-cli --output json transport rewind`
 - `arrangement_record_start` -> `uv run ableton-cli --output json arrangement record start`
 - `arrangement_record_stop` -> `uv run ableton-cli --output json arrangement record stop`
+- `locators_list` -> `uv run ableton-cli --output json arrangement locator list`
+- `locator_add` -> `uv run ableton-cli --output json arrangement locator add <time> <name>`
+- `locator_delete` -> `uv run ableton-cli --output json arrangement locator delete <index>`
 - `list_tracks` -> `uv run ableton-cli --output json tracks list`
 - `create_midi_track` -> `uv run ableton-cli --output json tracks create midi [--index <index>]`
 - `create_audio_track` -> `uv run ableton-cli --output json tracks create audio [--index <index>]`

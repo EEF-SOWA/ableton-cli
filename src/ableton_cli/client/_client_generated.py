@@ -360,6 +360,15 @@ class _AbletonClientGeneratedMixin:
             "list_synth_parameters", {"track_ref": track_ref, "device_ref": device_ref}
         )
 
+    def locator_add(self, time: float, name: str) -> dict[str, Any]:
+        return self._call("locator_add", {"time": time, "name": name})
+
+    def locator_delete(self, index: int) -> dict[str, Any]:
+        return self._call("locator_delete", {"index": index})
+
+    def locators_list(self) -> dict[str, Any]:
+        return self._call("locators_list")
+
     def master_devices_list(self) -> dict[str, Any]:
         return self._call("master_devices_list")
 

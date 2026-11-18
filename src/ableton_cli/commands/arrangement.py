@@ -7,6 +7,7 @@ import typer
 from ..runtime import execute_command, get_client
 from ._arrangement_clip_commands import register_commands as register_clip_commands
 from ._arrangement_clip_props_commands import register_commands as register_clip_props_commands
+from ._arrangement_locator_commands import register_commands as register_locator_commands
 from ._arrangement_notes_commands import register_commands as register_notes_commands
 from ._arrangement_record_commands import register_commands as register_record_commands
 from ._arrangement_session_commands import register_commands as register_session_commands
@@ -14,6 +15,7 @@ from ._arrangement_specs import ArrangementCommandSpec
 from ._client_command_runner import run_client_command_spec as run_client_command_spec_shared
 
 arrangement_app = typer.Typer(help="Arrangement commands", no_args_is_help=True)
+locator_app = typer.Typer(help="Arrangement locator (cue point) commands", no_args_is_help=True)
 record_app = typer.Typer(help="Arrangement recording commands", no_args_is_help=True)
 clip_app = typer.Typer(help="Arrangement clip commands", no_args_is_help=True)
 notes_app = typer.Typer(help="Arrangement clip note commands", no_args_is_help=True)
@@ -43,6 +45,7 @@ def run_client_command_spec(
     )
 
 
+register_locator_commands(locator_app, run_client_command_spec=run_client_command_spec)
 register_record_commands(record_app, run_client_command_spec=run_client_command_spec)
 register_clip_commands(clip_app, run_client_command_spec=run_client_command_spec)
 register_clip_props_commands(
@@ -59,6 +62,7 @@ register_notes_commands(notes_app, run_client_command_spec=run_client_command_sp
 register_session_commands(arrangement_app, run_client_command_spec=run_client_command_spec)
 
 
+arrangement_app.add_typer(locator_app, name="locator")
 arrangement_app.add_typer(record_app, name="record")
 clip_app.add_typer(notes_app, name="notes")
 clip_app.add_typer(props_app, name="props")

@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..command_backend import CommandError, RemoteErrorCode
 from ..command_backend_validators import _is_absolute_filesystem_path
 from .base import _invalid_argument, _not_supported_by_live_api
 
@@ -339,6 +340,74 @@ class LiveBackendScenesArrangementMixin:
             ),
             details=details,
         )
+
+    def _cue_points(self) -> list[Any]:
+        song = self._ctx._song()
+        if not hasattr(song, "cue_points") or not callable(
+            getattr(song, "set_or_delete_cue", None)
+        ):
+            raise _not_supported_by_live_api(
+                message="Locator (cue point) API is not available in Live API",
+                hint="Use a Live version exposing song.cue_points and set_or_delete_cue.",
+            )
+        return sorted(song.cue_points, key=lambda cue: float(cue.time))
+
+    @staticmethod
+    def _cue_at(cues: list[Any], time: float) -> Any | None:
+        return next((cue for cue in cues if abs(float(cue.time) - time) < 1e-6), None)
+
+    def _toggle_cue_at(self, time: float) -> None:
+        # Live only toggles a cue at the playhead, so park it there and restore it after.
+        song = self._ctx._song()
+        previous = song.current_song_time
+        try:
+            song.current_song_time = time
+            song.set_or_delete_cue()
+        finally:
+            song.current_song_time = previous
+
+    def locators_list(self) -> dict[str, Any]:
+        return {
+            "locators": [
+                {"index": index, "name": str(cue.name), "time": float(cue.time)}
+                for index, cue in enumerate(self._cue_points())
+            ]
+        }
+
+    def locator_add(self, time: float, name: str) -> dict[str, Any]:
+        cue = self._cue_at(self._cue_points(), time)
+        if cue is None:
+            self._toggle_cue_at(time)
+            cues = self._cue_points()
+            cue = self._cue_at(cues, time)
+            if cue is None:
+                raise CommandError(
+                    code=RemoteErrorCode.INTERNAL_ERROR,
+                    message=f"Live did not create a locator at beat {time}",
+                    hint="Check that the arrangement is available, then retry.",
+                )
+        cue.name = name
+        index = self._cue_points().index(cue)
+        return {"index": index, "name": str(cue.name), "time": float(cue.time)}
+
+    def locator_delete(self, index: int) -> dict[str, Any]:
+        cues = self._cue_points()
+        if index < 0 or index >= len(cues):
+            raise _invalid_argument(
+                message=f"locator out of range: {index}",
+                hint="Use a valid locator index from 'arrangement locator list'.",
+                details={"index": index, "locator_count": len(cues)},
+            )
+        cue = cues[index]
+        name, time = str(cue.name), float(cue.time)
+        self._toggle_cue_at(time)
+        if self._cue_at(self._cue_points(), time) is not None:
+            raise CommandError(
+                code=RemoteErrorCode.INTERNAL_ERROR,
+                message=f"Live did not delete the locator at beat {time}",
+                hint="Retry, or delete the locator in Live.",
+            )
+        return {"index": index, "name": name, "time": time, "deleted": True}
 
     def arrangement_clip_list(self, track: int | None) -> dict[str, Any]:
         if track is None:
