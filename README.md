@@ -31,6 +31,8 @@ ableton-cli live-dialog status      # doctor reports a blocking Live dialog too 
 ableton-cli doctor
 ```
 
+`--restart-live` asks Live to quit, waits `--restart-grace-seconds`, then force-kills Live and relaunches it. A quit request that fails or times out (Live is stuck on a dialog or an unsaved Set) counts as ignored, so the force-kill still happens. A force-kill discards unsaved changes, and the result then carries a `note` that Live may show a crash-recovery dialog (answered automatically, see `live-dialog recover`).
+
 Release tags and prebuilt artifacts are published on this repository's GitHub
 Releases page. To work from source instead, follow Quick Setup below.
 

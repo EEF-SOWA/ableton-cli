@@ -55,6 +55,7 @@ def test_restart_live_force_kills_after_grace_period() -> None:
 
     assert ["kill", "-9", "123"] in cmds
     assert result["force_killed"] is True
+    assert "crash-recovery" in result["note"]
     assert quit_sent["done"] is True
 
 
@@ -87,3 +88,35 @@ def test_restart_live_recovers_after_launch_when_asked() -> None:
 
     assert order == ["launch", "recover"]
     assert result["recovered"] is True
+
+
+def test_restart_live_force_kills_when_the_quit_request_times_out() -> None:
+    from ableton_cli.errors import AppError, ErrorCode, ExitCode
+
+    cmds: list[list[str]] = []
+
+    def run(cmd: list[str]) -> None:
+        cmds.append(cmd)
+        if cmd[0] == "osascript":
+            raise AppError(
+                error_code=ErrorCode.INTERNAL_ERROR,
+                message="timed out",
+                hint="",
+                exit_code=ExitCode.EXECUTION_FAILED,
+            )
+
+    result = restart_live(
+        app="Live",
+        grace_seconds=0.0,
+        pgrep=lambda _name: [123],
+        run=run,
+        sleep=lambda _s: None,
+        launch=lambda name: cmds.append(["open", "-a", name]),
+    )
+
+    assert cmds == [
+        ["osascript", "-e", 'tell application "Live" to quit'],
+        ["kill", "-9", "123"],
+        ["open", "-a", "Live"],
+    ]
+    assert result["force_killed"] is True

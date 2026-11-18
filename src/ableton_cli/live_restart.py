@@ -2,7 +2,8 @@
 
 Live loads Remote Scripts at launch, so installing a new version while Live runs
 does nothing until a restart. Live is asked to quit normally first; only when it
-is still running after the grace period is it force-killed. A force-kill can
+is still running after the grace period is it force-killed. A quit request that fails or
+times out (Live is stuck on a dialog) counts as ignored. A force-kill can
 trigger Live's session-recovery dialog on the next launch, so callers must opt in.
 """
 
@@ -34,7 +35,12 @@ def _run(cmd: list[str]) -> None:
 def _quit(app: str, pgrep: Callable[[str], list[int]], run: Callable[[list[str]], None]) -> None:
     if not pgrep(app):
         return
-    run(["osascript", "-e", f'tell application "{app}" to quit'])
+    try:
+        run(["osascript", "-e", f'tell application "{app}" to quit'])
+    except AppError:
+        # Live blocked on a dialog (Settings, save prompt) times the quit out; treat it as
+        # "Live ignored the quit" and let the grace period and force-kill take over.
+        pass
 
 
 def _force_kill(pids: list[int], run: Callable[[list[str]], None]) -> None:
@@ -80,6 +86,10 @@ def restart_live(
         sleep(1.0)
     launch(app)
     result: dict[str, Any] = {"app": app, "grace_seconds": grace_seconds, "force_killed": forced}
+    if forced:
+        result["note"] = (
+            "Live ignored the quit and was force-killed; it may show a crash-recovery dialog."
+        )
     if recover_dialog is not None:
         # A force-kill makes Live ask to recover; answer it or Live never loads the Remote Script.
         result["recovered"] = recover_dialog()
