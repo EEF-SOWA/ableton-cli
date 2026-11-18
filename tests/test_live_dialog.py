@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ableton_cli.live_dialog import (
     LiveDialog,
     click_recover,
@@ -31,7 +33,8 @@ def test_non_recovery_dialog_is_not_recovery() -> None:
     assert not LiveDialog("Save changes?", ("No", "Yes")).is_recovery
 
 
-def test_click_recover_clicks_yes_only_for_recovery_dialog() -> None:
+def test_click_recover_clicks_yes_only_for_recovery_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
     scripts: list[str] = []
 
     def osascript(script: str) -> str:
@@ -42,7 +45,8 @@ def test_click_recover_clicks_yes_only_for_recovery_dialog() -> None:
     assert 'description is "Yes"' in scripts[-1]
 
 
-def test_click_recover_leaves_other_dialogs_alone() -> None:
+def test_click_recover_leaves_other_dialogs_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
     scripts: list[str] = []
 
     def osascript(script: str) -> str:
@@ -70,3 +74,13 @@ def test_wait_and_recover_polls_until_the_dialog_appears() -> None:
 
 def test_wait_and_recover_gives_up_after_the_wait() -> None:
     assert wait_and_recover(2, click=lambda: False, sleep=lambda _s: None) is False
+
+
+def test_read_live_dialog_skips_osascript_off_macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "linux")
+
+    def osascript(_script: str) -> str:
+        raise AssertionError("osascript must not run off macOS")
+
+    assert read_live_dialog(osascript) is None
+    assert click_recover(osascript) is False
