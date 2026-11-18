@@ -1501,6 +1501,46 @@ def test_live_backend_browser_uri_lookup_accepts_stringable_uri_objects() -> Non
     assert load["loaded"] is True
 
 
+def test_live_backend_load_keeps_the_set_tempo() -> None:
+    surface = _SurfaceStub()
+    surface.application().browser.instruments.children[0].uri = "inst:synth"
+    backend = LiveBackend(surface)
+    assert (
+        backend.load_instrument_or_effect(0, uri="inst:synth", path=None)["tempo_restored"] is False
+    )
+
+    browser = surface.application().browser
+    load_item = browser.load_item
+
+    def load_and_change_tempo(item: object) -> None:
+        load_item(item)
+        surface.song().tempo = 75.0
+
+    browser.load_item = load_and_change_tempo
+    assert (
+        backend.load_instrument_or_effect(0, uri="inst:synth", path=None)["tempo_restored"] is True
+    )
+    assert surface.song().tempo == 120.0
+
+
+def test_live_backend_load_restores_the_tempo_when_it_fails() -> None:
+    surface = _SurfaceStub()
+    surface.application().browser.instruments.children[0].uri = "inst:synth"
+    backend = LiveBackend(surface)
+    browser = surface.application().browser
+    load_item = browser.load_item
+
+    def load_then_fail(item: object) -> None:
+        load_item(item)
+        surface.song().tempo = 75.0
+        raise RuntimeError("load blew up")
+
+    browser.load_item = load_then_fail
+    with pytest.raises(RuntimeError):
+        backend.load_instrument_or_effect(0, uri="inst:synth", path=None)
+    assert surface.song().tempo == 120.0
+
+
 def test_live_backend_browser_uri_lookup_normalizes_percent_encoding() -> None:
     surface = _SurfaceStub()
     surface.application().browser.instruments.children[0].uri = "query:Synths#Drift%20Lead"

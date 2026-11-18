@@ -843,6 +843,7 @@ class LiveBackendBrowserLoadMixin:
             )
 
         song = self._ctx._song()
+        tempo_before = getattr(song, "tempo", None)
         base_track_count = len(list(getattr(song, "tracks", [])))
         track_count_before = base_track_count
         if main:
@@ -872,63 +873,70 @@ class LiveBackendBrowserLoadMixin:
         imported_note_count: int | None = None
         length_imported: bool | None = None
         groove_imported: bool | None = None
-        if resolved_notes_mode is None:
-            self._browser().load_item(item)
-            rehomed = self._rehome_loaded_midi_clip_if_needed(
-                song=song,
-                item=item,
-                target_track=target,
-                target_track_mode=target_track_mode,
-                clip_slot=resolved_clip_slot,
-                base_track_count=base_track_count,
-            )
-            if rehomed is not None:
-                imported_note_count, resolved_clip_slot = rehomed
-        else:
-            if target_track_mode != "existing":
-                raise _invalid_argument(
-                    message="notes_mode requires target_track_mode=existing",
-                    hint="Use --target-track-mode existing when importing notes.",
-                )
-            if resolved_clip_slot is None:
-                raise _invalid_argument(
-                    message="notes_mode requires clip_slot",
-                    hint="Use --clip-slot to select the destination clip.",
-                )
-            if not self._is_midi_clip_browser_item(item):
-                raise _invalid_argument(
-                    message="notes_mode is supported only for MIDI clip (.alc) browser items",
-                    hint="Choose a .alc target from browser search/items.",
-                )
-            source_track_index, source_clip = self._load_midi_clip_to_temporary_track(
-                song=song,
-                item=item,
-            )
-            try:
-                target_clip = self._target_clip_for_import(
+        tempo_restored = False
+        try:
+            if resolved_notes_mode is None:
+                self._browser().load_item(item)
+                rehomed = self._rehome_loaded_midi_clip_if_needed(
+                    song=song,
+                    item=item,
                     target_track=target,
+                    target_track_mode=target_track_mode,
                     clip_slot=resolved_clip_slot,
-                    source_clip=source_clip,
-                    require_existing_clip=True,
+                    base_track_count=base_track_count,
                 )
-                imported_note_count = self._import_clip_notes(
-                    source_clip=source_clip,
-                    target_clip=target_clip,
-                    notes_mode=resolved_notes_mode,
+                if rehomed is not None:
+                    imported_note_count, resolved_clip_slot = rehomed
+            else:
+                if target_track_mode != "existing":
+                    raise _invalid_argument(
+                        message="notes_mode requires target_track_mode=existing",
+                        hint="Use --target-track-mode existing when importing notes.",
+                    )
+                if resolved_clip_slot is None:
+                    raise _invalid_argument(
+                        message="notes_mode requires clip_slot",
+                        hint="Use --clip-slot to select the destination clip.",
+                    )
+                if not self._is_midi_clip_browser_item(item):
+                    raise _invalid_argument(
+                        message="notes_mode is supported only for MIDI clip (.alc) browser items",
+                        hint="Choose a .alc target from browser search/items.",
+                    )
+                source_track_index, source_clip = self._load_midi_clip_to_temporary_track(
+                    song=song,
+                    item=item,
                 )
-                self._copy_clip_name(source_clip=source_clip, target_clip=target_clip)
-                length_imported = (
-                    self._import_clip_length(source_clip=source_clip, target_clip=target_clip)
-                    if import_length
-                    else False
-                )
-                groove_imported = (
-                    self._import_clip_groove(source_clip=source_clip, target_clip=target_clip)
-                    if import_groove
-                    else False
-                )
-            finally:
-                self._delete_track(song, source_track_index)
+                try:
+                    target_clip = self._target_clip_for_import(
+                        target_track=target,
+                        clip_slot=resolved_clip_slot,
+                        source_clip=source_clip,
+                        require_existing_clip=True,
+                    )
+                    imported_note_count = self._import_clip_notes(
+                        source_clip=source_clip,
+                        target_clip=target_clip,
+                        notes_mode=resolved_notes_mode,
+                    )
+                    self._copy_clip_name(source_clip=source_clip, target_clip=target_clip)
+                    length_imported = (
+                        self._import_clip_length(source_clip=source_clip, target_clip=target_clip)
+                        if import_length
+                        else False
+                    )
+                    groove_imported = (
+                        self._import_clip_groove(source_clip=source_clip, target_clip=target_clip)
+                        if import_groove
+                        else False
+                    )
+                finally:
+                    self._delete_track(song, source_track_index)
+        finally:
+            # Live takes the tempo of a clip loaded into a set with no clips; keep the set's own.
+            if tempo_before is not None and song.tempo != tempo_before:
+                song.tempo = tempo_before
+                tempo_restored = True
 
         if track_name_before is not None and hasattr(target, "name"):
             target.name = track_name_before
@@ -937,6 +945,7 @@ class LiveBackendBrowserLoadMixin:
         return {
             "track": resolved_track,
             "loaded": True,
+            "tempo_restored": tempo_restored,
             "item_name": str(getattr(item, "name", "")),
             "uri": uri,
             "path": serialized["path"],
