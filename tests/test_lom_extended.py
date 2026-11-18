@@ -83,6 +83,16 @@ def test_clip_properties_round_trip_with_enum_names(live) -> None:  # noqa: ANN0
         backend.lom_set(_clip_target(), "follow_action_0", 1)
     assert "launch_mode" in unknown.value.hint
 
+    class MidiClip:
+        name = "Notes"
+
+        @property
+        def pitch_fine(self) -> float:
+            raise RuntimeError("Pitch is only available for Audio Clips")
+
+    track.clip_slots[0].clip = MidiClip()
+    assert backend.lom_get(_clip_target())["values"] == {"name": "Notes"}
+
 
 def test_track_scene_and_song_properties(live) -> None:  # noqa: ANN001
     backend, surface, track = live

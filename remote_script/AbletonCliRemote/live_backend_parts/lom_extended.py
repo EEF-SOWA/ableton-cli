@@ -83,9 +83,10 @@ PROPS: dict[str, dict[str, Prop]] = {
     "song": {
         "signature_numerator": _SIGNATURE,
         "signature_denominator": _DENOMINATOR,
-        "loop": Prop("bool"),
-        "loop_start": Prop("float", 0.0, None),
-        "loop_length": Prop("float", 0.0625, None),
+        # Live 12.4.6 does not record loop brace changes as undo steps (checked in Live).
+        "loop": Prop("bool", undo=False),
+        "loop_start": Prop("float", 0.0, None, undo=False),
+        "loop_length": Prop("float", 0.0625, None, undo=False),
         "clip_trigger_quantization": Prop(
             "enum", names=_SONG_QUANTIZATION, enum="Song.Quantization"
         ),
@@ -293,9 +294,14 @@ class LiveBackendLomExtendedMixin:
         values: dict[str, Any] = {}
         for name, prop in PROPS[kind].items():
             holder = self._lom_holder(obj, kind, name, prop)
-            raw = getattr(holder, name, None)
-            if prop.parameter and raw is not None:
-                raw = getattr(raw, "value", None)
+            try:
+                raw = getattr(holder, name, None)
+                if prop.parameter and raw is not None:
+                    raw = getattr(raw, "value", None)
+            except RuntimeError:
+                # Live refuses some reads for this object: pitch on a MIDI clip, fold state
+                # on a track that is not a group.
+                continue
             if raw is not None:
                 values[name] = _from_live(prop, raw)
         return {"target": target, "values": values}
