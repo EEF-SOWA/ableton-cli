@@ -1,15 +1,17 @@
 # Computer Use Playbooks
 
-Agent-facing procedures for the Ableton Live work that `ableton-cli` cannot do because the Live API
-does not expose it. Use these only after confirming that no CLI command covers the step.
+Agent-facing procedures for Ableton Live work that `ableton-cli` cannot do, or that the GUI is
+clearly the better path for. Prefer the CLI. Use these procedures when the CLI cannot do the step
+or the GUI is clearly the practical path.
 
 ## When to fall back
 
 1. Try the CLI first (`skills/ableton-cli/SKILL.md`). Native Live devices are fully readable and
    writable through `device parameters list`, `device parameter set-display`, and
    `device parameter select`. Leaving a native device at its defaults is a choice, not an API limit.
-2. If the CLI fails with `not_supported_by_live_api`, or the target is not exposed at all (for
-   example a plug-in that lists only `Device On`), check [cli-gaps.md](cli-gaps.md).
+2. If the CLI fails with `not_supported_by_live_api`, the target is not exposed at all (for
+   example a plug-in that lists only `Device On`), or the GUI is clearly the better path for the
+   step, check [cli-gaps.md](cli-gaps.md).
 3. If the gap is listed there, do that step with Computer Use following the linked playbook,
    then return to the CLI for everything else.
 4. If the gap is new, do it with Computer Use, then add it to `cli-gaps.md` and the matching

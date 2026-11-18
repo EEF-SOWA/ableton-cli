@@ -2,180 +2,156 @@
 
 ## Purpose
 
-Repository-level instructions for coding agents working on `ableton-cli`.
-
-Keep this file stable and operational. Do not duplicate the full command catalog here. Use the source documents listed below for command coverage, action mappings, examples, and contributor workflow details.
+Guidance for coding agents working on `ableton-cli`. The user's direct request wins over this file. Use judgment, and keep public contracts and the user's Live Set safe.
 
 ## Project Context
 
-`ableton-cli` is a Python CLI for controlling and inspecting Ableton Live through a local Remote Script. The project is intended for both humans and automation, so deterministic CLI behavior, stable JSON output, fixed exit codes, and explicit failures are part of the product surface.
+`ableton-cli` is a Python CLI for controlling and inspecting Ableton Live through a local Remote Script. Humans and automation both use it. Deterministic CLI behavior, stable JSON output, fixed exit codes, and explicit failures are part of the product.
 
-## Non-Negotiable Principles
+## How to Work
 
-- **TDD:** use red -> green -> refactor for behavioral changes.
-- **DRY:** do not duplicate command logic, validation, tests, fixtures, or documentation.
-- **SOLID:** keep modules focused; make dependencies explicit and injectable where practical.
-- **No silent degradation:** fail explicitly with the correct error code and hint.
-- **No compatibility shims:** do not add deprecated aliases, dual-path behavior, or legacy adapters unless explicitly requested. If a public contract changes, update the contract artifacts instead of preserving both behaviors.
+- Work autonomously. Ask before destructive or irreversible actions, or when the task does not authorize a public contract change.
+- Follow the existing structure and naming. The smallest change that fully solves the task wins. Refactor when it clearly lowers risk or duplication.
+- Add tests for behavior changes. Use red -> green -> refactor when it helps. The order is yours.
+- Fail explicitly with the right error code and hint. No silent degradation.
+- Avoid deprecated aliases, dual paths, and legacy adapters unless requested.
 
-## Source of Truth
+## References
 
-Use these repository-relative documents before changing behavior:
+Read what the task needs. The main sources are:
 
-- `README.md` — user-facing setup, command examples, global option placement, protocol, security model, exit codes.
-- `CONTRIBUTING.md` — developer workflow, public contract boundary, quality harness, merge gates.
-- `skills/ableton-cli/SKILL.md` — agent-facing command catalog.
-- `docs/skills/skill-actions.md` — stable automation action names and CLI mappings.
-- `docs/skills/examples/*.json` — machine-oriented examples.
-- `.cursor/rules/ableton-cli.mdc` — Cursor-specific conventions mirroring this file.
-- `.quality-harness.yml` and `docs/quality-harness-phase2.md` — quality harness thresholds and limits.
-- `docs/plugins.md` — plugin API, packaging and GitHub installation.
-- `docs/computer-use/README.md` — Computer Use fallback policy and GUI playbooks for operations the CLI cannot perform.
+- `README.md` — setup, commands, global options, protocol, security, exit codes.
+- `CONTRIBUTING.md` — workflow, contract boundary, quality harness, merge gates.
+- `skills/ableton-cli/SKILL.md` — command catalog.
+- `docs/skills/skill-actions.md` and `docs/skills/examples/*.json` — action names, mappings, examples.
+- `docs/plugins.md` — plugin API and packaging.
+- `docs/computer-use/README.md` — GUI fallback policy and playbooks.
+- `.quality-harness.yml` and `docs/quality-harness-phase2.md` — harness limits.
 
-## Repository Map
+## Layout
 
-- `src/ableton_cli/` — CLI, command specs, client/runtime code, contracts, output formatting, quality harness, remix/audio modules.
-- `src/ableton_cli/commands/` — command implementations and command grouping.
-- `src/ableton_cli/plugin_api/` — the only interface plugins may import; `src/ableton_cli/plugins/` — plugin host, GitHub installer, manifest.
-- `remote_script/AbletonCliRemote/` — Ableton Live Remote Script server, handlers, validators, backend registry, Live API integration.
-- `tests/` — unit, contract, CLI, remote backend, docs, quality harness, and snapshot tests.
-- `tests/snapshots/public_contract_snapshot.json` — public contract snapshot; update only for intentional public contract changes.
-- `tools/` — generators and maintenance scripts, including public contract snapshot and skill-doc generation.
-- `skills/ableton-cli/` and `docs/skills/` — automation-facing skill docs and action mappings.
-- `docs/computer-use/` — Computer Use playbooks: CLI gap list, Live GUI procedures, per-plug-in pages under `plugins/`.
+- `src/ableton_cli/` — CLI, specs, client/runtime, contracts, output, quality harness, remix/audio.
+- `src/ableton_cli/commands/` — command implementations.
+- `src/ableton_cli/plugin_api/` — public plugin interface. `src/ableton_cli/plugins/` — plugin host.
+- `remote_script/AbletonCliRemote/` — Remote Script server, handlers, validators, backend.
+- `tests/` — unit, contract, CLI, remote backend, docs, harness, snapshots.
+- `tools/` — snapshot and skill-doc generators.
+- `docs/computer-use/` — GUI gap list and playbooks.
 
-## Working Rules
+## Command Rules
 
-- Prefer deterministic command forms: `uv run ...` and `uv run ableton-cli ...`.
-- Global CLI options must appear before the subcommand: `uv run ableton-cli --output json doctor`, not `uv run ableton-cli doctor --output json`.
-- Use `--output json` for automation-facing command output and tests.
-- Keep changes minimal, coherent, and scoped to the requested behavior.
-- Preserve the JSON envelope shape unless the task explicitly changes a public contract.
-- Preserve fixed exit-code behavior unless the task explicitly changes a public contract.
-- Do not hide invalid configuration, unsupported Live API behavior, missing tools, or protocol mismatches behind permissive defaults.
-- Do not hard-code Ableton browser catalog URIs, pack names, locale-dependent paths, or user-library assumptions. Discover browser targets first and use returned `uri` or `path` values.
-- Prefer stable selectors and refs over ambiguous positional assumptions when a command supports them.
-- Keep generated documentation and snapshots in sync with source changes.
+- Use `uv run ...` and `uv run ableton-cli ...`.
+- Put global options before the subcommand: `uv run ableton-cli --output json doctor`.
+- Use `--output json` for automation and tests.
+- Keep the JSON envelope (`ok`, `command`, `args`, `result`, `error`) and exit codes stable unless the task intentionally changes the contract.
+- Discover browser targets. Do not hard-code catalog URIs, pack names, locale paths, or user libraries.
+- Prefer stable selectors and refs.
+- Keep generated docs and snapshots in sync with source changes.
 
-## Public Contract Changes
+## Public Contracts
 
-Treat these as public/stable contracts:
+These are public:
 
 - README command surface and documented command behavior.
-- JSON output envelope fields: `ok`, `command`, `args`, `result`, `error`.
-- CLI exit codes and documented error codes.
-- TCP JSONL protocol request/response envelope and protocol-version behavior.
+- JSON envelope.
+- Exit codes and error codes.
+- TCP JSONL protocol envelope and version behavior.
 - `tests/snapshots/public_contract_snapshot.json`.
-- Stable action names and CLI mappings in `docs/skills/skill-actions.md`.
-- The plugin API (`ableton_cli.plugin_api`, the `ableton_cli.plugins` entry-point group, `PLUGIN_API_VERSION`).
+- Action names and mappings in `docs/skills/skill-actions.md`.
+- `ableton_cli.plugin_api`, `ableton_cli.plugin_api.testing`, the `ableton_cli.plugins` entry point, and `PLUGIN_API_VERSION`.
 
-When a public contract intentionally changes:
+For an intentional contract change:
 
-1. Add or update tests that fail before the implementation change.
+1. Add or update the tests.
 2. Update the implementation.
-3. Update user-facing docs and skill/action docs.
-4. Regenerate the public contract snapshot:
+3. Update user and skill docs.
+4. Regenerate the snapshot with `uv run python tools/update_public_contract_snapshot.py`.
+5. Regenerate skill docs with `uv run python tools/generate_skill_docs.py` when command docs or mappings change.
 
-       uv run python tools/update_public_contract_snapshot.py
+Never refresh artifacts to hide drift.
 
-5. Regenerate generated skill docs when command docs or mappings change:
+## Remote Script
 
-       uv run python tools/generate_skill_docs.py
-       git diff --exit-code
+- Keep CLI and Remote Script protocol behavior explicit and version aware.
+- Validate arguments before mutating Live state.
+- Return structured errors with actionable hints.
+- Keep handlers small. Put reusable selection, validation, and Live access in helpers.
+- Tests must not need a running Live instance unless they target integration.
+- New commands need registry/capability updates, CLI specs, protocol and backend tests, and contract artifacts.
 
-Do not update snapshots or generated docs to mask accidental API drift.
+## Ableton Safety
 
-## Remote Script and Protocol Rules
+Commands can change the user's Live Set.
 
-- Keep the CLI/client and Remote Script protocol behavior explicit and version-aware.
-- Validate request arguments before mutating Ableton state.
-- Return structured errors with actionable hints rather than raising opaque exceptions through the protocol boundary.
-- Keep Remote Script handlers small; put reusable selection, validation, and Live-object access logic in shared helper modules.
-- Do not assume Ableton Live is running in tests unless the test explicitly targets integration behavior.
-- For new Remote Script commands, update command registry/capability exposure, CLI command specs, protocol tests, backend tests, and public contract artifacts as applicable.
+- Before mutating a running set, run the preflight:
 
-## Ableton Operation Safety
+      uv run ableton-cli --timeout-ms 15000 --output json wait-ready
+      uv run ableton-cli --timeout-ms 15000 --output json doctor
+      uv run ableton-cli --timeout-ms 15000 --output json tracks list
 
-Commands can mutate a user's Live Set. For agent-driven operation or manual verification against a running Ableton instance:
+- Use `--read-only` for inspection when it fits.
+- Use `--plan` or `--dry-run` where supported.
+- Prefer explicit selectors over the current selection.
+- Ask before `song new`, deletes, file replacement, routing changes, export, save, or mastering apply, unless the task already authorizes them.
 
-- Run high-timeout preflight before mutating state:
+## Computer Use
 
-       uv run ableton-cli --timeout-ms 15000 --output json wait-ready
-       uv run ableton-cli --timeout-ms 15000 --output json doctor
-       uv run ableton-cli --timeout-ms 15000 --output json tracks list
+Use the CLI first. Use Computer Use when the CLI cannot do the step, or when the GUI is clearly the better path for a one-off visual task. Use the CLI for native Live parameters. Use the GUI for documented gaps, plug-in presets, sound design, Configure, modulator mapping, arrangement automation, and saving in the open set.
 
-- Prefer `--read-only` for inspection.
-- Use `--plan` or `--dry-run` where supported before write/destructive operations.
-- Use explicit selectors such as `--track-index`, `--track-name`, `--selected-track`, `--track-query`, or `--track-ref`; do not rely on the current selection unless the task requires it.
-- Treat `song new`, `tracks delete`, clip deletion, file replacement, routing changes, export, save, and mastering apply operations as destructive or user-visible.
+- Follow `docs/computer-use/`. Report GUI-only steps in the handoff. No silent fallback.
+- Add new gaps and procedures to `docs/computer-use/` and link them from its README.
+- Do not add GUI automation to the CLI or Remote Script.
 
-## Computer Use Fallback
+## Audio Analysis
 
-When a requested musical result needs something the CLI cannot do, fall back to Computer Use for that step instead of dropping it or settling for defaults. Examples: plug-in presets and sound design (Serum and other VST/AU), Configure, modulator mapping, arrangement automation in the open set, and saving.
+- The `ffmpeg` engine needs `ffmpeg` and `ffprobe` on `PATH`.
+- Keep the explicit `CONFIG_INVALID` failure when either is missing.
+- Do not add fallback analyzers or skip metrics silently.
 
-- Use the CLI first. Native Live device parameters are fully settable through `device parameter set-display` / `select`, so do not leave them at defaults for lack of a GUI.
-- Fall back only for gaps listed in `docs/computer-use/cli-gaps.md`, or for a step that the CLI reports as `not_supported_by_live_api` or does not expose at all.
-- Follow the playbooks in `docs/computer-use/`. Prefer making a parameter CLI-reachable (Configure), then continue on the CLI.
-- Report every step that ran through the GUI and why. A fallback is explicit, never silent.
-- When you find a new gap or GUI procedure, update `docs/computer-use/` in the same change, and link each new page from its README.
-- This is an agent workflow rule only. Do not add GUI automation or Computer Use fallbacks to the CLI or Remote Script code paths.
+## Security
 
-## Audio Analysis Rules
+- The Remote Script protocol is local TCP JSONL on `127.0.0.1:<port>` with no authentication.
+- Never expose, forward, or bind that port to untrusted networks.
+- Write commands are equivalent to direct user operation in Live.
+- Do not log secrets, private absolute paths, or large payloads unless a test fixture or diagnostic needs them.
+- Tests and tools do not use the network unless the task requires it.
 
-- Offline audio analysis with the `ffmpeg` engine requires both `ffmpeg` and `ffprobe` on `PATH`.
-- If either tool is missing, preserve the explicit `CONFIG_INVALID` failure.
-- Do not add fallback analyzers, silently skip metrics, or reinterpret missing analysis data as success.
+## Validation
 
-## Security Rules
-
-- The Remote Script protocol is local TCP JSONL on `127.0.0.1:<port>` and has no authentication.
-- Never expose, forward, or bind the Remote Script port to untrusted networks.
-- Treat write commands as equivalent to direct user operation in Ableton Live.
-- Do not log secrets, absolute private paths, or large user payloads unless required for a test fixture or explicit diagnostic output.
-- Avoid network access in tests and tools unless the task explicitly requires it.
-
-## Validation Before Handoff
-
-Run the smallest meaningful checks during iteration, then the full gate before handoff when feasible.
-
-Baseline validation:
+Run checks that match the change. For broad, risky, packaging, or contract changes, run the full gate:
 
     uv run python -m ableton_cli.dev_checks
     uv run ruff check .
     uv run ruff format --check .
     uv run pytest
 
-Quality harness enforcement:
+Quality harness, when relevant:
 
-    uv run python -m ableton_cli.dev_checks_enforce --config .quality-harness.yml --report quality-harness-report.json --action-log quality-harness-action-log.json
+    uv run python -m ableton_cli.dev_checks_enforce \
+        --config .quality-harness.yml \
+        --report quality-harness-report.json \
+        --action-log quality-harness-action-log.json \
+        --baseline quality-harness-baseline.json
 
-For packaging or CI-parity changes, also verify:
+For packaging or CI changes:
 
     uv run ableton-cli --help
     uv run ableton-cli --version
     uv run python -m build
 
-For command docs or generated skill docs:
+For command or skill docs:
 
     uv run python tools/generate_skill_docs.py
     git diff --exit-code
 
-If a check cannot be run, state exactly why and list the narrower checks that were run.
+If you skip a check, say why.
 
-## Handoff Format
+## Handoff
 
-When finishing a task, report:
+Report:
 
-- changed files and the reason for each change;
-- public contract impact: none, intentional change, or uncertain;
-- validation commands run and results;
-- validation not run and the reason;
-- any follow-up needed for Ableton Live manual verification.
-
-## Out of Scope for This File
-
-- Full command catalogs.
-- Per-session skill availability lists.
-- Host/user-specific setup notes.
-- Long troubleshooting guides that belong in docs.
-- Generated output snapshots or command examples beyond minimal workflow snippets.
+- changed files and why;
+- public contract impact;
+- checks run and results;
+- checks skipped and why;
+- Live verification that still needs a human.
