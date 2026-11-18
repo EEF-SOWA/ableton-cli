@@ -11,6 +11,9 @@ Verified with Ableton Live 12.4, Remote Script 0.5.0, and Serum 2 (VST3).
 | Write arrangement automation into the open set | The Remote Script writes session clip envelopes only. Live 12 refuses envelopes on arrangement clips | [ableton-live.md](ableton-live.md#draw-arrangement-automation) |
 | Save the set | `song save` fails with `not_supported_by_live_api` | [ableton-live.md](ableton-live.md#save-the-set) |
 | Return to arrangement playback after `session capture` | No CLI command turns Back to Arrangement off; `session stop-all-clips` only stops the take | [ableton-live.md](ableton-live.md#return-to-arrangement-playback) |
+| Freeze or unfreeze a track | `Track.is_frozen` is read-only and Live exposes no freeze method | [ableton-live.md](ableton-live.md#freeze-and-flatten-a-track) |
+| Flatten a frozen track | Live exposes no flatten method | [ableton-live.md](ableton-live.md#freeze-and-flatten-a-track) |
+| Set clip follow actions | `Clip` exposes launch mode and quantization but no follow-action properties | [ableton-live.md](ableton-live.md#set-clip-follow-actions) |
 
 ## What stays on the CLI
 

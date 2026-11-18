@@ -409,6 +409,8 @@ uv run ableton-cli clip fire 0 0
 uv run ableton-cli clip stop 0 0
 uv run ableton-cli clip active get 0 0
 uv run ableton-cli clip active set 0 0 false
+uv run ableton-cli clip color get 0 0
+uv run ableton-cli clip color set 0 0 16711680
 uv run ableton-cli clip duplicate 0 0 1
 uv run ableton-cli clip duplicate-many 0 0 --to 2,4,5,6
 uv run ableton-cli clip place-pattern 0 --clip 0 --scenes Intro,Drop,Peak

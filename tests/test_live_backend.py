@@ -326,6 +326,7 @@ class _Clip(_ExtendedNoteMixin):
         self.start_marker = float(start_marker)
         self.end_marker = float(end_marker) if end_marker is not None else float(length)
         self.file_path = file_path
+        self.color = 0
         self.is_playing = False
         self.is_recording = False
         self.muted = False
@@ -1297,6 +1298,15 @@ def test_live_backend_clip_active_toggle_is_non_destructive() -> None:
     assert backend.get_clip_notes(0, 0, None, None, None)["note_count"] == 1
     assert backend.clip_active_set(0, 0, True) == {"track": 0, "clip": 0, "active": True}
     assert backend.get_clip_notes(0, 0, None, None, None)["note_count"] == 1
+
+
+def test_live_backend_clip_color_round_trip() -> None:
+    backend = LiveBackend(_SurfaceStub())
+    backend.create_clip(0, 0, 4.0)
+
+    assert backend.clip_color_get(0, 0)["color"] == 0
+    assert backend.clip_color_set(0, 0, 0x00FF0000)["color"] == 0x00FF0000
+    assert backend.clip_color_get(0, 0)["color"] == 0x00FF0000
 
 
 def test_live_backend_browser_and_loading_operations() -> None:

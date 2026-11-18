@@ -245,6 +245,12 @@ class _BackendStub:
     def clip_active_set(self, track: int, clip: int, value: bool):  # noqa: ANN201
         return {"track": track, "clip": clip, "active": value}
 
+    def clip_color_get(self, track: int, clip: int):  # noqa: ANN201
+        return {"track": track, "clip": clip, "color": 0}
+
+    def clip_color_set(self, track: int, clip: int, color: int):  # noqa: ANN201
+        return {"track": track, "clip": clip, "color": color}
+
     def clip_duplicate(  # noqa: ANN201
         self,
         track: int,
@@ -1050,6 +1056,16 @@ def test_dispatch_calls_backend_for_capture_and_insert_scene() -> None:
     backend = _BackendStub()
 
     assert dispatch_command(backend, "capture_and_insert_scene", {}) == {"scene_count": 9}
+
+
+def test_dispatch_calls_backend_for_clip_color() -> None:
+    backend = _BackendStub()
+
+    assert dispatch_command(backend, "clip_color_get", {"track": 0, "clip": 1})["color"] == 0
+    assert (
+        dispatch_command(backend, "clip_color_set", {"track": 0, "clip": 1, "color": 255})["color"]
+        == 255
+    )
 
 
 def test_dispatch_calls_backend_for_song_undo_redo() -> None:

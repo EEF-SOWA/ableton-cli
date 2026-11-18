@@ -88,6 +88,12 @@ class _AbletonClientGeneratedMixin:
     def clip_active_set(self, track: int, clip: int, value: bool) -> dict[str, Any]:
         return self._call("clip_active_set", {"track": track, "clip": clip, "value": value})
 
+    def clip_color_get(self, track: int, clip: int) -> dict[str, Any]:
+        return self._call("clip_color_get", {"track": track, "clip": clip})
+
+    def clip_color_set(self, track: int, clip: int, color: int) -> dict[str, Any]:
+        return self._call("clip_color_set", {"track": track, "clip": clip, "color": color})
+
     def clip_envelope_set(
         self,
         track: int,

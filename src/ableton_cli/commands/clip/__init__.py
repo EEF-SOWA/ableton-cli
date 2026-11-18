@@ -10,6 +10,7 @@ from ...warp_conform import conform_session_clip_warp
 from .._client_command_runner import run_client_command_spec as run_client_command_spec_shared
 from ._active_commands import register_active_commands
 from ._clip_root_commands import register_clip_root_commands
+from ._color_commands import register_color_commands
 from ._composition_commands import register_composition_commands
 from ._envelope_commands import register_envelope_commands
 from ._groove_commands import register_groove_commands
@@ -25,6 +26,7 @@ melody_app = typer.Typer(help="Clip melody notation commands", no_args_is_help=T
 envelope_app = typer.Typer(help="Clip automation envelope commands", no_args_is_help=True)
 name_app = typer.Typer(help="Clip naming commands", no_args_is_help=True)
 active_app = typer.Typer(help="Clip active-state commands", no_args_is_help=True)
+color_app = typer.Typer(help="Clip color commands", no_args_is_help=True)
 groove_app = typer.Typer(help="Clip groove commands", no_args_is_help=True)
 groove_amount_app = typer.Typer(help="Clip groove amount commands", no_args_is_help=True)
 props_app = typer.Typer(help="Clip property commands", no_args_is_help=True)
@@ -56,6 +58,7 @@ register_composition_commands(chords_app, melody_app)
 register_envelope_commands(envelope_app)
 register_name_commands(name_app)
 register_active_commands(active_app)
+register_color_commands(color_app)
 register_groove_commands(groove_app, groove_amount_app)
 register_clip_root_commands(clip_app)
 register_prop_commands(
@@ -124,6 +127,7 @@ clip_app.add_typer(melody_app, name="melody")
 clip_app.add_typer(envelope_app, name="envelope")
 clip_app.add_typer(name_app, name="name")
 clip_app.add_typer(active_app, name="active")
+clip_app.add_typer(color_app, name="color")
 clip_app.add_typer(props_app, name="props")
 clip_app.add_typer(loop_app, name="loop")
 clip_app.add_typer(marker_app, name="marker")

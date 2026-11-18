@@ -545,6 +545,18 @@ def _handle_clip_active_set(backend: CommandBackend, args: dict[str, Any]) -> di
     return backend.clip_active_set(track, clip, value)
 
 
+def _handle_clip_color_get(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    track = _track_index("track", args.get("track"))
+    clip = _track_index("clip", args.get("clip"))
+    return backend.clip_color_get(track, clip)
+
+
+def _handle_clip_color_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    track = _track_index("track", args.get("track"))
+    clip = _track_index("clip", args.get("clip"))
+    return backend.clip_color_set(track, clip, int(args.get("color")))
+
+
 def _handle_scenes_list(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
     return backend.scenes_list()
 
@@ -613,6 +625,8 @@ TRACKS_CLIPS_HANDLERS: dict[str, Handler] = {
     "stop_clip": _handle_stop_clip,
     "clip_active_get": _handle_clip_active_get,
     "clip_active_set": _handle_clip_active_set,
+    "clip_color_get": _handle_clip_color_get,
+    "clip_color_set": _handle_clip_color_set,
     "clip_duplicate": _handle_clip_duplicate,
     "clip_cut_to_drum_rack": _handle_clip_cut_to_drum_rack,
     "scenes_list": _handle_scenes_list,

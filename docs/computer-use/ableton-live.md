@@ -64,6 +64,25 @@ plays over the arrangement on the next play.
 2. Take a screenshot, find the lit (orange) Back to Arrangement button, and click it.
 3. Confirm the button is unlit before the next playback.
 
+## Freeze and flatten a track
+
+1. Click the target track header so Live selects that track.
+2. Right-click the track header and choose `Freeze Track`. Live greys the header while it renders.
+3. Right-click the frozen header and choose `Flatten`. Live replaces the track devices with the
+   rendered audio clip.
+4. Undo with `Cmd+Z` when the devices must stay. Flatten keeps only the newest undo step.
+
+The API exposes `Track.is_frozen` as a read-only flag and no freeze or flatten method, so read the
+header colour in a screenshot to confirm each step.
+
+## Set clip follow actions
+
+1. Select the Session clip in the clip slot.
+2. Press `L` to show the Launch box in the Clip View.
+3. Set `Follow Action`, both action slots, the chance values, and `Time`.
+4. Confirm the fields in a screenshot. The clip object exposes launch mode and quantization only,
+   so the CLI cannot read these values back.
+
 ## Input tips
 
 - Knobs and sliders: use `left_mouse_down`, several small `mouse_move` steps, then `left_mouse_up`.

@@ -6,6 +6,8 @@ from typing import Any
 from ..command_backend import CommandError
 from .base import _invalid_argument, _not_supported_by_live_api
 
+_MAX_COLOR = 0xFFFFFF
+
 
 class LiveBackendTracksClipsMixin:
     _WARP_MODE_VALUES = {
@@ -295,6 +297,31 @@ class LiveBackendTracksClipsMixin:
             "clip": clip,
             "active": not bool(clip_obj.muted),
         }
+
+    def clip_color_get(self, track: int, clip: int) -> dict[str, Any]:
+        clip_obj = self._require_session_clip(track, clip, action="reading color")
+        color = getattr(clip_obj, "color", None)
+        if color is None:
+            raise _not_supported_by_live_api(
+                message="Clip color API is not available in Live API",
+                hint="Use a Live version that exposes clip color to scripts.",
+            )
+        return {"track": track, "clip": clip, "color": int(color)}
+
+    def clip_color_set(self, track: int, clip: int, color: int) -> dict[str, Any]:
+        if color < 0 or color > _MAX_COLOR:
+            raise _invalid_argument(
+                message=f"color must be between 0 and {_MAX_COLOR}",
+                hint="Pass a 24-bit RGB value such as 16711680 for red.",
+            )
+        clip_obj = self._require_session_clip(track, clip, action="updating color")
+        if getattr(clip_obj, "color", None) is None:
+            raise _not_supported_by_live_api(
+                message="Clip color API is not available in Live API",
+                hint="Use a Live version that exposes clip color to scripts.",
+            )
+        clip_obj.color = int(color)
+        return {"track": track, "clip": clip, "color": int(clip_obj.color)}
 
     def _require_session_clip(self, track: int, clip: int, *, action: str) -> Any:
         slot = self._ctx._clip_slot_at(track, clip)

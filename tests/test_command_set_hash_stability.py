@@ -16,12 +16,13 @@ from __future__ import annotations
 #: Changed again for ``invalidate_browser_cache`` (browser rescan).
 #: Changed again for ``tap_tempo``, ``metronome_get``, ``metronome_set`` and
 #: ``capture_and_insert_scene``.
-EXPECTED_COMMAND_SET_HASH = "1db6897f586b406bded17137751ec4139d3378de8c07bba6092e1803269fe251"
+#: Changed again for ``clip_color_get`` and ``clip_color_set``.
+EXPECTED_COMMAND_SET_HASH = "147c5b5d911259b0574dfdcd7f831d6ec0ea7fe116abf5d00d35c35d5480a0de"
 
 #: Size of the remote command set the hash is computed over. Pinned separately
 #: so an accidental add+drop that happens to collide is still caught, and so a
 #: failure message tells you which direction the set moved.
-EXPECTED_REMOTE_COMMAND_COUNT = 181
+EXPECTED_REMOTE_COMMAND_COUNT = 183
 
 
 def test_command_set_hash_is_unchanged() -> None:
