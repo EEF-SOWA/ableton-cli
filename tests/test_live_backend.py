@@ -1661,6 +1661,8 @@ def test_live_backend_load_existing_mode_targets_clip_slot_and_preserves_track_n
     assert loaded["track_count"] == 2
     assert target_track.name == "Track 1"
     assert target_track.clip_slots[1].has_clip is True
+    # a clip-slot load only works in Session view, so the loader shows it first
+    assert surface.application().view.focused_views == ["Session"]
 
 
 def test_live_backend_load_existing_mode_rehomes_clip_when_live_creates_new_track() -> None:

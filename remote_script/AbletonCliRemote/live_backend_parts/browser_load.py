@@ -76,6 +76,9 @@ class LiveBackendBrowserLoadMixin:
     ) -> int | None:
         if clip_slot is None:
             return None
+        # Browser loads only land in the highlighted clip slot while Session view is shown;
+        # in Arrangement view they silently go nowhere.
+        self._focus_session_view_for_load()
 
         slots = list(getattr(target_track, "clip_slots", []))
         if clip_slot < 0 or clip_slot >= len(slots):
