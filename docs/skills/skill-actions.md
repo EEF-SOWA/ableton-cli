@@ -132,6 +132,8 @@ Stable action names and CLI mappings for automation wrappers.
 - `uv run ableton-cli clip groove set <track> <clip> <target>`: Assign a `.agr` groove by browser path or URI.
 - `uv run ableton-cli clip groove amount set <track> <clip> <0.0-1.0>`: Set groove amount on a clip.
 - `uv run ableton-cli clip groove clear <track> <clip>`: Clear groove assignment from a clip.
+- `uv run ableton-cli clip delete <track> <clip>`: Delete the clip in a session slot (destructive).
+- `uv run ableton-cli scenes delete <scene>`: Delete a scene, keeping at least one (destructive).
 - `uv run ableton-cli clip cut-to-drum-rack (--source-track <track> --source-clip <clip> | --source <uri-or-path>) (--grid <fraction-or-beats> | --slice-count <n>) [--target-track <track>] [--start-pad <pad>] [--create-trigger-clip --trigger-clip-slot <clip>]`: Slice session/browser audio source and map slices into Drum Rack pads.
 - `uv run ableton-cli clip cut-to-drum-rack --source-file <path> --transient [--bpm <bpm>] [--max-slices <n>] [--target-track <track>] [--start-pad <pad>] [--create-trigger-clip --trigger-clip-slot <clip>]`: Analyze a local PCM WAV file, slice detected transients, and map slices into Drum Rack pads.
 - `uv run ableton-cli remix init --source <abs-wav> --project <dir-or-json>`: Create a remix manifest.

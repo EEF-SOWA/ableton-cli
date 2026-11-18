@@ -19,12 +19,13 @@ from __future__ import annotations
 #: Changed again for ``clip_color_get`` and ``clip_color_set``.
 #: Changed again for ``locators_list``, ``locator_add`` and ``locator_delete``.
 #: Changed again for ``song_undo_step`` (group several commands into one undo step).
-EXPECTED_COMMAND_SET_HASH = "d911ecdb543f43b4155a15631f9a2fa63194e433d7c4f78e4bf0da6fd125f4be"
+#: Changed again for ``clip_delete`` and ``scenes_delete`` (destructive deletions).
+EXPECTED_COMMAND_SET_HASH = "8cb9e9a1a3050a6bf9c5aefa02893b24f3989c0839b2f39db399eaa6d3411674"
 
 #: Size of the remote command set the hash is computed over. Pinned separately
 #: so an accidental add+drop that happens to collide is still caught, and so a
 #: failure message tells you which direction the set moved.
-EXPECTED_REMOTE_COMMAND_COUNT = 187
+EXPECTED_REMOTE_COMMAND_COUNT = 189
 
 
 def test_command_set_hash_is_unchanged() -> None:

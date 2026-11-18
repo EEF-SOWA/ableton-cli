@@ -557,6 +557,17 @@ def _handle_clip_color_set(backend: CommandBackend, args: dict[str, Any]) -> dic
     return backend.clip_color_set(track, clip, int(args.get("color")))
 
 
+def _handle_clip_delete(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    track = _track_index("track", args.get("track"))
+    clip = _track_index("clip", args.get("clip"))
+    return backend.clip_delete(track, clip)
+
+
+def _handle_scenes_delete(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    scene = _track_index("scene", args.get("scene"))
+    return backend.scenes_delete(scene)
+
+
 def _handle_scenes_list(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
     return backend.scenes_list()
 
@@ -627,12 +638,14 @@ TRACKS_CLIPS_HANDLERS: dict[str, Handler] = {
     "clip_active_set": _handle_clip_active_set,
     "clip_color_get": _handle_clip_color_get,
     "clip_color_set": _handle_clip_color_set,
+    "clip_delete": _handle_clip_delete,
     "clip_duplicate": _handle_clip_duplicate,
     "clip_cut_to_drum_rack": _handle_clip_cut_to_drum_rack,
     "scenes_list": _handle_scenes_list,
     "create_scene": _handle_create_scene,
     "set_scene_name": _handle_set_scene_name,
     "fire_scene": _handle_fire_scene,
+    "scenes_delete": _handle_scenes_delete,
     "scenes_move": _handle_scenes_move,
     "stop_all_clips": _handle_stop_all_clips,
     "tracks_delete": _handle_tracks_delete,

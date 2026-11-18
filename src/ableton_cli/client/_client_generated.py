@@ -94,6 +94,9 @@ class _AbletonClientGeneratedMixin:
     def clip_color_set(self, track: int, clip: int, color: int) -> dict[str, Any]:
         return self._call("clip_color_set", {"track": track, "clip": clip, "color": color})
 
+    def clip_delete(self, track: int, clip: int) -> dict[str, Any]:
+        return self._call("clip_delete", {"track": track, "clip": clip})
+
     def clip_envelope_set(
         self,
         track: int,
@@ -504,6 +507,9 @@ class _AbletonClientGeneratedMixin:
 
     def return_tracks_list(self) -> dict[str, Any]:
         return self._call("return_tracks_list")
+
+    def scenes_delete(self, scene: int) -> dict[str, Any]:
+        return self._call("scenes_delete", {"scene": scene})
 
     def scenes_list(self) -> dict[str, Any]:
         return self._call("scenes_list")

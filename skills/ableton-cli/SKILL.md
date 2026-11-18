@@ -440,6 +440,7 @@ uv run ableton-cli clip gain set 0 0 --db -3.0
 uv run ableton-cli clip transpose set 0 0 --semitones 2
 uv run ableton-cli clip file replace 0 0 --audio-path /tmp/replacement.wav
 uv run ableton-cli clip file path get 0 0
+uv run ableton-cli clip delete 0 0
 ```
 
 ### Scenes
@@ -451,6 +452,7 @@ uv run ableton-cli scenes create --index 1
 uv run ableton-cli scenes name set 1 "Build"
 uv run ableton-cli scenes fire 1
 uv run ableton-cli scenes move 1 2
+uv run ableton-cli scenes delete 1
 ```
 
 ### Browser

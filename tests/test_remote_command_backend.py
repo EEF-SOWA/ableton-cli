@@ -255,6 +255,9 @@ class _BackendStub:
     def clip_color_set(self, track: int, clip: int, color: int):  # noqa: ANN201
         return {"track": track, "clip": clip, "color": color}
 
+    def clip_delete(self, track: int, clip: int):  # noqa: ANN201
+        return {"track": track, "clip": clip, "deleted": True}
+
     def clip_duplicate(  # noqa: ANN201
         self,
         track: int,
@@ -534,6 +537,9 @@ class _BackendStub:
 
     def fire_scene(self, scene: int):  # noqa: ANN201
         return {"scene": scene, "fired": True}
+
+    def scenes_delete(self, scene: int):  # noqa: ANN201
+        return {"scene": scene, "deleted": True}
 
     def scenes_move(self, from_index: int, to_index: int):  # noqa: ANN201
         return {"from": from_index, "to": to_index, "moved": True}
@@ -1098,6 +1104,15 @@ def test_dispatch_calls_backend_for_capture_and_insert_scene() -> None:
     backend = _BackendStub()
 
     assert dispatch_command(backend, "capture_and_insert_scene", {}) == {"scene_count": 9}
+
+
+def test_dispatch_calls_backend_for_deletes() -> None:
+    backend = _BackendStub()
+
+    assert dispatch_command(backend, "clip_delete", {"track": 0, "clip": 1})["deleted"] is True
+    assert dispatch_command(backend, "scenes_delete", {"scene": 2}) == {"scene": 2, "deleted": True}
+    with pytest.raises(CommandError):
+        dispatch_command(backend, "scenes_delete", {"scene": -1})
 
 
 def test_dispatch_calls_backend_for_clip_color() -> None:

@@ -372,6 +372,9 @@ class _ClipSlot:
             raise RuntimeError("slot occupied")
         self.clip = _Clip(length=length, is_audio_clip=False, is_midi_clip=True)
 
+    def delete_clip(self) -> None:
+        self.clip = None
+
     def fire(self) -> None:
         # Real Ableton Live allows firing an empty slot on an armed,
         # record-enabled track to start recording; the fake does not model
@@ -689,6 +692,9 @@ class _Song:
 
     def delete_track(self, index: int) -> None:
         del self.tracks[index]
+
+    def delete_scene(self, index: int) -> None:
+        del self.scenes[index]
 
     def move_scene(self, from_index: int, to_index: int) -> None:
         scene = self.scenes.pop(from_index)
@@ -1420,6 +1426,22 @@ def test_live_backend_clip_active_toggle_is_non_destructive() -> None:
     assert backend.get_clip_notes(0, 0, None, None, None)["note_count"] == 1
     assert backend.clip_active_set(0, 0, True) == {"track": 0, "clip": 0, "active": True}
     assert backend.get_clip_notes(0, 0, None, None, None)["note_count"] == 1
+
+
+def test_live_backend_deletes_a_session_clip_and_a_scene() -> None:
+    backend = LiveBackend(_SurfaceStub())
+    backend.create_clip(0, 0, 4.0)
+    assert backend.clip_delete(0, 0) == {"track": 0, "clip": 0, "deleted": True}
+    with pytest.raises(CommandError):
+        backend.clip_delete(0, 0)
+
+    count = len(backend.scenes_list()["scenes"])
+    assert backend.scenes_delete(0)["scene_count"] == count - 1
+    for _ in range(count - 2):
+        backend.scenes_delete(0)
+    with pytest.raises(CommandError) as last_exc:
+        backend.scenes_delete(0)
+    assert last_exc.value.code == "INVALID_ARGUMENT"
 
 
 def test_live_backend_clip_color_round_trip() -> None:

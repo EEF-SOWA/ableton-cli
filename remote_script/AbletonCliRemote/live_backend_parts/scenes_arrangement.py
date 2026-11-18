@@ -146,6 +146,23 @@ class LiveBackendScenesArrangementMixin:
         target.fire()
         return {"scene": scene, "fired": True}
 
+    def scenes_delete(self, scene: int) -> dict[str, Any]:
+        self._ctx._scene_at(scene)
+        song = self._ctx._song()
+        delete_scene = getattr(song, "delete_scene", None)
+        if not callable(delete_scene):
+            raise _not_supported_by_live_api(
+                message="Scene delete API is not available in Live API",
+                hint="Delete the scene manually in Ableton Live.",
+            )
+        if len(list(song.scenes)) <= 1:
+            raise _invalid_argument(
+                message="Live needs at least one scene",
+                hint="Create another scene before deleting this one.",
+            )
+        delete_scene(scene)
+        return {"scene": scene, "deleted": True, "scene_count": len(list(song.scenes))}
+
     def scenes_move(self, from_index: int, to_index: int) -> dict[str, Any]:
         self._ctx._scene_at(from_index)
         self._ctx._scene_at(to_index)

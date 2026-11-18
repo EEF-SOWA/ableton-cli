@@ -439,6 +439,11 @@ class LiveBackendTracksClipsMixin:
         clip_obj.color = int(color)
         return {"track": track, "clip": clip, "color": int(clip_obj.color)}
 
+    def clip_delete(self, track: int, clip: int) -> dict[str, Any]:
+        self._require_session_clip(track, clip, action="deleting it")
+        self._ctx._clip_slot_at(track, clip).delete_clip()
+        return {"track": track, "clip": clip, "deleted": True}
+
     def _require_session_clip(self, track: int, clip: int, *, action: str) -> Any:
         slot = self._ctx._clip_slot_at(track, clip)
         if not slot.has_clip:

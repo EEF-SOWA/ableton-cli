@@ -136,6 +136,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("clip color set", "clip_color_set", _WRITE),
     _d("clip create", "create_clip", _WRITE),
     _d("clip cut-to-drum-rack", "clip_cut_to_drum_rack", _DESTRUCTIVE),
+    _d("clip delete", "clip_delete", _DESTRUCTIVE),
     _d("clip duplicate", "clip_duplicate", _WRITE),
     _d("clip duplicate-many", "clip_duplicate", _WRITE),
     _d("clip envelope clear", "clip_envelope_clear", _DESTRUCTIVE),
@@ -306,6 +307,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("return-tracks delete", "return_track_delete", _DESTRUCTIVE),
     _d("return-tracks list", "return_tracks_list", _READ),
     _d("scenes create", "create_scene", _WRITE),
+    _d("scenes delete", "scenes_delete", _DESTRUCTIVE),
     _d("scenes fire", "fire_scene", _WRITE),
     _d("scenes list", "scenes_list", _READ),
     _d("scenes move", "scenes_move", _WRITE),
@@ -529,6 +531,7 @@ CLIENT_METHOD_SPECS: tuple[ClientMethodSpec, ...] = (
     _m("clip_active_set", (_p("track", "int"), _p("clip", "int"), _p("value", "bool"))),
     _m("clip_color_get", (_p("track", "int"), _p("clip", "int"))),
     _m("clip_color_set", (_p("track", "int"), _p("clip", "int"), _p("color", "int"))),
+    _m("clip_delete", (_p("track", "int"), _p("clip", "int"))),
     _m(
         "clip_envelope_set",
         (
@@ -716,6 +719,7 @@ CLIENT_METHOD_SPECS: tuple[ClientMethodSpec, ...] = (
     _m("return_track_volume_get", (_p("return_track", "int"),)),
     _m("return_track_volume_set", (_p("return_track", "int"), _p("value", "float"))),
     _m("return_tracks_list", ()),
+    _m("scenes_delete", (_p("scene", "int"),)),
     _m("scenes_list", ()),
     _m("scenes_move", (_p("from_index", "int", key="from"), _p("to_index", "int", key="to"))),
     _m("session_snapshot", (), returns="dict[str, object]"),
