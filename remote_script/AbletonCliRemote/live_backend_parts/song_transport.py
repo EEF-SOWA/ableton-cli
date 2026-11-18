@@ -497,6 +497,11 @@ class LiveBackendTransportMixerMixin:
                     "mute": bool(getattr(track, "mute", False)),
                     "solo": bool(getattr(track, "solo", False)),
                     "volume": float(track.mixer_device.volume.value),
+                    # Return devices are reached with track_ref mode return_index.
+                    "devices": [
+                        {"index": i, "name": str(getattr(d, "name", ""))}
+                        for i, d in enumerate(getattr(track, "devices", []))
+                    ],
                 }
             )
         return {"return_tracks": tracks}

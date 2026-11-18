@@ -4405,8 +4405,22 @@ def test_live_backend_return_track_controls() -> None:
 
     assert backend.return_tracks_list() == {
         "return_tracks": [
-            {"index": 0, "name": "Reverb", "mute": False, "solo": False, "volume": 0.75},
-            {"index": 1, "name": "Delay", "mute": False, "solo": False, "volume": 0.75},
+            {
+                "index": 0,
+                "name": "Reverb",
+                "mute": False,
+                "solo": False,
+                "volume": 0.75,
+                "devices": [{"index": 0, "name": "Utility"}],
+            },
+            {
+                "index": 1,
+                "name": "Delay",
+                "mute": False,
+                "solo": False,
+                "volume": 0.75,
+                "devices": [{"index": 0, "name": "Utility"}],
+            },
         ]
     }
     assert backend.return_track_volume_set(0, 0.5) == {"return_track": 0, "volume": 0.5}
