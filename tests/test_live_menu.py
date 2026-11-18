@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ableton_cli.errors import AppError, ExitCode
+from ableton_cli.live_menu import (
+    click_menu,
+    clip_to_midi,
+    freeze_track,
+    group_tracks,
+    ungroup_track,
+)
+
+# Kick, Snare and Hat headers; a click lands on the name strip near each header's top.
+_HEADERS = "W|0|0|1500|900\nR|Kick|100|100|100|60\nR|Snare|100|160|100|60\nR|Hat|100|220|100|60\n"
+
+
+@pytest.fixture(autouse=True)
+def _macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ableton_cli.live_menu.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+
+
+def _no_wait(_seconds: float) -> None:
+    return None
+
+
+def _no_click(_points: list[tuple[float, float]]) -> None:
+    return None
+
+
+class _FakeLive:
+    """The track list and flags a live-menu command reads from the Remote Script client."""
+
+    def __init__(self, names: list[str], *, frozen_on_poll: int = 1) -> None:
+        self.names = list(names)
+        self.grouped: set[str] = set()
+        self.foldable: set[str] = set()
+        self.frozen_on_poll = frozen_on_poll
+        self.polls = 0
+        self.shown: list[str] = []
+        self.selected: list[tuple[object, object]] = []
+
+    def group(self, first: int, last: int) -> None:
+        members = self.names[first : last + 1]
+        group_name = f"{len(members)} Tracks"
+        self.names.insert(first, group_name)
+        self.foldable.add(group_name)
+        self.grouped.update(members)
+
+    def tracks_list(self) -> dict[str, object]:
+        return {"tracks": [{"index": i, "name": n} for i, n in enumerate(self.names)]}
+
+    def view_show(self, view: str) -> dict[str, object]:
+        self.shown.append(view)
+        return {"view": view}
+
+    def view_select(self, track_ref: object = None, clip: object = None, **_: object) -> dict:
+        self.selected.append((track_ref, clip))
+        return {}
+
+    def lom_get(self, kind: str, track: int) -> dict[str, object]:
+        self.polls += 1
+        name = self.names[track]
+        values = {
+            "is_grouped": name in self.grouped,
+            "is_foldable": name in self.foldable,
+            "is_frozen": self.polls >= self.frozen_on_poll,
+        }
+        return {"target": {"kind": kind, "track": track}, "values": values}
+
+
+def _live(client: _FakeLive, *, headers: str = _HEADERS, scripts: list[str] | None = None):
+    """Answer the AppleScript calls: menu checks, header rows, and the Group Tracks click."""
+
+    def osascript(script: str) -> str:
+        if scripts is not None:
+            scripts.append(script)
+        if "get enabled of" in script:
+            return "true"
+        if "rows of outline 1" in script:
+            return headers
+        if 'click menu item "Group Tracks"' in script:
+            client.group(1, 2)
+        return ""
+
+    return osascript
+
+
+def test_group_clicks_the_first_and_last_header_then_reports_the_members() -> None:
+    client = _FakeLive(["Kick", "Snare", "Hat"])
+    clicks: list[list[tuple[float, float]]] = []
+    scripts: list[str] = []
+
+    result = group_tracks(
+        client, 1, 2, osascript=_live(client, scripts=scripts), click=clicks.append, sleep=_no_wait
+    )
+
+    assert clicks == [[(150.0, 168.0), (150.0, 228.0)]]
+    assert any('click menu item "Group Tracks"' in s for s in scripts)
+    assert result == {"group_track": 1, "grouped": [2, 3], "track_count": 4}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        # The window ends above the Hat header.
+        "W|0|0|1500|200\nR|Kick|100|100|100|60\nR|Snare|100|160|100|60\nR|Hat|100|220|100|60\n",
+        # Live shows no row for Hat.
+        "W|0|0|1500|900\nR|Kick|100|100|100|60\nR|Snare|100|160|100|60\n",
+    ],
+)
+def test_group_fails_clearly_when_a_header_is_not_visible(headers: str) -> None:
+    client = _FakeLive(["Kick", "Snare", "Hat"])
+    clicks: list[list[tuple[float, float]]] = []
+
+    with pytest.raises(AppError) as exc:
+        group_tracks(
+            client,
+            1,
+            2,
+            osascript=_live(client, headers=headers),
+            click=clicks.append,
+            sleep=_no_wait,
+        )
+
+    assert "not visible in Live: Hat" in exc.value.message
+    assert clicks == []
+
+
+def test_group_rejects_a_bad_range_and_duplicate_names() -> None:
+    client = _FakeLive(["Kick", "Snare", "Hat"])
+    # Never let a validation miss reach the real mouse: click is a no-op here.
+    for first, last in ((0, 5), (2, 1)):
+        with pytest.raises(AppError) as exc:
+            group_tracks(
+                client, first, last, osascript=_live(client), click=_no_click, sleep=_no_wait
+            )
+        assert "not in the set" in exc.value.message
+
+    duplicates = _FakeLive(["Pad", "Pad", "Lead"])
+    with pytest.raises(AppError) as exc:
+        group_tracks(duplicates, 0, 1, osascript=_live(duplicates), click=_no_click, sleep=_no_wait)
+    assert "unique names" in exc.value.message
+
+
+def test_ungroup_refuses_a_track_that_is_not_a_group() -> None:
+    client = _FakeLive(["Kick"])
+
+    with pytest.raises(AppError) as exc:
+        ungroup_track(client, 0, osascript=_live(client), click=_no_click, sleep=_no_wait)
+
+    assert "not a group track" in exc.value.message
+
+
+def test_freeze_waits_until_live_reports_the_track_frozen() -> None:
+    client = _FakeLive(["Kick"], frozen_on_poll=2)
+
+    result = freeze_track(client, 0, osascript=_live(client), sleep=_no_wait)
+
+    assert result == {"track": 0, "frozen": True}
+    assert client.polls == 2
+
+
+def test_click_menu_refuses_a_disabled_item() -> None:
+    scripts: list[str] = []
+
+    def disabled(script: str) -> str:
+        scripts.append(script)
+        return "false"
+
+    with pytest.raises(AppError) as exc:
+        click_menu("Edit", "Group Tracks", disabled)
+
+    assert "not available" in exc.value.message
+    assert not any("click menu item" in s for s in scripts)
+
+
+def test_to_midi_rejects_an_unknown_kind() -> None:
+    client = _FakeLive(["Audio"])
+
+    with pytest.raises(AppError) as exc:
+        clip_to_midi(client, "bogus", 0, 0, osascript=_live(client), sleep=_no_wait)
+
+    assert "kind must be one of" in exc.value.message
+    assert client.selected == []
+
+
+def test_bounce_without_yes_exits_with_invalid_argument(runner, cli_app) -> None:
+    result = runner.invoke(cli_app, ["--output", "json", "live-menu", "bounce", "0"])
+
+    assert result.exit_code == ExitCode.INVALID_ARGUMENT.value
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "INVALID_ARGUMENT"

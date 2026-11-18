@@ -11,6 +11,11 @@ _TRANSPORT_STATE_TIMEOUT_SECONDS = 1.0
 _TRANSPORT_STATE_POLL_INTERVAL_SECONDS = 0.01
 
 
+def _armed(track: Any) -> bool:
+    # Group tracks raise on .arm (a RuntimeError, so getattr's default does not help).
+    return bool(track.arm) if getattr(track, "can_be_armed", True) else False
+
+
 class LiveBackendSongSessionMixin:
     def song_info(self) -> dict[str, Any]:
         song = self._ctx._song()
@@ -209,7 +214,7 @@ class LiveBackendSongSessionMixin:
             "is_midi_track": bool(getattr(target, "has_midi_input", False)),
             "mute": bool(target.mute),
             "solo": bool(target.solo),
-            "arm": bool(getattr(target, "arm", False)),
+            "arm": _armed(target),
             "volume": float(target.mixer_device.volume.value),
             "panning": float(target.mixer_device.panning.value),
             "clip_slots": clip_slots,
@@ -226,7 +231,7 @@ class LiveBackendSongSessionMixin:
                     "name": str(track.name),
                     "mute": bool(track.mute),
                     "solo": bool(track.solo),
-                    "arm": bool(getattr(track, "arm", False)),
+                    "arm": _armed(track),
                     "volume": float(track.mixer_device.volume.value),
                 }
             )

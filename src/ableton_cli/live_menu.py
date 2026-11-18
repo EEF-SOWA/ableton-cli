@@ -1,0 +1,287 @@
+"""Live features the script API lacks (group tracks, freeze, bounce, MIDI conversion), done
+through Live's own menus (macOS only).
+
+The target is selected through the Remote Script first. Grouping needs Live's own track
+selection, which the API cannot make: Live 12 exposes the session track headers as
+accessibility rows, so their screen positions are read and real mouse clicks (click the
+first, Shift-click the last) select the range. That brings Live to the front and moves
+the pointer for a moment. The terminal needs Accessibility permission.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import sys
+import time
+from collections.abc import Callable
+from typing import Any
+
+from .errors import AppError, ErrorCode, ExitCode
+from .live_dialog import PROCESS_NAME, _osascript, read_live_dialog
+from .live_restart import DEFAULT_APP
+
+Point = tuple[float, float]
+
+_TO_MIDI = {
+    "slice": "Slice to New MIDI Track",
+    "melody": "Convert Melody to New MIDI Track",
+    "harmony": "Convert Harmony to New MIDI Track",
+    "drums": "Convert Drums to New MIDI Track",
+}
+
+
+def _fail(message: str, hint: str) -> AppError:
+    return AppError(
+        error_code=ErrorCode.INVALID_ARGUMENT,
+        message=message,
+        hint=hint,
+        exit_code=ExitCode.EXECUTION_FAILED,
+    )
+
+
+def _menu_item(menu: str, item: str) -> str:
+    return (
+        f'menu item "{item}" of menu 1 of menu bar item "{menu}" of menu bar 1 '
+        f'of process "{PROCESS_NAME}"'
+    )
+
+
+def menu_enabled(menu: str, item: str, osascript: Callable[[str], str] = _osascript) -> bool:
+    script = f'tell application "System Events" to get enabled of {_menu_item(menu, item)}'
+    try:
+        return osascript(script).strip() == "true"
+    except OSError:
+        return False
+
+
+def click_menu(menu: str, item: str, osascript: Callable[[str], str] = _osascript) -> None:
+    if not menu_enabled(menu, item, osascript):
+        raise _fail(
+            f"Live's {menu} > {item} is not available for this selection",
+            "Check the target in Live; the menu item is greyed out.",
+        )
+    osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+
+
+def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_APP) -> None:
+    osascript(f'tell application "{app}" to activate')
+
+
+def header_points(
+    names: list[str], osascript: Callable[[str], str] = _osascript
+) -> dict[str, Point]:
+    """Screen points inside the session track headers with these names (visible ones only)."""
+    script = f"""
+tell application "System Events" to tell process "{PROCESS_NAME}"
+  set w to window 1
+  set {{wx, wy}} to position of w
+  set {{ww, wh}} to size of w
+  set out to "W|" & wx & "|" & wy & "|" & ww & "|" & wh & linefeed
+  repeat with r in rows of outline 1 of group "Session" of group 1 of w
+    set {{x, y}} to position of r
+    set {{rw, rh}} to size of r
+    set out to out & "R|" & (title of r as text) & "|" & x & "|" & y
+    set out to out & "|" & rw & "|" & rh & linefeed
+  end repeat
+  return out
+end tell
+"""
+    window = (0.0, 0.0, 0.0, 0.0)
+    points: dict[str, Point] = {}
+    for line in osascript(script).splitlines():
+        parts = line.split("|")
+        if parts[0] == "W":
+            window = tuple(float(v) for v in parts[1:5])  # type: ignore[assignment]
+        elif parts[0] == "R" and parts[1] in names:
+            x, y, w, h = (float(v) for v in parts[2:6])
+            # A little below the top edge: the name strip, which selects the track.
+            px, py = x + w / 2, y + min(8.0, h / 2)
+            wx, wy, ww, wh = window
+            if wx <= px <= wx + ww and wy <= py <= wy + wh:
+                points[parts[1]] = (px, py)
+    return points
+
+
+def post_clicks(points: list[Point], sleep: Callable[[float], None] = time.sleep) -> None:
+    """Click the first point, then Shift-click the rest, with real mouse events."""
+    cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("ApplicationServices"))
+
+    class _Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+    cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+    cg.CGEventCreateMouseEvent.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        _Point,
+        ctypes.c_uint32,
+    ]
+    cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    cg.CFRelease.argtypes = [ctypes.c_void_p]
+    shift = 0x20000
+    for index, (x, y) in enumerate(points):
+        for kind in (1, 2):  # left mouse down, up
+            event = cg.CGEventCreateMouseEvent(None, kind, _Point(x, y), 0)
+            cg.CGEventSetFlags(event, shift if index else 0)
+            cg.CGEventPost(0, event)
+            cg.CFRelease(event)
+            sleep(0.05)
+        sleep(0.2)
+
+
+def _require_macos() -> None:
+    if sys.platform != "darwin":
+        raise _fail("live-menu needs macOS", "Use Live's menus directly.")
+
+
+def _index_ref(index: int) -> dict[str, Any]:
+    return {"mode": "index", "index": index}
+
+
+def _track_names(client: Any) -> list[str]:
+    return [str(t["name"]) for t in client.tracks_list()["tracks"]]
+
+
+def group_tracks(
+    client: Any,
+    first: int,
+    last: int,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    click: Callable[[list[Point]], None] = post_clicks,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Group the tracks first..last (a contiguous range) with Edit > Group Tracks."""
+    _require_macos()
+    names = _track_names(client)
+    if not 0 <= first <= last < len(names):
+        raise _fail(f"tracks {first}..{last} are not in the set", "Use indexes from tracks list.")
+    wanted = names[first : last + 1]
+    if len(set(wanted)) != len(wanted) or any(names.count(n) > 1 for n in wanted):
+        raise _fail("The tracks to group need unique names", "Rename duplicates first.")
+    client.view_show("session")
+    client.view_select(track_ref=_index_ref(first))  # makes Live scroll to it
+    activate(osascript)
+    sleep(0.4)
+    points = header_points([wanted[0], wanted[-1]], osascript)
+    missing = [n for n in (wanted[0], wanted[-1]) if n not in points]
+    if missing:
+        raise _fail(
+            f"Track headers not visible in Live: {', '.join(missing)}",
+            "Scroll Live's Session View so both tracks show, or group fewer tracks.",
+        )
+    click([points[wanted[0]]] if first == last else [points[wanted[0]], points[wanted[-1]]])
+    sleep(0.3)
+    click_menu("Edit", "Group Tracks", osascript)
+    sleep(0.8)
+    after = _track_names(client)
+    grouped = [
+        i
+        for i, name in enumerate(after)
+        if name in wanted and client.lom_get(kind="track", track=i)["values"].get("is_grouped")
+    ]
+    if len(after) != len(names) + 1 or len(grouped) != len(wanted):
+        raise _fail(
+            "Live did not group the tracks as asked",
+            "Check Live's selection and undo if something else was grouped.",
+        )
+    return {"group_track": first, "grouped": grouped, "track_count": len(after)}
+
+
+def ungroup_track(
+    client: Any,
+    track: int,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    click: Callable[[list[Point]], None] = post_clicks,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    _require_macos()
+    names = _track_names(client)
+    if not 0 <= track < len(names):
+        raise _fail(f"track {track} is not in the set", "Use an index from tracks list.")
+    if not client.lom_get(kind="track", track=track)["values"].get("is_foldable"):
+        raise _fail(f"Track {track} is not a group track", "Ungroup a group track.")
+    client.view_show("session")
+    client.view_select(track_ref=_index_ref(track))
+    activate(osascript)
+    sleep(0.4)
+    points = header_points([names[track]], osascript)
+    if names[track] not in points:
+        raise _fail("The group track header is not visible", "Scroll Live to show it.")
+    click([points[names[track]]])
+    sleep(0.3)
+    click_menu("Edit", "Ungroup Tracks", osascript)
+    sleep(0.8)
+    return {"ungrouped": track, "track_count": len(_track_names(client))}
+
+
+def freeze_track(
+    client: Any,
+    track: int,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    sleep: Callable[[float], None] = time.sleep,
+    wait_seconds: float = 120.0,
+) -> dict[str, Any]:
+    """Edit > Freeze Track on the selected track; waits until Live reports it frozen."""
+    _require_macos()
+    client.view_select(track_ref=_index_ref(track))
+    sleep(0.2)
+    click_menu("Edit", "Freeze Track", osascript)
+    waited = 0.0
+    while waited < wait_seconds:
+        if client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
+            return {"track": track, "frozen": True}
+        sleep(0.5)
+        waited += 0.5
+    return {"track": track, "frozen": False, "note": "Live is still freezing"}
+
+
+def bounce_track(
+    client: Any,
+    track: int,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Edit > Bounce Track in Place: replaces the track's devices and clips with audio."""
+    _require_macos()
+    client.view_select(track_ref=_index_ref(track))
+    sleep(0.2)
+    click_menu("Edit", "Bounce Track in Place", osascript)
+    sleep(1.0)
+    dialog = read_live_dialog(osascript)
+    return {"track": track, "bounced": True, "dialog": dialog.to_dict() if dialog else None}
+
+
+def clip_to_midi(
+    client: Any,
+    kind: str,
+    track: int,
+    clip: int,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Create > Slice/Convert ... to New MIDI Track for an audio clip."""
+    _require_macos()
+    if kind not in _TO_MIDI:
+        raise _fail(f"kind must be one of {', '.join(_TO_MIDI)}", "Pick a conversion.")
+    before = len(_track_names(client))
+    client.view_show("session")
+    client.view_select(track_ref=_index_ref(track), clip=clip)
+    sleep(0.3)
+    click_menu("Create", _TO_MIDI[kind], osascript)
+    sleep(2.0)
+    dialog = read_live_dialog(osascript)
+    after = len(_track_names(client))
+    return {
+        "kind": kind,
+        # Live puts the new MIDI track right after the source track.
+        "new_track": track + 1 if after > before else None,
+        "track_count": after,
+        "dialog": dialog.to_dict() if dialog else None,
+    }

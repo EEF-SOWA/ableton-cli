@@ -45,6 +45,11 @@ uv run ableton-cli live-dialog status      # macOS: dialog blocking Live (e.g. "
 uv run ableton-cli live-dialog recover     # click Recover; other dialogs are left alone
 uv run ableton-cli live-set save            # macOS: File > Save Live Set (Set must have a file)
 uv run ableton-cli live-set open ~/Music/Idea.als   # add --discard-changes --yes to drop unsaved changes
+uv run ableton-cli live-menu group 0 2     # macOS: Edit > Group Tracks. Brings Live forward and moves the pointer.
+uv run ableton-cli live-menu ungroup 3     # macOS: Edit > Ungroup Tracks. Moves the pointer.
+uv run ableton-cli live-menu freeze 1      # macOS: Edit > Freeze Track. Waits until frozen.
+uv run ableton-cli live-menu bounce 1 --yes   # macOS: Edit > Bounce Track in Place. Needs --yes.
+uv run ableton-cli live-menu to-midi slice 1 0   # macOS: Create > Slice to New MIDI Track. Kinds: slice, melody, harmony, drums.
 uv run ableton-cli screenshot
 uv run ableton-cli screenshot --path ~/Desktop/live.png
 uv run ableton-cli screenshot --window Live --path /tmp/live-window.png

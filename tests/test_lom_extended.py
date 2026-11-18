@@ -178,3 +178,21 @@ def test_every_enum_row_lists_names_and_rejects_others() -> None:
             if prop.kind == "enum":
                 assert prop.names, (kind, name)
                 assert _to_live(name, prop, prop.names[-1]) == len(prop.names) - 1
+
+
+def test_tracks_list_survives_a_group_track(live) -> None:  # noqa: ANN001
+    backend, surface, _track = live
+
+    class GroupTrack:
+        name = "Group"
+        mute = solo = False
+        can_be_armed = False
+        mixer_device = NS(volume=NS(value=0.85), panning=NS(value=0.0))
+
+        @property
+        def arm(self) -> bool:
+            raise RuntimeError("Main and Return Tracks have no 'Arm' state!")
+
+    surface.song().tracks[-1] = GroupTrack()  # in place of the fixture's bare track
+    rows = backend.tracks_list()["tracks"]
+    assert rows[-1]["name"] == "Group" and rows[-1]["arm"] is False
