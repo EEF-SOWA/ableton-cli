@@ -234,6 +234,8 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("install-skill", None, _DESTRUCTIVE),
     _d("live-dialog recover", None, _WRITE),
     _d("live-dialog status", None, _READ),
+    _d("live-set open", None, _WRITE),
+    _d("live-set save", None, _WRITE),
     _d("master devices list", "master_devices_list", _READ),
     _d("master effect compressor keys", "master_effect_keys", _READ),
     _d("master effect compressor observe", "master_effect_observe", _READ),

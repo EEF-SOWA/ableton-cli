@@ -43,6 +43,8 @@ To verify that the latest Remote Script is active, run `uv run ableton-cli --out
 ```bash
 uv run ableton-cli live-dialog status      # macOS: dialog blocking Live (e.g. "recover your work?")
 uv run ableton-cli live-dialog recover     # click Recover; other dialogs are left alone
+uv run ableton-cli live-set save            # macOS: File > Save Live Set (Set must have a file)
+uv run ableton-cli live-set open ~/Music/Idea.als   # add --discard-changes --yes to drop unsaved changes
 uv run ableton-cli screenshot
 uv run ableton-cli screenshot --path ~/Desktop/live.png
 uv run ableton-cli screenshot --window Live --path /tmp/live-window.png

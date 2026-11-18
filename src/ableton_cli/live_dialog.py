@@ -123,11 +123,16 @@ def click_recover(
         label = dialog.buttons[0]
     else:
         return False
+    click_button(label, osascript)
+    return True
+
+
+def click_button(label: str, osascript: Callable[[str], str] = _osascript) -> None:
+    """Click a button of the dialog that read_live_dialog reads."""
     osascript(
         f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
         f'(first button of group 1 of window 1 whose description is "{label}")'
     )
-    return True
 
 
 def wait_and_recover(

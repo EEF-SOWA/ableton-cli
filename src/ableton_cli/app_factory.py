@@ -20,6 +20,7 @@ from .commands import (
     device,
     effect,
     live_dialog,
+    live_set,
     liveset,
     master,
     mixer,
@@ -70,6 +71,7 @@ _COMMAND_MODULES = (
     plugins,
     plugin_window,
     live_dialog,
+    live_set,
     screenshot,
     shortcuts,
 )
