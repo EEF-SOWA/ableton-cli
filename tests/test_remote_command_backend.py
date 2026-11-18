@@ -2684,3 +2684,19 @@ def test_dispatch_rejects_track_panning_out_of_range() -> None:
         )
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_execute_batch_rejects_multi_tick_locator_steps() -> None:
+    class _Backend(_BackendStub):
+        def locator_add(self, time: float, name: str):  # noqa: ANN201
+            yield
+            return {}
+
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(
+            _Backend(),
+            "execute_batch",
+            {"steps": [{"name": "locator_add", "args": {"time": 1, "name": "x"}}]},
+        )
+
+    assert exc_info.value.details["failed_error"]["code"] == "INVALID_ARGUMENT"

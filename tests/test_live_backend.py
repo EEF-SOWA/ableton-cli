@@ -1227,18 +1227,20 @@ def _song_with_cues(*cues: _CuePoint) -> _Song:
     return song
 
 
+def _run(steps: Any) -> Any:
+    """Drive a multi-tick backend command to completion, as the control surface does."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+
+
 def _locator_backend(*cues: _CuePoint) -> tuple[LiveBackend, _Song]:
     surface = _SurfaceStub()
     song = _song_with_cues(*cues)
     surface.song = lambda: song
     return LiveBackend(surface), song
-
-
-@pytest.fixture(autouse=True)
-def _no_locator_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    import remote_script.AbletonCliRemote.live_backend_parts.scenes_arrangement as mod
-
-    monkeypatch.setattr(mod, "sleep", lambda _s: None)
 
 
 def test_live_backend_locator_add_past_song_length_is_invalid_argument() -> None:
@@ -1257,7 +1259,7 @@ def test_live_backend_locator_add_past_song_length_is_invalid_argument() -> None
     song.__class__ = _Limited
 
     with pytest.raises(CommandError) as exc_info:
-        backend.locator_add(1000.0, "Late")
+        _run(backend.locator_add(1000.0, "Late"))
 
     assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
     assert "song_length" in exc_info.value.hint
@@ -1268,7 +1270,7 @@ def test_live_backend_locator_add_list_sorted_and_restores_playhead() -> None:
     backend, song = _locator_backend(_CuePoint(16.0, "Chorus"))
     song.current_song_time = 4.0
 
-    added = backend.locator_add(8.0, "Verse")
+    added = _run(backend.locator_add(8.0, "Verse"))
 
     assert added == {"index": 0, "name": "Verse", "time": 8.0}
     assert song.current_song_time == 4.0
@@ -1281,7 +1283,7 @@ def test_live_backend_locator_add_list_sorted_and_restores_playhead() -> None:
 def test_live_backend_locator_add_renames_instead_of_toggling_off() -> None:
     backend, song = _locator_backend(_CuePoint(8.0, "Verse"))
 
-    result = backend.locator_add(8.0, "Drop")
+    result = _run(backend.locator_add(8.0, "Drop"))
 
     assert result == {"index": 0, "name": "Drop", "time": 8.0}
     assert len(song.cue_points) == 1
@@ -1291,7 +1293,7 @@ def test_live_backend_locator_delete_removes_and_restores_playhead() -> None:
     backend, song = _locator_backend(_CuePoint(0.0, "Verse"), _CuePoint(16.0, "Chorus"))
     song.current_song_time = 4.0
 
-    result = backend.locator_delete(1)
+    result = _run(backend.locator_delete(1))
 
     assert result == {"index": 1, "name": "Chorus", "time": 16.0, "deleted": True}
     assert [cue.name for cue in song.cue_points] == ["Verse"]
@@ -1302,7 +1304,7 @@ def test_live_backend_locator_delete_out_of_range_is_explicit() -> None:
     backend, song = _locator_backend(_CuePoint(0.0, "Verse"))
 
     with pytest.raises(CommandError) as exc_info:
-        backend.locator_delete(1)
+        _run(backend.locator_delete(1))
 
     assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
     assert "out of range" in exc_info.value.message

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Generator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
@@ -444,9 +445,9 @@ class _TracksClipsBackend(Protocol):
 
     def locators_list(self) -> dict[str, Any]: ...
 
-    def locator_add(self, time: float, name: str) -> dict[str, Any]: ...
+    def locator_add(self, time: float, name: str) -> Generator[None, None, dict[str, Any]]: ...
 
-    def locator_delete(self, index: int) -> dict[str, Any]: ...
+    def locator_delete(self, index: int) -> Generator[None, None, dict[str, Any]]: ...
 
     def arrangement_clip_create(
         self,

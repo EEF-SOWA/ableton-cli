@@ -220,3 +220,44 @@ def test_retry_after_timeout_without_a_key_still_applies_twice(
         assert calls == ["add_notes_to_clip", "add_notes_to_clip"]
     finally:
         surface.disconnect()
+
+
+def test_multi_tick_command_resumes_on_later_ticks_and_blocks_the_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order: list[str] = []
+
+    def dispatch(_backend: Any, name: str, _args: dict[str, Any]) -> Any:
+        if name != "slow":
+            order.append(name)
+            return {"name": name}
+
+        def steps():  # noqa: ANN202
+            order.append("slow-1")
+            yield
+            order.append("slow-2")
+            return {"name": "slow"}
+
+        return steps()
+
+    monkeypatch.setattr(control_surface_module, "dispatch_command", dispatch)
+    surface = _make_surface(monkeypatch)
+    ticks: list[Callable[[], None]] = []
+    monkeypatch.setattr(surface, "schedule_message", lambda _d, cb: ticks.append(cb))
+
+    def request(name: str) -> _CommandRequest:
+        req = _CommandRequest(name=name, args={}, timeout_ms=1000, event=threading.Event())
+        surface._queue.put(req)
+        return req
+
+    slow, fast = request("slow"), request("fast")
+    surface._drain_requests()
+
+    assert order == ["slow-1"]  # the queued command waits for the deferred one
+    assert not slow.event.is_set() and not fast.event.is_set()
+
+    ticks.pop(0)()  # next tick finishes the deferred command
+    assert slow.result == {"name": "slow"}
+    surface._drain_requests()
+    assert order == ["slow-1", "slow-2", "fast"]
+    assert fast.result == {"name": "fast"}

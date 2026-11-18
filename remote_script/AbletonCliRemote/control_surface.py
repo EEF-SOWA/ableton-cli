@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import hmac
+import inspect
 import queue
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -120,6 +121,7 @@ class AbletonCliRemoteSurface(_ControlSurface):
         self._queue: queue.Queue[_CommandRequest] = queue.Queue()
         self._drain_lock = threading.Lock()
         self._drain_scheduled = False
+        self._deferred_active = False
         # Read and written only from `_drain_requests`, i.e. only on Live's
         # main thread, which serializes dispatch — so no lock is needed and no
         # request can observe another one mid-flight under the same key.
@@ -271,7 +273,7 @@ class AbletonCliRemoteSurface(_ControlSurface):
         finally:
             with self._drain_lock:
                 self._drain_scheduled = False
-                needs_reschedule = not self._queue.empty()
+                needs_reschedule = not self._queue.empty() and not self._deferred_active
         if needs_reschedule:
             self._schedule_drain()
 
@@ -315,6 +317,8 @@ class AbletonCliRemoteSurface(_ControlSurface):
         leave Live in a half-applied state — and at least one request is always
         processed, so an unusually small budget cannot starve the queue.
         """
+        if self._deferred_active:
+            return
         deadline = None if budget_s is None else time.monotonic() + budget_s
         dispatched = 0
         while True:
@@ -339,15 +343,42 @@ class AbletonCliRemoteSurface(_ControlSurface):
 
             dispatched += 1
             try:
-                request.result = dispatch_command(self._backend, request.name, request.args)
+                result = dispatch_command(self._backend, request.name, request.args)
             except Exception as exc:  # noqa: BLE001
                 request.error = exc
-            finally:
-                # Recorded even when the client already gave up waiting — that
-                # abandoned response is exactly what a retry needs to replay
-                # instead of applying the command a second time.
-                self._remember_response(request)
-                request.event.set()
+                self._finish_request(request)
+                continue
+            if inspect.isgenerator(result):
+                # A multi-tick command (e.g. locators): resume it on later ticks and hold
+                # the queue meanwhile so no other command runs between its steps.
+                self._deferred_active = True
+                self._advance_deferred(request, result)
+                return
+            request.result = result
+            self._finish_request(request)
+
+    def _finish_request(self, request: _CommandRequest) -> None:
+        # Recorded even when the client already gave up waiting — that
+        # abandoned response is exactly what a retry needs to replay
+        # instead of applying the command a second time.
+        self._remember_response(request)
+        request.event.set()
+
+    def _advance_deferred(
+        self, request: _CommandRequest, steps: Generator[None, None, dict[str, Any]]
+    ) -> None:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            request.result = stop.value
+        except Exception as exc:  # noqa: BLE001
+            request.error = exc
+        else:
+            self.schedule_message(1, lambda: self._advance_deferred(request, steps))
+            return
+        self._deferred_active = False
+        self._finish_request(request)
+        self._schedule_drain()
 
     def update_display(self) -> None:
         super().update_display()

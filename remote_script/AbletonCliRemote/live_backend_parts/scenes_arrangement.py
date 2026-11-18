@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import math
-from time import monotonic, sleep
+from collections.abc import Generator
 from typing import Any
 
 from ..command_backend import CommandError, RemoteErrorCode
 from ..command_backend_validators import _is_absolute_filesystem_path
 from .base import _invalid_argument, _not_supported_by_live_api
 
-_PLAYHEAD_SETTLE_SECONDS = 0.15
-_CUE_SETTLE_TIMEOUT_SECONDS = 1.5
-_CUE_SETTLE_POLL_SECONDS = 0.03
+_PLAYHEAD_SETTLE_TICKS = 2
+_CUE_SETTLE_TICKS = 5
 
 
 class LiveBackendScenesArrangementMixin:
@@ -361,9 +360,10 @@ class LiveBackendScenesArrangementMixin:
     def _cue_at(cues: list[Any], time: float) -> Any | None:
         return next((cue for cue in cues if abs(float(cue.time) - time) < 1e-6), None)
 
-    def _toggle_cue_at(self, time_beats: float, *, expect_cue: bool) -> None:
-        # Live only toggles a cue at the playhead, and the engine applies a playhead move
-        # (and the toggle) a few ms after the call, so wait for each before moving on.
+    def _toggle_cue_at(self, time_beats: float, *, expect_cue: bool) -> Generator[None, None, None]:
+        # Live only toggles a cue at the playhead, and it applies a playhead move only after
+        # control returns to its main loop, so each `yield` hands the tick back to Live
+        # (the control surface resumes the generator on a later tick).
         song = self._ctx._song()
         previous = song.current_song_time
         try:
@@ -381,15 +381,16 @@ class LiveBackendScenesArrangementMixin:
                         "song_length": self._ctx._safe_float(getattr(song, "song_length", None)),
                     },
                 ) from exc
-            sleep(_PLAYHEAD_SETTLE_SECONDS)
+            for _ in range(_PLAYHEAD_SETTLE_TICKS):
+                yield
             song.set_or_delete_cue()
-            deadline = monotonic() + _CUE_SETTLE_TIMEOUT_SECONDS
-            while (self._cue_at(self._cue_points(), time_beats) is not None) != expect_cue:
-                if monotonic() >= deadline:
+            for _ in range(_CUE_SETTLE_TICKS):
+                if (self._cue_at(self._cue_points(), time_beats) is not None) == expect_cue:
                     break
-                sleep(_CUE_SETTLE_POLL_SECONDS)
+                yield
         finally:
             song.current_song_time = previous
+        yield
 
     def locators_list(self) -> dict[str, Any]:
         return {
@@ -399,10 +400,10 @@ class LiveBackendScenesArrangementMixin:
             ]
         }
 
-    def locator_add(self, time: float, name: str) -> dict[str, Any]:
+    def locator_add(self, time: float, name: str) -> Generator[None, None, dict[str, Any]]:
         cue = self._cue_at(self._cue_points(), time)
         if cue is None:
-            self._toggle_cue_at(time, expect_cue=True)
+            yield from self._toggle_cue_at(time, expect_cue=True)
             cues = self._cue_points()
             cue = self._cue_at(cues, time)
             if cue is None:
@@ -415,7 +416,7 @@ class LiveBackendScenesArrangementMixin:
         index = self._cue_points().index(cue)
         return {"index": index, "name": str(cue.name), "time": float(cue.time)}
 
-    def locator_delete(self, index: int) -> dict[str, Any]:
+    def locator_delete(self, index: int) -> Generator[None, None, dict[str, Any]]:
         cues = self._cue_points()
         if index < 0 or index >= len(cues):
             raise _invalid_argument(
@@ -425,7 +426,7 @@ class LiveBackendScenesArrangementMixin:
             )
         cue = cues[index]
         name, time = str(cue.name), float(cue.time)
-        self._toggle_cue_at(time, expect_cue=False)
+        yield from self._toggle_cue_at(time, expect_cue=False)
         if self._cue_at(self._cue_points(), time) is not None:
             raise CommandError(
                 code=RemoteErrorCode.INTERNAL_ERROR,

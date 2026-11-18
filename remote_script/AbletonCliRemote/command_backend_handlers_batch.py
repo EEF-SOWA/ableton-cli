@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from typing import Any
 
@@ -63,6 +64,12 @@ def make_execute_batch_handler(dispatch_command: DispatchCallable) -> Handler:
             step_args = dict(step["args"])
             try:
                 step_result = dispatch_command(backend, step_name, step_args)
+                if inspect.isgenerator(step_result):
+                    step_result.close()
+                    raise _invalid_argument(
+                        message=f"{step_name} spans several Live ticks and cannot run in a batch",
+                        hint=f"Run '{step_name}' as its own command.",
+                    )
                 results.append(
                     {
                         "index": index,
