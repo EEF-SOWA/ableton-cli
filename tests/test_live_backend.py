@@ -2912,6 +2912,85 @@ def test_live_backend_clip_groove_commands() -> None:
     assert cleared["groove_path"] is None
 
 
+class _Groove:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _GroovePool:
+    def __init__(self) -> None:
+        self.grooves: list[_Groove] = []
+
+
+class _Live12Clip(_Clip):
+    """Live 12: clip.groove takes a Groove object and there is no per-clip groove amount."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "groove" and not isinstance(value, _Groove) and hasattr(self, "groove"):
+            raise TypeError("Python argument types did not match C++ signature")
+        if name == "groove_amount" and hasattr(self, "groove"):
+            return
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if name == "groove":
+            object.__setattr__(self, "groove", None)
+            return
+        super().__delattr__(name)
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "groove_amount":
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+
+def test_live_backend_clip_groove_uses_the_groove_pool_on_live_12() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    song = surface.song()
+    song.groove_pool = _GroovePool()
+    song.groove_amount = 1.0
+    backend.create_clip(0, 0, 4.0)
+    slot = song.tracks[0].clip_slots[0]
+    slot.clip.__class__ = _Live12Clip
+    browser = surface.application().browser
+    loads: list[str] = []
+
+    def _load_groove(item: Any) -> None:
+        loads.append(str(item.uri))
+        song.groove_pool.grooves.append(_Groove(str(item.name).removesuffix(".agr")))
+
+    browser.load_item = _load_groove
+
+    first = backend.clip_groove_set(0, 0, "groove:hip-hop-boom-bap-16ths-90")
+    assert isinstance(slot.clip.groove, _Groove)
+    assert first["groove_name"] == "Hip Hop Boom Bap 16ths 90 bpm.agr"
+    # the second assignment reuses the pooled groove instead of loading it again
+    backend.clip_groove_set(0, 0, "grooves/Hip Hop Boom Bap 16ths 90 bpm.agr")
+    assert loads == ["groove:hip-hop-boom-bap-16ths-90"]
+    assert len(song.groove_pool.grooves) == 1
+
+    amount = backend.clip_groove_amount_set(0, 0, 0.4)
+    assert (amount["amount"], amount["amount_scope"], song.groove_amount) == (0.4, "global", 0.4)
+
+    # a groove changed in Live's UI is reported by its pool name
+    slot.clip.groove = _Groove("MPC 16 Swing-62")
+    seen = backend.clip_groove_get(0, 0)
+    assert (seen["groove_name"], seen["groove_uri"]) == ("MPC 16 Swing-62", None)
+
+    cleared = backend.clip_groove_clear(0, 0)
+    assert cleared["has_groove"] is False
+
+
+def test_groove_target_uri_with_slashes_is_not_a_path() -> None:
+    from remote_script.AbletonCliRemote.live_backend_parts.tracks_clips import (
+        LiveBackendTracksClipsMixin as Clips,
+    )
+
+    assert Clips._looks_like_uri("query:LivePacks#www.ableton.com/0:Grooves:Swing.agr")
+    assert not Clips._looks_like_uri("packs/Core Library/Grooves/Swing 16ths 52.agr")
+
+
 def test_live_backend_load_drum_kit_requires_explicit_selection() -> None:
     backend = LiveBackend(_SurfaceStub())
     by_uri = backend.load_drum_kit(0, "rack:drums", kit_uri="kit:acoustic", kit_path=None)

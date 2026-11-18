@@ -57,9 +57,23 @@ class LiveBackendTracksClipsMixin:
     def _is_groove_item_name(name: str) -> bool:
         return name.lower().endswith(".agr")
 
-    def _resolve_groove_target(self, target: str) -> dict[str, str | None]:
+    def _groove_in_pool(self, name: str) -> Any | None:
+        pool = getattr(self._ctx._song(), "groove_pool", None)
+        for groove in list(getattr(pool, "grooves", []) or []):
+            if str(getattr(groove, "name", "")) == name:
+                return groove
+        return None
+
+    @staticmethod
+    def _looks_like_uri(target: str) -> bool:
+        # Browser URIs such as query:LivePacks#www.ableton.com/0:Grooves:... contain "/" too;
+        # a path never has ":" in its first segment.
+        head = target.split("/", 1)[0]
+        return ":" in head
+
+    def _resolve_groove_target(self, target: str) -> dict[str, Any]:
         parsed_target = str(target).strip()
-        if "/" in parsed_target:
+        if "/" in parsed_target and not self._looks_like_uri(parsed_target):
             item = self._ctx.services.browser._resolve_browser_path(parsed_target)
             item_path = parsed_target
             uri_raw = getattr(item, "uri", None)
@@ -77,7 +91,8 @@ class LiveBackendTracksClipsMixin:
         else:
             raise _invalid_argument(
                 message=f"target must include '/' (path) or ':' (uri), got {parsed_target!r}",
-                hint="Use a groove path like grooves/Hip Hop Boom Bap 16ths 90 bpm.agr.",
+                hint="Use a groove path from browser search, like "
+                "packs/Core Library/Grooves/Swing/Basic/Swing 16ths 52.agr.",
             )
 
         item_name = str(getattr(item, "name", "")).strip()
@@ -91,6 +106,7 @@ class LiveBackendTracksClipsMixin:
             "uri": item_uri,
             "path": item_path,
             "name": item_name,
+            "item": item,
         }
 
     def _clip_groove_payload(
@@ -113,6 +129,14 @@ class LiveBackendTracksClipsMixin:
         if groove_uri is None and isinstance(current_groove, str):
             normalized_current = current_groove.strip()
             groove_uri = normalized_current or None
+        # On Live the clip holds a Groove object from the song's groove pool; its name is the
+        # .agr file name without the extension.
+        pool_name = None
+        if current_groove is not None and not isinstance(current_groove, str):
+            try:
+                pool_name = str(getattr(current_groove, "name", "") or "").strip() or None
+            except Exception:
+                pool_name = None
         groove_path = (
             str(stored_path).strip()
             if isinstance(stored_path, str) and str(stored_path).strip()
@@ -123,18 +147,18 @@ class LiveBackendTracksClipsMixin:
             if isinstance(stored_name, str) and str(stored_name).strip()
             else None
         )
+        if pool_name is not None and (
+            groove_name is None or groove_name.removesuffix(".agr") != pool_name
+        ):
+            # Changed outside ableton-cli (or never stored): trust the clip, not the cache.
+            groove_uri, groove_path, groove_name = None, None, pool_name
 
-        amount_attr = self._clip_groove_amount_attr_name(clip_obj)
-        amount: float | None = None
-        if amount_attr is not None:
-            raw_amount = getattr(clip_obj, amount_attr, None)
-            if isinstance(raw_amount, (int, float)):
-                amount = float(raw_amount)
+        amount, _scope = self._groove_amount(clip_obj)
 
         return {
             "track": track,
             "clip": clip,
-            "has_groove": bool(groove_uri or groove_path or current_groove),
+            "has_groove": bool(groove_uri or groove_path or groove_name),
             "groove_uri": groove_uri,
             "groove_path": groove_path,
             "groove_name": groove_name,
@@ -172,10 +196,35 @@ class LiveBackendTracksClipsMixin:
             groove_attr=groove_attr,
         )
 
+    def _groove_amount(self, clip_obj: Any) -> tuple[float | None, str]:
+        """The clip's own groove amount if Live exposes one, else the song-wide Global Amount."""
+        amount_attr = self._clip_groove_amount_attr_name(clip_obj)
+        if amount_attr is not None:
+            raw = getattr(clip_obj, amount_attr, None)
+            return (float(raw) if isinstance(raw, (int, float)) else None), "clip"
+        raw = getattr(self._ctx._song(), "groove_amount", None)
+        return (float(raw) if isinstance(raw, (int, float)) else None), "global"
+
     def clip_groove_set(self, track: int, clip: int, target: str) -> dict[str, Any]:
         clip_obj, groove_attr = self._require_clip_with_groove_support(track=track, clip=clip)
         target_info = self._resolve_groove_target(target)
-        groove_value = target_info["uri"] or target_info["path"]
+        song = self._ctx._song()
+        if getattr(song, "groove_pool", None) is None:
+            # Older APIs take the browser reference directly.
+            groove_value: Any = target_info["uri"] or target_info["path"]
+        else:
+            # Live 12 wants a Groove object: load the .agr into the pool once, then assign it.
+            stem = str(target_info["name"]).removesuffix(".agr")
+            groove_value = self._groove_in_pool(stem)
+            if groove_value is None:
+                self._ctx.services.browser._browser().load_item(target_info["item"])
+                groove_value = self._groove_in_pool(stem)
+            if groove_value is None:
+                raise CommandError(
+                    code="INTERNAL_ERROR",
+                    message=f"Groove '{stem}' did not appear in the groove pool after loading",
+                    hint="Open the Groove Pool in Live and drag the groove in once, then retry.",
+                )
         setattr(clip_obj, groove_attr, groove_value)
         clip_obj._ableton_cli_groove_uri = target_info["uri"]  # noqa: SLF001
         clip_obj._ableton_cli_groove_path = target_info["path"]  # noqa: SLF001
@@ -201,22 +250,37 @@ class LiveBackendTracksClipsMixin:
                 hint="Set a groove with 'clip groove set' before changing amount.",
             )
         amount_attr = self._clip_groove_amount_attr_name(clip_obj)
-        if amount_attr is None:
-            raise _not_supported_by_live_api(
-                message="Clip groove amount API is not available in Live API",
-                hint="Use a Live version exposing clip groove amount.",
-            )
-        setattr(clip_obj, amount_attr, float(value))
-        return self._clip_groove_payload(
+        if amount_attr is not None:
+            setattr(clip_obj, amount_attr, float(value))
+            scope = "clip"
+        else:
+            # Live 12 has no per-clip amount; the Groove Pool's Global Amount scales every groove.
+            self._ctx._song().groove_amount = float(value)
+            scope = "global"
+        payload = self._clip_groove_payload(
             track=track,
             clip=clip,
             clip_obj=clip_obj,
             groove_attr=groove_attr,
         )
+        payload["amount_scope"] = scope
+        return payload
 
     def clip_groove_clear(self, track: int, clip: int) -> dict[str, Any]:
         clip_obj, groove_attr = self._require_clip_with_groove_support(track=track, clip=clip)
-        setattr(clip_obj, groove_attr, None)
+        try:
+            setattr(clip_obj, groove_attr, None)
+        except Exception as none_error:  # Live 12.4's binding accepts only a Groove object
+            try:
+                delattr(clip_obj, groove_attr)
+            except Exception as del_error:
+                raise _not_supported_by_live_api(
+                    message=(
+                        "Live does not let the API remove a clip's groove "
+                        f"(set None: {none_error}; del: {del_error})"
+                    ),
+                    hint="Remove it in Live's clip view (Groove: None), or set a different groove.",
+                ) from del_error
         clip_obj._ableton_cli_groove_uri = None  # noqa: SLF001
         clip_obj._ableton_cli_groove_path = None  # noqa: SLF001
         clip_obj._ableton_cli_groove_name = None  # noqa: SLF001
