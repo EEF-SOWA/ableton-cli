@@ -2982,6 +2982,22 @@ def test_live_backend_clip_groove_uses_the_groove_pool_on_live_12() -> None:
     assert cleared["has_groove"] is False
 
 
+def test_live_backend_undo_and_redo_use_the_song_history() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    song = surface.song()
+    calls: list[str] = []
+    song.can_undo = True
+    song.can_redo = False
+    song.undo = lambda: calls.append("undo")
+    song.redo = lambda: calls.append("redo")
+
+    assert backend.song_undo() == {"undone": True}
+    # nothing to redo: reported, not an error
+    assert backend.song_redo() == {"redone": False}
+    assert calls == ["undo"]
+
+
 def test_groove_target_uri_with_slashes_is_not_a_path() -> None:
     from remote_script.AbletonCliRemote.live_backend_parts.tracks_clips import (
         LiveBackendTracksClipsMixin as Clips,
