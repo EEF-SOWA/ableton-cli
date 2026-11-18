@@ -11,7 +11,7 @@ from ..config import default_config_path, init_config_file, update_config_value
 from ..doctor import run_doctor
 from ..errors import AppError, ErrorCode, ExitCode
 from ..installer import PluginSkill, install_remote_script, install_skill
-from ..live_dialog import wait_and_recover
+from ..live_dialog import click_recover, wait_and_recover
 from ..live_restart import DEFAULT_APP, restart_live
 from ..plugins.environment import PluginEnvironment
 from ..plugins.manifest import plugin_manifest_path
@@ -22,6 +22,7 @@ from ._validation import invalid_argument, require_non_empty_string
 config_app = typer.Typer(help="Configuration commands", no_args_is_help=True)
 
 RECOVER_WAIT_SECONDS = 45.0
+RECOVER_FOLLOW_UP_SECONDS = 15.0
 
 
 def _format_doctor_human(result: dict[str, object]) -> str:
@@ -193,6 +194,16 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
                 ),
             ),
         ] = False,
+        no_recover: Annotated[
+            bool,
+            typer.Option(
+                "--no-recover",
+                help=(
+                    "With --restart-live: decline Live's crash-recovery dialog and open a clean "
+                    "set instead, discarding the unsaved work it would have recovered."
+                ),
+            ),
+        ] = False,
         grace_seconds: Annotated[
             float,
             typer.Option(
@@ -207,6 +218,11 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
     ) -> None:
         def _run() -> dict[str, object]:
             runtime = get_runtime(ctx)
+            if no_recover and not restart_live_flag:
+                raise invalid_argument(
+                    message="--no-recover only applies with --restart-live.",
+                    hint="Add --restart-live, or drop --no-recover.",
+                )
             if restart_live_flag and not yes:
                 raise invalid_argument(
                     message="--restart-live quits Live and requires --yes.",
@@ -222,7 +238,11 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
                 restart_result = restart_live(
                     app=app,
                     grace_seconds=grace_seconds,
-                    recover_dialog=lambda: wait_and_recover(RECOVER_WAIT_SECONDS),
+                    recover_dialog=lambda: wait_and_recover(
+                        RECOVER_WAIT_SECONDS,
+                        click=lambda: click_recover(recover=not no_recover, dismiss_ok=True),
+                        follow_up=RECOVER_FOLLOW_UP_SECONDS,
+                    ),
                 )
             if not verify:
                 return (

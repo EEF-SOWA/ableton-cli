@@ -84,3 +84,47 @@ def test_read_live_dialog_skips_osascript_off_macos(monkeypatch: pytest.MonkeyPa
 
     assert read_live_dialog(osascript) is None
     assert click_recover(osascript) is False
+
+
+def test_click_recover_can_decline_and_close_single_button_dialogs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    scripts: list[str] = []
+    shown = [_RECOVERY]
+
+    def osascript(script: str) -> str:
+        scripts.append(script)
+        return shown[0]
+
+    assert click_recover(osascript, recover=False) is True
+    assert 'description is "No"' in scripts[-1]
+
+    shown[0] = "T|Audio is disabled.\nB|OK\n"
+    assert click_recover(osascript) is False
+    assert click_recover(osascript, dismiss_ok=True) is True
+    assert 'description is "OK"' in scripts[-1]
+
+    shown[0] = "T|Save changes?\nB|No\nB|Yes\n"
+    assert click_recover(osascript, dismiss_ok=True) is False
+
+
+def test_wait_and_recover_keeps_polling_for_a_follow_up_dialog() -> None:
+    answers = iter([False, True, False, True, False, False])
+    sleeps: list[float] = []
+
+    assert (
+        wait_and_recover(10, click=lambda: next(answers), sleep=sleeps.append, follow_up=2) is True
+    )
+    assert len(sleeps) == 5  # second click at 3 s extends the wait to 5 s
+
+
+def test_wait_and_recover_stops_clicking_after_max_clicks() -> None:
+    clicks: list[bool] = []
+
+    def click() -> bool:
+        clicks.append(True)
+        return True
+
+    assert wait_and_recover(0, click=click, sleep=lambda _s: None, follow_up=2) is True
+    assert len(clicks) == 3

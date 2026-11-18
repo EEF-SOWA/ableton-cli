@@ -27755,6 +27755,9 @@
         "\u2502 --restart-live                          Quit Ableton Live after installing, force-kill it if it  \u2502",
         "\u2502                                         ignores the quit for the grace period, then relaunch it. \u2502",
         "\u2502                                         Requires --yes.                                          \u2502",
+        "\u2502 --no-recover                            With --restart-live: decline Live's crash-recovery       \u2502",
+        "\u2502                                         dialog and open a clean set instead, discarding the      \u2502",
+        "\u2502                                         unsaved work it would have recovered.                    \u2502",
         "\u2502 --restart-grace-seconds          FLOAT  Seconds to wait after the quit request before            \u2502",
         "\u2502                                         force-killing Live.                                      \u2502",
         "\u2502                                         [default: 10.0]                                          \u2502",
@@ -27862,6 +27865,32 @@
           "nargs": 1,
           "opts": [
             "--restart-live"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "With --restart-live: decline Live's crash-recovery dialog and open a clean set instead, discarding the unsaved work it would have recovered.",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "no_recover",
+          "nargs": 1,
+          "opts": [
+            "--no-recover"
           ],
           "prompt": null,
           "required": false,

@@ -3,7 +3,8 @@
 A force-killed Live asks "recover your work?" on the next launch and loads nothing
 (no Remote Script, no port) until the dialog is answered. The dialog is read and
 clicked through System Events, so the terminal needs Accessibility permission.
-Only the recovery dialog is answered automatically; any other dialog is just reported.
+Only the recovery dialog is answered automatically, plus a single-button dialog when
+dismissing is explicitly allowed; any other dialog is just reported.
 """
 
 from __future__ import annotations
@@ -99,12 +100,29 @@ def read_live_dialog(osascript: Callable[[str], str] = _osascript) -> LiveDialog
         return None
 
 
-def click_recover(osascript: Callable[[str], str] = _osascript) -> bool:
-    """Click Recover on Live's recovery dialog. False when no recovery dialog is showing."""
+def click_recover(
+    osascript: Callable[[str], str] = _osascript,
+    *,
+    recover: bool = True,
+    dismiss_ok: bool = False,
+) -> bool:
+    """Answer Live's recovery dialog (Recover, or the other button when recover is False).
+
+    With dismiss_ok, a dialog with a single button ("Audio is disabled") is closed too.
+    False when no such dialog is showing; dialogs with a real choice are left alone.
+    """
     dialog = read_live_dialog(osascript)
-    if dialog is None or not dialog.is_recovery:
+    if dialog is None:
         return False
-    label = next(b for b in dialog.buttons if b.lower() in _RECOVER_BUTTON_LABELS)
+    if dialog.is_recovery:
+        wanted = [b for b in dialog.buttons if (b.lower() in _RECOVER_BUTTON_LABELS) == recover]
+        if not wanted:
+            return False
+        label = wanted[0]
+    elif dismiss_ok and len(dialog.buttons) == 1:
+        label = dialog.buttons[0]
+    else:
+        return False
     osascript(
         f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
         f'(first button of group 1 of window 1 whose description is "{label}")'
@@ -118,13 +136,21 @@ def wait_and_recover(
     click: Callable[[], bool] = click_recover,
     sleep: Callable[[float], None] = time.sleep,
     interval: float = 1.0,
+    follow_up: float = 0.0,
+    max_clicks: int = 3,
 ) -> bool:
-    """Poll for the recovery dialog (it appears seconds after launch) and answer it."""
+    """Poll for the dialog (it appears seconds after launch) and answer it.
+
+    After an answer, keeps polling for follow_up more seconds: a second dialog can follow.
+    Stops answering after max_clicks so a dialog that never closes cannot loop forever.
+    """
     waited = 0.0
+    clicks = 0
     while True:
-        if click():
-            return True
+        if clicks < max_clicks and click():
+            clicks += 1
+            wait_seconds = waited + follow_up
         if waited >= wait_seconds:
-            return False
+            return clicks > 0
         sleep(interval)
         waited += interval

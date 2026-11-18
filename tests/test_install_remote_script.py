@@ -108,3 +108,57 @@ def test_install_remote_script_preserves_existing_remote_config(
     install_remote_script(dry_run=False, yes=True, platform_paths=platform_paths)
 
     assert (installed / "remote_config.json").read_text(encoding="utf-8") == '{"port": 8766}\n'
+
+
+def test_no_recover_without_restart_live_fails_explicitly() -> None:
+    import json
+
+    from typer.testing import CliRunner
+
+    from ableton_cli.cli import app
+
+    result = CliRunner().invoke(app, ["--output", "json", "install-remote-script", "--no-recover"])
+
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_restart_live_dialog_wiring_forwards_the_recovery_choice(monkeypatch) -> None:
+    from typer.testing import CliRunner
+
+    from ableton_cli.cli import app
+    from ableton_cli.commands import setup as setup_commands
+
+    clicked: list[dict[str, object]] = []
+    waits: list[tuple[float, float]] = []
+
+    monkeypatch.setattr(
+        setup_commands, "install_remote_script", lambda **_kwargs: {"action": "install"}
+    )
+
+    def wait_and_recover(wait_seconds, *, click, follow_up, **_kwargs):
+        waits.append((wait_seconds, follow_up))
+        click()
+        return False
+
+    def restart_live(**kwargs):
+        kwargs["recover_dialog"]()
+        return {"relaunched": True}
+
+    monkeypatch.setattr(setup_commands, "wait_and_recover", wait_and_recover)
+    monkeypatch.setattr(setup_commands, "restart_live", restart_live)
+    monkeypatch.setattr(setup_commands, "click_recover", lambda **kwargs: clicked.append(kwargs))
+
+    runner = CliRunner()
+    base = ["--output", "json", "install-remote-script", "--yes", "--restart-live"]
+    assert runner.invoke(app, base).exit_code == 0
+    assert runner.invoke(app, [*base, "--no-recover"]).exit_code == 0
+
+    assert clicked == [
+        {"recover": True, "dismiss_ok": True},
+        {"recover": False, "dismiss_ok": True},
+    ]
+    assert (
+        waits
+        == [(setup_commands.RECOVER_WAIT_SECONDS, setup_commands.RECOVER_FOLLOW_UP_SECONDS)] * 2
+    )
