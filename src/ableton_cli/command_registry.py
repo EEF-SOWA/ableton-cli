@@ -231,6 +231,8 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("effect utility set", "set_standard_effect_parameter_safe", _WRITE),
     _d("install-remote-script", None, _DESTRUCTIVE),
     _d("install-skill", None, _DESTRUCTIVE),
+    _d("live-dialog recover", None, _WRITE),
+    _d("live-dialog status", None, _READ),
     _d("master devices list", "master_devices_list", _READ),
     _d("master effect compressor keys", "master_effect_keys", _READ),
     _d("master effect compressor observe", "master_effect_observe", _READ),

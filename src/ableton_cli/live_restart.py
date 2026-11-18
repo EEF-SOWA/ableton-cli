@@ -50,6 +50,7 @@ def restart_live(
     run: Callable[[list[str]], None] = _run,
     sleep: Callable[[float], None] = time.sleep,
     launch: Callable[[str], None] | None = None,
+    recover_dialog: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Quit Live, wait up to the grace period, force-kill stragglers, and relaunch."""
     if pgrep is None:
@@ -78,4 +79,8 @@ def restart_live(
         _force_kill(pids, run)
         sleep(1.0)
     launch(app)
-    return {"app": app, "grace_seconds": grace_seconds, "force_killed": forced}
+    result: dict[str, Any] = {"app": app, "grace_seconds": grace_seconds, "force_killed": forced}
+    if recover_dialog is not None:
+        # A force-kill makes Live ask to recover; answer it or Live never loads the Remote Script.
+        result["recovered"] = recover_dialog()
+    return result

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import math
+from time import monotonic, sleep
 from typing import Any
 
 from ..command_backend import CommandError, RemoteErrorCode
 from ..command_backend_validators import _is_absolute_filesystem_path
 from .base import _invalid_argument, _not_supported_by_live_api
+
+_PLAYHEAD_SETTLE_SECONDS = 0.15
+_CUE_SETTLE_TIMEOUT_SECONDS = 1.5
+_CUE_SETTLE_POLL_SECONDS = 0.03
 
 
 class LiveBackendScenesArrangementMixin:
@@ -356,13 +361,33 @@ class LiveBackendScenesArrangementMixin:
     def _cue_at(cues: list[Any], time: float) -> Any | None:
         return next((cue for cue in cues if abs(float(cue.time) - time) < 1e-6), None)
 
-    def _toggle_cue_at(self, time: float) -> None:
-        # Live only toggles a cue at the playhead, so park it there and restore it after.
+    def _toggle_cue_at(self, time_beats: float, *, expect_cue: bool) -> None:
+        # Live only toggles a cue at the playhead, and the engine applies a playhead move
+        # (and the toggle) a few ms after the call, so wait for each before moving on.
         song = self._ctx._song()
         previous = song.current_song_time
         try:
-            song.current_song_time = time
+            try:
+                song.current_song_time = time_beats
+            except Exception as exc:  # Live raises a bare RuntimeError past the song length
+                raise _invalid_argument(
+                    message=f"Live cannot move the playhead to beat {time_beats}: {exc}",
+                    hint=(
+                        "Locators can only sit inside the arrangement length "
+                        "('song_length'); use an earlier beat or extend the arrangement."
+                    ),
+                    details={
+                        "time": time_beats,
+                        "song_length": self._ctx._safe_float(getattr(song, "song_length", None)),
+                    },
+                ) from exc
+            sleep(_PLAYHEAD_SETTLE_SECONDS)
             song.set_or_delete_cue()
+            deadline = monotonic() + _CUE_SETTLE_TIMEOUT_SECONDS
+            while (self._cue_at(self._cue_points(), time_beats) is not None) != expect_cue:
+                if monotonic() >= deadline:
+                    break
+                sleep(_CUE_SETTLE_POLL_SECONDS)
         finally:
             song.current_song_time = previous
 
@@ -377,7 +402,7 @@ class LiveBackendScenesArrangementMixin:
     def locator_add(self, time: float, name: str) -> dict[str, Any]:
         cue = self._cue_at(self._cue_points(), time)
         if cue is None:
-            self._toggle_cue_at(time)
+            self._toggle_cue_at(time, expect_cue=True)
             cues = self._cue_points()
             cue = self._cue_at(cues, time)
             if cue is None:
@@ -400,7 +425,7 @@ class LiveBackendScenesArrangementMixin:
             )
         cue = cues[index]
         name, time = str(cue.name), float(cue.time)
-        self._toggle_cue_at(time)
+        self._toggle_cue_at(time, expect_cue=False)
         if self._cue_at(self._cue_points(), time) is not None:
             raise CommandError(
                 code=RemoteErrorCode.INTERNAL_ERROR,

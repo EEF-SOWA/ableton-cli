@@ -11,6 +11,7 @@ from ..config import default_config_path, init_config_file, update_config_value
 from ..doctor import run_doctor
 from ..errors import AppError, ErrorCode, ExitCode
 from ..installer import PluginSkill, install_remote_script, install_skill
+from ..live_dialog import wait_and_recover
 from ..live_restart import DEFAULT_APP, restart_live
 from ..plugins.environment import PluginEnvironment
 from ..plugins.manifest import plugin_manifest_path
@@ -19,6 +20,8 @@ from ..runtime import RuntimeContext, execute_command, get_client, get_runtime
 from ._validation import invalid_argument, require_non_empty_string
 
 config_app = typer.Typer(help="Configuration commands", no_args_is_help=True)
+
+RECOVER_WAIT_SECONDS = 45.0
 
 
 def _format_doctor_human(result: dict[str, object]) -> str:
@@ -216,7 +219,11 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
             )
             restart_result: dict[str, object] | None = None
             if restart_live_flag and not dry_run:
-                restart_result = restart_live(app=app, grace_seconds=grace_seconds)
+                restart_result = restart_live(
+                    app=app,
+                    grace_seconds=grace_seconds,
+                    recover_dialog=lambda: wait_and_recover(RECOVER_WAIT_SECONDS),
+                )
             if not verify:
                 return (
                     {**install_result, "restart": restart_result}

@@ -41,6 +41,7 @@ class _ClientStub:
 
 def test_doctor_handles_unreachable_remote(monkeypatch) -> None:
     monkeypatch.setattr("ableton_cli.doctor.AbletonClient", lambda settings: _ClientStub())
+    monkeypatch.setattr("ableton_cli.doctor.read_live_dialog", lambda: None)
 
     result = run_doctor(
         Settings(
@@ -262,3 +263,32 @@ def test_doctor_warns_when_installed_remote_script_is_stale(monkeypatch, tmp_pat
     assert "install-remote-script --yes" in (check["hint"] or "")
     assert check["details"]["stale_paths"][0]["missing"] == ["new_module.py"]
     assert check["details"]["stale_paths"][0]["changed"] == ["__init__.py"]
+
+
+def test_doctor_reports_live_recovery_dialog_when_remote_is_unreachable(monkeypatch) -> None:
+    from ableton_cli.live_dialog import LiveDialog
+
+    monkeypatch.setattr("ableton_cli.doctor.AbletonClient", lambda settings: _ClientStub())
+    monkeypatch.setattr(
+        "ableton_cli.doctor.read_live_dialog",
+        lambda: LiveDialog("Live unexpectedly quit. Recover your work?", ("No", "Yes")),
+    )
+
+    result = run_doctor(
+        Settings(
+            host="127.0.0.1",
+            port=8765,
+            timeout_ms=2000,
+            log_level="INFO",
+            log_file=None,
+            protocol_version=2,
+            config_path="/tmp/not-found.toml",
+        ),
+        platform_paths=_PlatformPathsStub(),
+        plugin_health=PluginHealth(enabled=True),
+    )
+
+    checks = {item["name"]: item for item in result["checks"]}
+    assert checks["live_dialog"]["status"] == "FAIL"
+    assert "live-dialog recover" in checks["live_dialog"]["hint"]
+    assert checks["live_dialog"]["details"]["recovery"] is True

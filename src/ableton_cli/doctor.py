@@ -18,6 +18,7 @@ from .installer import (
     REMOTE_SCRIPT_DIR_NAME,
     remote_script_source_dir,
 )
+from .live_dialog import read_live_dialog
 from .platform_paths import PlatformPaths
 from .plugins.status import PluginHealth
 
@@ -359,6 +360,22 @@ def run_doctor(
                 },
             )
         )
+        dialog = read_live_dialog()
+        if dialog is not None:
+            checks.append(
+                _fail(
+                    "live_dialog",
+                    (
+                        "Live is waiting on a dialog and has not loaded the Remote Script. "
+                        + (
+                            "Run 'ableton-cli live-dialog recover' to answer it."
+                            if dialog.is_recovery
+                            else "Answer the dialog in Live."
+                        )
+                    ),
+                    dialog.to_dict(),
+                )
+            )
         checks.append(
             _warn(
                 "protocol_version",

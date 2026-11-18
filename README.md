@@ -26,7 +26,8 @@ Then use `ableton-cli` directly (no `uv run` prefix):
 
 ```bash
 ableton-cli install-remote-script --yes
-ableton-cli install-remote-script --yes --restart-live
+ableton-cli install-remote-script --yes --restart-live   # also clicks Recover if Live asks (force-kill)
+ableton-cli live-dialog status      # doctor reports a blocking Live dialog too (macOS Accessibility)
 ableton-cli doctor
 ```
 

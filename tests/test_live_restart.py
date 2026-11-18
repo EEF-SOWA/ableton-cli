@@ -71,3 +71,19 @@ def test_restart_live_skips_quit_when_live_is_not_running() -> None:
 
     assert cmds == [["open", "-a", "Live"]]
     assert result["force_killed"] is False
+
+
+def test_restart_live_recovers_after_launch_when_asked() -> None:
+    order: list[str] = []
+
+    result = restart_live(
+        app="Live",
+        pgrep=lambda _name: [],
+        run=lambda cmd: None,
+        sleep=lambda _s: None,
+        launch=lambda name: order.append("launch"),
+        recover_dialog=lambda: order.append("recover") or True,
+    )
+
+    assert order == ["launch", "recover"]
+    assert result["recovered"] is True

@@ -1234,6 +1234,36 @@ def _locator_backend(*cues: _CuePoint) -> tuple[LiveBackend, _Song]:
     return LiveBackend(surface), song
 
 
+@pytest.fixture(autouse=True)
+def _no_locator_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    import remote_script.AbletonCliRemote.live_backend_parts.scenes_arrangement as mod
+
+    monkeypatch.setattr(mod, "sleep", lambda _s: None)
+
+
+def test_live_backend_locator_add_past_song_length_is_invalid_argument() -> None:
+    backend, song = _locator_backend()
+
+    class _Limited(type(song)):
+        @property
+        def current_song_time(self) -> float:
+            return 0.0
+
+        @current_song_time.setter
+        def current_song_time(self, value: float) -> None:
+            if value > 100:
+                raise RuntimeError("Cannot set the Songtime behind the Songlength")
+
+    song.__class__ = _Limited
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.locator_add(1000.0, "Late")
+
+    assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
+    assert "song_length" in exc_info.value.hint
+    assert song.cue_points == []
+
+
 def test_live_backend_locator_add_list_sorted_and_restores_playhead() -> None:
     backend, song = _locator_backend(_CuePoint(16.0, "Chorus"))
     song.current_song_time = 4.0

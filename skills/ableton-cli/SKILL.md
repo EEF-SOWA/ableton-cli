@@ -41,6 +41,8 @@ To verify that the latest Remote Script is active, run `uv run ableton-cli --out
 ### Screenshot
 
 ```bash
+uv run ableton-cli live-dialog status      # macOS: dialog blocking Live (e.g. "recover your work?")
+uv run ableton-cli live-dialog recover     # click Recover; other dialogs are left alone
 uv run ableton-cli screenshot
 uv run ableton-cli screenshot --path ~/Desktop/live.png
 uv run ableton-cli screenshot --window Live --path /tmp/live-window.png
