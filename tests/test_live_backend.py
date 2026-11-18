@@ -1392,6 +1392,17 @@ def test_live_backend_session_snapshot() -> None:
     assert snapshot["session_info"]["track_count"] == 2
     assert snapshot["tracks_list"]["tracks"][0]["index"] == 0
     assert snapshot["scenes_list"]["scenes"][0]["index"] == 0
+    assert snapshot["tracks_detail"][0] == {"index": 0, "devices": ["Utility"], "clips": []}
+    assert snapshot["selection"] == {
+        "track": {"kind": "track", "index": 0, "name": "Track 1"},
+        "scene": 0,
+        "device": None,
+    }
+    assert snapshot["set"] == {"name": None, "file_path": None}
+
+    backend.create_clip(0, 1, 4.0)
+    detail = backend.session_snapshot()["tracks_detail"][0]
+    assert detail["clips"] == [{"index": 1, "name": "Clip"}]
 
 
 def test_live_backend_track_creation_and_rename() -> None:

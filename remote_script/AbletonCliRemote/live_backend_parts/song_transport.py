@@ -112,6 +112,65 @@ class LiveBackendSongSessionMixin:
             "session_info": self.get_session_info(),
             "tracks_list": self.tracks_list(),
             "scenes_list": self._ctx.services.scenes_arrangement.scenes_list(),
+            # One call for a client that summarizes the whole set: names only, no parameters.
+            "tracks_detail": [
+                self._track_detail(index, track)
+                for index, track in enumerate(list(self._ctx._song().tracks))
+            ],
+            "selection": self._selection(),
+            "set": self._set_identity(),
+        }
+
+    @staticmethod
+    def _track_detail(index: int, track: Any) -> dict[str, Any]:
+        clips = []
+        for slot_index, slot in enumerate(list(getattr(track, "clip_slots", []))):
+            if slot.has_clip:
+                clips.append({"index": slot_index, "name": str(getattr(slot.clip, "name", ""))})
+        return {
+            "index": index,
+            "devices": [str(getattr(d, "name", "")) for d in getattr(track, "devices", [])],
+            "clips": clips,
+        }
+
+    def _selection(self) -> dict[str, Any]:
+        song = self._ctx._song()
+        view = getattr(song, "view", None)
+        track = getattr(view, "selected_track", None)
+        located: dict[str, Any] | None = None
+        if track is not None:
+            groups = (("track", list(song.tracks)), ("return", list(song.return_tracks)))
+            for kind, candidates in groups:
+                for index, candidate in enumerate(candidates):
+                    if self._ctx._same_live_object(candidate, track):
+                        located = {"kind": kind, "index": index}
+                        break
+                if located is not None:
+                    break
+            if located is None:
+                located = {"kind": "master", "index": None}
+            located["name"] = str(getattr(track, "name", ""))
+        scene_index = None
+        selected_scene = getattr(view, "selected_scene", None)
+        for index, scene in enumerate(list(song.scenes)):
+            if selected_scene is not None and self._ctx._same_live_object(scene, selected_scene):
+                scene_index = index
+                break
+        device = getattr(getattr(track, "view", None), "selected_device", None)
+        return {
+            "track": located,
+            "scene": scene_index,
+            "device": None if device is None else str(getattr(device, "name", "")),
+        }
+
+    def _set_identity(self) -> dict[str, Any]:
+        song = self._ctx._song()
+        # shortcut: Live may not expose these to scripts; clients get null and show nothing.
+        name = getattr(song, "name", None)
+        path = getattr(song, "file_path", None)
+        return {
+            "name": None if name is None else str(name),
+            "file_path": None if path is None else str(path),
         }
 
     def get_track_info(self, track: int) -> dict[str, Any]:
