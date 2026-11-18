@@ -850,6 +850,21 @@ class LiveBackendTracksClipsMixin:
             destination_clip_obj.set_notes(tuple(live_notes))
         destination_clip_obj.name = str(getattr(source_clip, "name", ""))
 
+    def _duplicate_audio_clip(self, track: int, source_slot: Any, destination: int) -> None:
+        destination_slot = self._ctx._clip_slot_at(track, destination)
+        if destination_slot.has_clip:
+            raise _invalid_argument(
+                message=f"Destination clip slot already has a clip: {destination}",
+                hint="Use empty destination clip slots.",
+            )
+        duplicate_to = getattr(source_slot, "duplicate_clip_to", None)
+        if not callable(duplicate_to):
+            raise _not_supported_by_live_api(
+                message="Audio clip duplication needs ClipSlot.duplicate_clip_to",
+                hint="Use a Live version exposing ClipSlot.duplicate_clip_to.",
+            )
+        duplicate_to(destination_slot)
+
     def clip_duplicate(
         self,
         track: int,
@@ -884,7 +899,11 @@ class LiveBackendTracksClipsMixin:
                 hint="Duplicate only clips with positive length.",
             )
 
-        source_notes = self._ctx.services.clip_notes._clip_notes_extended(source_clip)
+        # Audio clips have no notes to rebuild a copy from; Live copies them slot to slot.
+        is_audio = bool(getattr(source_clip, "is_audio_clip", False))
+        source_notes = (
+            [] if is_audio else self._ctx.services.clip_notes._clip_notes_extended(source_clip)
+        )
         live_notes = [
             (
                 int(note["pitch"]),
@@ -914,6 +933,9 @@ class LiveBackendTracksClipsMixin:
                     hint="Remove duplicate destination clip indexes.",
                 )
             seen.add(destination)
+            if is_audio:
+                self._duplicate_audio_clip(track, source_slot, destination)
+                continue
             self._duplicate_clip_to_destination(
                 track=track,
                 destination_clip=destination,

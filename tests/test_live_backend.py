@@ -3932,6 +3932,22 @@ def test_live_12_warp_marker_object_order_is_checked_and_sample_time_interpolate
     assert interpolate_sample_time([(0.0, 0.0)], 1.0) is None
 
 
+def test_clip_duplicate_copies_audio_clips_slot_to_slot() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    _set_audio_source_clip(song, track=1, clip=0, length=8.0, file_path="/tmp/loop.wav")
+    source_slot = song.tracks[1].clip_slots[0]
+    copies: list[object] = []
+    source_slot.duplicate_clip_to = copies.append  # type: ignore[attr-defined]
+    while len(song.tracks[1].clip_slots) < 3:
+        song.tracks[1].clip_slots.append(type(source_slot)())
+
+    result = LiveBackend(surface).clip_duplicate(1, 0, dst_clip=2)
+
+    assert copies == [song.tracks[1].clip_slots[2]]
+    assert (result["duplicated"], result["note_count"]) == (True, 0)
+
+
 def test_clip_gain_uses_the_display_curve_on_live() -> None:
     from remote_script.AbletonCliRemote.live_backend_parts.tracks_clips import (
         clip_gain_db,
