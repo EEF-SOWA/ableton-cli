@@ -7,6 +7,7 @@ from typing import Any
 from ..command_backend import CommandError, RemoteErrorCode
 from ..command_backend_validators import _is_absolute_filesystem_path
 from .base import _invalid_argument, _not_supported_by_live_api
+from .tracks_clips import set_clip_gain_db
 
 _PLAYHEAD_SETTLE_TICKS = 2
 _CUE_SETTLE_TICKS = 5
@@ -820,9 +821,8 @@ class LiveBackendScenesArrangementMixin:
                 message="Arrangement clip gain API is not available in Live API",
                 hint="Use a Live version exposing clip.gain.",
             )
-        clip.gain = math.pow(10.0, float(db) / 20.0)
-        clip._ableton_cli_gain_db = float(db)  # noqa: SLF001
-        return {"track": track, "index": index, "gain_db": float(db), "gain": float(clip.gain)}
+        shown = set_clip_gain_db(clip, float(db))
+        return {"track": track, "index": index, "gain_db": shown, "gain": float(clip.gain)}
 
     def arrangement_clip_transpose_set(
         self,

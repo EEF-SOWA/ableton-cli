@@ -3891,6 +3891,67 @@ def test_live_backend_clip_warp_marker_add_passes_sample_time_when_provided() ->
     assert result["sample_time"] == 18.392
 
 
+def test_live_12_warp_marker_object_order_is_checked_and_sample_time_interpolated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    import types
+
+    from remote_script.AbletonCliRemote.live_backend_parts.tracks_clips import (
+        LiveBackendTracksClipsMixin as Clips,
+    )
+    from remote_script.AbletonCliRemote.live_backend_parts.tracks_clips import (
+        interpolate_sample_time,
+    )
+
+    class WarpMarker:
+        # positional order is (sample_time, beat_time)
+        def __init__(self, sample_time: float, beat_time: float) -> None:
+            self.sample_time = sample_time
+            self.beat_time = beat_time
+
+    class Clip:
+        def __init__(self) -> None:
+            self.warp_markers = [WarpMarker(0.0, 0.0), WarpMarker(4.0, 8.0)]
+
+        def add_warp_marker(self, marker: WarpMarker) -> None:
+            assert isinstance(marker, WarpMarker)
+            self.warp_markers.append(marker)
+
+        def remove_warp_marker(self, beat_time: float) -> None:
+            self.warp_markers = [m for m in self.warp_markers if m.beat_time != beat_time]
+
+    live = types.SimpleNamespace(Clip=types.SimpleNamespace(WarpMarker=WarpMarker))
+    monkeypatch.setitem(sys.modules, "Live", live)
+    clip = Clip()
+    sample = Clips._add_live_warp_marker(clip, WarpMarker, 2.0, None)
+    assert sample == 1.0
+    assert sorted(m.beat_time for m in clip.warp_markers) == [0.0, 2.0, 8.0]
+
+    assert interpolate_sample_time([(0.0, 0.0), (4.0, 2.0)], 6.0) == 3.0
+    assert interpolate_sample_time([(0.0, 0.0)], 1.0) is None
+
+
+def test_clip_gain_uses_the_display_curve_on_live() -> None:
+    from remote_script.AbletonCliRemote.live_backend_parts.tracks_clips import (
+        clip_gain_db,
+        set_clip_gain_db,
+    )
+
+    class Clip:
+        # a made-up fader curve: 0..1 maps to -70..+24 dB
+        gain = 0.5
+
+        @property
+        def gain_display_string(self) -> str:
+            return f"{-70.0 + 94.0 * self.gain**0.5:.1f} dB"
+
+    clip = Clip()
+    shown = set_clip_gain_db(clip, -3.0)
+    assert shown is not None and abs(shown + 3.0) <= 0.1
+    assert clip_gain_db(clip) == shown
+
+
 def test_live_backend_clip_warp_marker_move_and_remove_call_live_api() -> None:
     surface = _SurfaceStub()
     song = surface.song()

@@ -9,6 +9,58 @@ from .base import _invalid_argument, _not_supported_by_live_api
 _MAX_COLOR = 0xFFFFFF
 
 
+def clip_gain_db(clip_obj: Any) -> float | None:
+    """The clip gain in dB as Live shows it; None when unknown or -inf."""
+    text = getattr(clip_obj, "gain_display_string", None)
+    if isinstance(text, str):
+        try:
+            return float(text.replace("dB", "").strip())
+        except ValueError:
+            return None
+    cached = getattr(clip_obj, "_ableton_cli_gain_db", None)
+    return float(cached) if isinstance(cached, (int, float)) else None
+
+
+def set_clip_gain_db(clip_obj: Any, db: float) -> float | None:
+    """Sets the clip gain to `db`. Live's clip.gain is a 0..1 fader value with its own curve,
+    so on Live the value is found by bisection against gain_display_string."""
+    if not isinstance(getattr(clip_obj, "gain_display_string", None), str):
+        # APIs without a display string take linear amplitude.
+        clip_obj.gain = math.pow(10.0, float(db) / 20.0)
+        clip_obj._ableton_cli_gain_db = float(db)  # noqa: SLF001
+        return float(db)
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = (lo + hi) / 2.0
+        clip_obj.gain = mid
+        shown = clip_gain_db(clip_obj)
+        if shown is None or shown < db:
+            lo = mid
+        else:
+            hi = mid
+    clip_obj.gain = hi
+    return clip_gain_db(clip_obj)
+
+
+def _marker_times(marker: Any) -> tuple[float, float]:
+    if isinstance(marker, dict):
+        return float(marker.get("beat_time", 0.0)), float(marker.get("sample_time", 0.0))
+    return float(marker.beat_time), float(marker.sample_time)
+
+
+def interpolate_sample_time(markers: list[tuple[float, float]], beat_time: float) -> float | None:
+    """Sample time (seconds) at `beat_time`, on the line between the nearest warp markers."""
+    points = sorted(markers)
+    if len(points) < 2:
+        return None
+    right = next((i for i, p in enumerate(points) if p[0] >= beat_time), len(points) - 1)
+    i = min(max(right, 1), len(points) - 1)
+    (b0, s0), (b1, s1) = points[i - 1], points[i]
+    if b1 == b0:
+        return s0
+    return s0 + (beat_time - b0) * (s1 - s0) / (b1 - b0)
+
+
 class LiveBackendTracksClipsMixin:
     _WARP_MODE_VALUES = {
         "beats": 0,
@@ -428,7 +480,7 @@ class LiveBackendTracksClipsMixin:
             "end_marker": self._ctx._safe_float(self._safe_clip_attr(clip_obj, "end_marker")),
             "warping": bool(self._safe_clip_attr(clip_obj, "warping", False)),
             "warp_mode": self._safe_clip_attr(clip_obj, "warp_mode"),
-            "gain_db": self._safe_clip_attr(clip_obj, "_ableton_cli_gain_db"),
+            "gain_db": clip_gain_db(clip_obj),
             "pitch_coarse": self._safe_clip_attr(clip_obj, "pitch_coarse"),
         }
         if clip is not None:
@@ -615,7 +667,13 @@ class LiveBackendTracksClipsMixin:
                 message="Clip warp marker list API is not available in Live API",
                 hint="Use a Live version exposing clip.warp_markers.",
             )
-        return {"track": track, "clip": clip, "warp_markers": list(markers)}
+        return {
+            "track": track,
+            "clip": clip,
+            "warp_markers": [
+                {"beat_time": b, "sample_time": st} for b, st in (_marker_times(m) for m in markers)
+            ],
+        }
 
     def clip_warp_marker_add(
         self,
@@ -631,10 +689,22 @@ class LiveBackendTracksClipsMixin:
                 message="Clip warp marker write API is not available in Live API",
                 hint="Use a Live version exposing clip.add_warp_marker.",
             )
-        marker = {"beat_time": float(beat_time)}
-        if sample_time is not None:
-            marker["sample_time"] = float(sample_time)
-        add_warp_marker(marker)
+        try:
+            import Live  # noqa: PLC0415 - only exists inside Ableton Live
+
+            marker_class = Live.Clip.WarpMarker
+        except Exception:  # noqa: BLE001
+            marker_class = None
+        if marker_class is None:
+            # Older APIs and test doubles take a dict.
+            marker: Any = {"beat_time": float(beat_time)}
+            if sample_time is not None:
+                marker["sample_time"] = float(sample_time)
+            add_warp_marker(marker)
+        else:
+            sample_time = self._add_live_warp_marker(
+                clip_obj, marker_class, float(beat_time), sample_time
+            )
         return {
             "track": track,
             "clip": clip,
@@ -642,6 +712,44 @@ class LiveBackendTracksClipsMixin:
             "sample_time": float(sample_time) if sample_time is not None else None,
             "created": True,
         }
+
+    @staticmethod
+    def _add_live_warp_marker(
+        clip_obj: Any, marker_class: Any, beat_time: float, sample_time: float | None
+    ) -> float:
+        """Live 12 wants a WarpMarker object. Its constructor's argument order is not documented,
+        so each candidate is checked against clip.warp_markers and a misplaced marker is removed."""
+        before = [_marker_times(m) for m in clip_obj.warp_markers]
+        if sample_time is None:
+            sample_time = interpolate_sample_time(before, beat_time)
+            if sample_time is None:
+                raise _invalid_argument(
+                    message="sample_time is required when the clip has fewer than two warp markers",
+                    hint="Pass sample_time in seconds.",
+                )
+        candidates = (
+            lambda: marker_class(beat_time=beat_time, sample_time=sample_time),
+            lambda: marker_class(sample_time, beat_time),
+            lambda: marker_class(beat_time, sample_time),
+        )
+        errors = []
+        for make in candidates:
+            try:
+                clip_obj.add_warp_marker(make())
+            except Exception as error:  # noqa: BLE001
+                errors.append(str(error))
+                continue
+            after = [_marker_times(m) for m in clip_obj.warp_markers]
+            if any(abs(b - beat_time) < 1e-6 for b, _ in after):
+                return float(sample_time)
+            for b, _ in after:
+                if all(abs(b - old) > 1e-6 for old, _ in before):
+                    clip_obj.remove_warp_marker(b)
+        raise CommandError(
+            code="INTERNAL_ERROR",
+            message=f"Live did not accept a warp marker at beat {beat_time}: {errors}",
+            hint="Check that beat_time lies inside the clip.",
+        )
 
     def clip_warp_marker_move(
         self,
@@ -694,9 +802,8 @@ class LiveBackendTracksClipsMixin:
                 message="Clip gain API is not available in Live API",
                 hint="Use a Live version exposing clip.gain.",
             )
-        clip_obj.gain = math.pow(10.0, float(db) / 20.0)
-        clip_obj._ableton_cli_gain_db = float(db)  # noqa: SLF001
-        return {"track": track, "clip": clip, "gain_db": float(db), "gain": float(clip_obj.gain)}
+        shown = set_clip_gain_db(clip_obj, float(db))
+        return {"track": track, "clip": clip, "gain_db": shown, "gain": float(clip_obj.gain)}
 
     def clip_transpose_set(self, track: int, clip: int, semitones: int) -> dict[str, Any]:
         clip_obj = self._require_session_clip(track, clip, action="updating clip transpose")
