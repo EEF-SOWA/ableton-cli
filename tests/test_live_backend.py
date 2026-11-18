@@ -175,6 +175,10 @@ class _FakeNoteSpec:
     release_velocity: int = 64
 
 
+class _NoteVector(list):
+    """Stands in for Live's C++ note vector returned by get_notes_extended."""
+
+
 class _ExtendedNoteMixin:
     """Shared Live 12+ note-API fake behavior for session/arrangement clips."""
 
@@ -212,7 +216,13 @@ class _ExtendedNoteMixin:
             )
             self._next_note_id += 1
 
-    def apply_note_modifications(self, notes: tuple[Any, ...]) -> None:
+    def apply_note_modifications(self, notes: _NoteVector) -> None:
+        # Live 12.4 rejects anything but the vector get_notes_extended returned.
+        if not isinstance(notes, _NoteVector):
+            raise TypeError(
+                "Python argument types in Clip.apply_note_modifications(Clip, "
+                f"{type(notes).__name__}) did not match C++ signature"
+            )
         by_id = {note.note_id: index for index, note in enumerate(self._notes)}
         for updated in notes:
             index = by_id.get(int(updated.note_id))
@@ -236,10 +246,10 @@ class _ExtendedNoteMixin:
         pitch_span: int = 128,
         from_time: float = 0.0,
         time_span: float | None = None,
-    ) -> list[_MidiNote]:
+    ) -> _NoteVector:
         to_pitch = from_pitch + pitch_span
         to_time = None if time_span is None else from_time + time_span
-        notes: list[_MidiNote] = []
+        notes = _NoteVector()
         for note in self._notes:
             pitch = int(note.pitch)
             start_time = float(note.start_time)
