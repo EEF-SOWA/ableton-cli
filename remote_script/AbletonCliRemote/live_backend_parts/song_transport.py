@@ -335,6 +335,30 @@ class LiveBackendTransportMixerMixin:
         song.tempo = float(bpm)
         return {"tempo": float(song.tempo)}
 
+    def tap_tempo(self) -> dict[str, Any]:
+        song = self._ctx._song()
+        song.tap_tempo()
+        return {"tempo": float(song.tempo)}
+
+    def metronome_get(self) -> dict[str, Any]:
+        return {"enabled": bool(self._ctx._song().metronome)}
+
+    def metronome_set(self, enabled: bool) -> dict[str, Any]:
+        song = self._ctx._song()
+        song.metronome = bool(enabled)
+        return {"enabled": bool(song.metronome)}
+
+    def capture_and_insert_scene(self) -> dict[str, Any]:
+        song = self._ctx._song()
+        capture = getattr(song, "capture_and_insert_scene", None)
+        if capture is None:
+            raise _not_supported_by_live_api(
+                "This Live version does not expose Capture MIDI to scripts.",
+                "Use the Capture MIDI button in Live's transport bar.",
+            )
+        capture()
+        return {"scene_count": len(song.scenes)}
+
     def transport_position_get(self) -> dict[str, Any]:
         song = self._ctx._song()
         if not hasattr(song, "current_song_time"):

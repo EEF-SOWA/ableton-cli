@@ -108,6 +108,24 @@ def _handle_transport_tempo_set(backend: CommandBackend, args: dict[str, Any]) -
     return backend.transport_tempo_set(_tempo(args.get("bpm")))
 
 
+def _handle_tap_tempo(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
+    return backend.tap_tempo()
+
+
+def _handle_metronome_get(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
+    return backend.metronome_get()
+
+
+def _handle_metronome_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    return backend.metronome_set(_as_bool("enabled", args.get("enabled")))
+
+
+def _handle_capture_and_insert_scene(
+    backend: CommandBackend, _args: dict[str, Any]
+) -> dict[str, Any]:
+    return backend.capture_and_insert_scene()
+
+
 def _handle_transport_position_get(
     backend: CommandBackend,
     _args: dict[str, Any],
@@ -396,6 +414,10 @@ SONG_TRANSPORT_HANDLERS: dict[str, Handler] = {
     "stop_playback": _handle_stop_playback,
     "transport_tempo_get": _handle_transport_tempo_get,
     "transport_tempo_set": _handle_transport_tempo_set,
+    "tap_tempo": _handle_tap_tempo,
+    "metronome_get": _handle_metronome_get,
+    "metronome_set": _handle_metronome_set,
+    "capture_and_insert_scene": _handle_capture_and_insert_scene,
     "transport_position_get": _handle_transport_position_get,
     "transport_position_set": _handle_transport_position_set,
     "transport_rewind": _handle_transport_rewind,

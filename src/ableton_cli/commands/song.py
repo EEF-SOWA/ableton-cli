@@ -38,6 +38,10 @@ SONG_REDO_SPEC = SongCommandSpec(
     command_name="song redo",
     client_method="song_redo",
 )
+SONG_CAPTURE_SPEC = SongCommandSpec(
+    command_name="song capture",
+    client_method="capture_and_insert_scene",
+)
 SONG_SAVE_SPEC = SongCommandSpec(
     command_name="song save",
     client_method="song_save",
@@ -230,6 +234,15 @@ def song_scale_set(
         spec=SONG_SCALE_SET_SPEC,
         args={"root": root, "name": name, "mode": mode},
         method_kwargs=_method_kwargs,
+    )
+
+
+@song_app.command("capture")
+def song_capture(ctx: typer.Context) -> None:
+    run_client_command_spec(
+        ctx,
+        spec=SONG_CAPTURE_SPEC,
+        args={},
     )
 
 

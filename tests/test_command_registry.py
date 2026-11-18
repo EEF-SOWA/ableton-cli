@@ -24,6 +24,9 @@ def test_transport_command_specs_validate_against_current_surfaces() -> None:
             transport.TRANSPORT_POSITION_GET_SPEC,
             transport.TRANSPORT_POSITION_SET_SPEC,
             transport.TRANSPORT_REWIND_SPEC,
+            transport.TRANSPORT_TAP_TEMPO_SPEC,
+            transport.TRANSPORT_METRONOME_GET_SPEC,
+            transport.TRANSPORT_METRONOME_SET_SPEC,
         )
     }
 

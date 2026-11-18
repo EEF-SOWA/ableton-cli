@@ -88,6 +88,7 @@ versions (Live exposes no save/export to scripts); save and export from Live its
 uv run ableton-cli song scale get
 uv run ableton-cli song scale set --root A --name Minor --mode
 uv run ableton-cli song build ./song.toml --plan
+uv run ableton-cli song capture
 uv run ableton-cli session info
 uv run ableton-cli session snapshot
 uv run ableton-cli session diff --from ./snapshot-before.json --to ./snapshot-after.json
@@ -119,6 +120,9 @@ uv run ableton-cli transport stop
 uv run ableton-cli transport toggle
 uv run ableton-cli transport tempo get
 uv run ableton-cli transport tempo set 128
+uv run ableton-cli transport tap-tempo
+uv run ableton-cli transport metronome get
+uv run ableton-cli transport metronome set true
 uv run ableton-cli transport position get
 uv run ableton-cli transport position set 32
 uv run ableton-cli transport rewind

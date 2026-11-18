@@ -67,6 +67,21 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         capability="Read current transport beat/time position.",
     ),
     TransportSurfaceSpec(
+        command_name="transport metronome get",
+        client_method="metronome_get",
+        remote_command="metronome_get",
+    ),
+    TransportSurfaceSpec(
+        command_name="transport metronome set",
+        client_method="metronome_set",
+        remote_command="metronome_set",
+    ),
+    TransportSurfaceSpec(
+        command_name="transport tap-tempo",
+        client_method="tap_tempo",
+        remote_command="tap_tempo",
+    ),
+    TransportSurfaceSpec(
         command_name="transport position set",
         client_method="transport_position_set",
         remote_command="transport_position_set",

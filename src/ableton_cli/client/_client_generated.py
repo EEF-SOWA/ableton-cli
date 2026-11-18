@@ -79,6 +79,9 @@ class _AbletonClientGeneratedMixin:
     def arrangement_record_stop(self) -> dict[str, Any]:
         return self._call("arrangement_record_stop")
 
+    def capture_and_insert_scene(self) -> dict[str, Any]:
+        return self._call("capture_and_insert_scene")
+
     def clip_active_get(self, track: int, clip: int) -> dict[str, Any]:
         return self._call("clip_active_get", {"track": track, "clip": clip})
 
@@ -397,6 +400,12 @@ class _AbletonClientGeneratedMixin:
     def master_volume_set(self, value: float) -> dict[str, Any]:
         return self._call("master_volume_set", {"value": value})
 
+    def metronome_get(self) -> dict[str, Any]:
+        return self._call("metronome_get")
+
+    def metronome_set(self, enabled: bool) -> dict[str, Any]:
+        return self._call("metronome_set", {"enabled": enabled})
+
     def mixer_audit(self) -> dict[str, Any]:
         return self._call("mixer_audit")
 
@@ -581,6 +590,9 @@ class _AbletonClientGeneratedMixin:
 
     def stop_playback(self) -> dict[str, object]:
         return self._call("stop_playback")
+
+    def tap_tempo(self) -> dict[str, object]:
+        return self._call("tap_tempo")
 
     def track_arm_get(self, track_ref: RefPayload) -> dict[str, Any]:
         return self._call("track_arm_get", {"track_ref": track_ref})

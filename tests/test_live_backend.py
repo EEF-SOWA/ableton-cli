@@ -630,8 +630,15 @@ class _Song:
         self.stop_all_clips_calls = 0
         self.cue_routing = "Master"
         self.available_cue_routings = ["Master", "Ext. Out"]
+        self.metronome = False
         self.playback_calls: list[str] = []
         self.last_stop_time = 0.0
+
+    def tap_tempo(self) -> None:
+        self.tempo = 132.0
+
+    def capture_and_insert_scene(self) -> None:
+        self.scenes.append(_Scene("Captured"))
 
     def start_playing(self) -> None:
         self.playback_calls.append("start_playing")
@@ -1186,6 +1193,16 @@ def test_live_backend_transport_and_tempo() -> None:
     assert backend.transport_tempo_set(128.0)["tempo"] == 128.0
     assert backend.transport_tempo_get()["tempo"] == 128.0
     assert backend.stop_playback()["is_playing"] is False
+
+
+def test_live_backend_tap_tempo_metronome_and_capture() -> None:
+    backend = LiveBackend(_SurfaceStub())
+
+    assert backend.tap_tempo()["tempo"] == 132.0
+    assert backend.metronome_get()["enabled"] is False
+    assert backend.metronome_set(True)["enabled"] is True
+    assert backend.metronome_get()["enabled"] is True
+    assert backend.capture_and_insert_scene()["scene_count"] == 3
 
 
 def test_live_backend_transport_waits_for_committed_state() -> None:

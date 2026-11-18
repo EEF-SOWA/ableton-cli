@@ -135,6 +135,18 @@ class _BackendStub:
     def transport_tempo_set(self, bpm: float):  # noqa: ANN201
         return {"tempo": bpm}
 
+    def tap_tempo(self):  # noqa: ANN201
+        return {"tempo": 132.0}
+
+    def metronome_get(self):  # noqa: ANN201
+        return {"enabled": True}
+
+    def metronome_set(self, enabled: bool):  # noqa: ANN201
+        return {"enabled": enabled}
+
+    def capture_and_insert_scene(self):  # noqa: ANN201
+        return {"scene_count": 9}
+
     def transport_position_get(self):  # noqa: ANN201
         return {"current_time": 4.0, "beat_position": 4.0}
 
@@ -1024,6 +1036,20 @@ def test_dispatch_calls_backend_for_tempo_set() -> None:
     backend = _BackendStub()
     result = dispatch_command(backend, "transport_tempo_set", {"bpm": 128})
     assert result == {"tempo": 128.0}
+
+
+def test_dispatch_calls_backend_for_tap_tempo_and_metronome() -> None:
+    backend = _BackendStub()
+
+    assert dispatch_command(backend, "tap_tempo", {}) == {"tempo": 132.0}
+    assert dispatch_command(backend, "metronome_get", {}) == {"enabled": True}
+    assert dispatch_command(backend, "metronome_set", {"enabled": False}) == {"enabled": False}
+
+
+def test_dispatch_calls_backend_for_capture_and_insert_scene() -> None:
+    backend = _BackendStub()
+
+    assert dispatch_command(backend, "capture_and_insert_scene", {}) == {"scene_count": 9}
 
 
 def test_dispatch_calls_backend_for_song_undo_redo() -> None:

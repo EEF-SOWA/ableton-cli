@@ -73,8 +73,11 @@ uv run ableton-cli wait-ready
 uv run ableton-cli song info
 uv run ableton-cli song undo
 uv run ableton-cli song redo
+uv run ableton-cli song capture
 uv run ableton-cli transport play
 uv run ableton-cli transport tempo set 128
+uv run ableton-cli transport tap-tempo
+uv run ableton-cli transport metronome set true
 uv run ableton-cli transport position get
 uv run ableton-cli transport position set 32
 uv run ableton-cli transport rewind

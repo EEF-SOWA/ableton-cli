@@ -15,6 +15,7 @@ from ._validation import require_non_negative_float
 
 transport_app = typer.Typer(help="Transport control commands", no_args_is_help=True)
 tempo_app = typer.Typer(help="Tempo controls", no_args_is_help=True)
+metronome_app = typer.Typer(help="Metronome controls", no_args_is_help=True)
 position_app = typer.Typer(help="Playhead position controls", no_args_is_help=True)
 
 
@@ -41,6 +42,18 @@ TRANSPORT_TEMPO_GET_SPEC = TransportCommandSpec(
 TRANSPORT_TEMPO_SET_SPEC = TransportCommandSpec(
     command_name=_TRANSPORT_SPEC_BY_NAME["transport tempo set"].command_name,
     client_method=_TRANSPORT_SPEC_BY_NAME["transport tempo set"].client_method,
+)
+TRANSPORT_TAP_TEMPO_SPEC = TransportCommandSpec(
+    command_name=_TRANSPORT_SPEC_BY_NAME["transport tap-tempo"].command_name,
+    client_method=_TRANSPORT_SPEC_BY_NAME["transport tap-tempo"].client_method,
+)
+TRANSPORT_METRONOME_GET_SPEC = TransportCommandSpec(
+    command_name=_TRANSPORT_SPEC_BY_NAME["transport metronome get"].command_name,
+    client_method=_TRANSPORT_SPEC_BY_NAME["transport metronome get"].client_method,
+)
+TRANSPORT_METRONOME_SET_SPEC = TransportCommandSpec(
+    command_name=_TRANSPORT_SPEC_BY_NAME["transport metronome set"].command_name,
+    client_method=_TRANSPORT_SPEC_BY_NAME["transport metronome set"].client_method,
 )
 TRANSPORT_POSITION_GET_SPEC = TransportCommandSpec(
     command_name=_TRANSPORT_SPEC_BY_NAME["transport position get"].command_name,
@@ -203,6 +216,37 @@ def tempo_set(
     )
 
 
+@transport_app.command("tap-tempo")
+def transport_tap_tempo(ctx: typer.Context) -> None:
+    run_client_command_spec(
+        ctx,
+        spec=TRANSPORT_TAP_TEMPO_SPEC,
+        args={},
+    )
+
+
+@metronome_app.command("get")
+def metronome_get(ctx: typer.Context) -> None:
+    run_client_command_spec(
+        ctx,
+        spec=TRANSPORT_METRONOME_GET_SPEC,
+        args={},
+    )
+
+
+@metronome_app.command("set")
+def metronome_set(
+    ctx: typer.Context,
+    value: Annotated[bool, typer.Argument(help="Metronome value: true|false")],
+) -> None:
+    run_client_command_spec(
+        ctx,
+        spec=TRANSPORT_METRONOME_SET_SPEC,
+        args={"enabled": value},
+        method_kwargs=lambda: {"enabled": value},
+    )
+
+
 @position_app.command("get")
 def transport_position_get(ctx: typer.Context) -> None:
     run_client_command_spec(
@@ -249,6 +293,7 @@ def transport_rewind(ctx: typer.Context) -> None:
 
 
 transport_app.add_typer(tempo_app, name="tempo")
+transport_app.add_typer(metronome_app, name="metronome")
 transport_app.add_typer(position_app, name="position")
 
 

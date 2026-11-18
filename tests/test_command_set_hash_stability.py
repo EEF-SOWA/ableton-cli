@@ -14,12 +14,14 @@ from __future__ import annotations
 #: Last changed when ``mixer_audit`` was added: the CLI reads the whole mixer
 #: in one round trip, so every installed Remote Script must be reinstalled.
 #: Changed again for ``invalidate_browser_cache`` (browser rescan).
-EXPECTED_COMMAND_SET_HASH = "d86b03e48dc8a47476f4c777fecd845b9100aaf79ec0ee81c94be899529fb489"
+#: Changed again for ``tap_tempo``, ``metronome_get``, ``metronome_set`` and
+#: ``capture_and_insert_scene``.
+EXPECTED_COMMAND_SET_HASH = "1db6897f586b406bded17137751ec4139d3378de8c07bba6092e1803269fe251"
 
 #: Size of the remote command set the hash is computed over. Pinned separately
 #: so an accidental add+drop that happens to collide is still caught, and so a
 #: failure message tells you which direction the set moved.
-EXPECTED_REMOTE_COMMAND_COUNT = 177
+EXPECTED_REMOTE_COMMAND_COUNT = 181
 
 
 def test_command_set_hash_is_unchanged() -> None:
