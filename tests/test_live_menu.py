@@ -195,3 +195,35 @@ def test_bounce_without_yes_exits_with_invalid_argument(runner, cli_app) -> None
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_freeze_closes_lives_refusal_and_reports_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ableton_cli import live_menu
+
+    monkeypatch.setattr("ableton_cli.live_menu.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    clicked: list[str] = []
+    state = {"dialog": 'T|Track "A" cannot be frozen because it has no audio output.\nB|OK\n'}
+
+    def osascript(script: str) -> str:
+        if "get enabled of" in script:
+            return "true"
+        if 'description is "OK"' in script:
+            clicked.append("OK")
+            state["dialog"] = ""
+            return ""
+        if "static text" in script:
+            return state["dialog"]
+        return ""
+
+    class Client:
+        def view_select(self, **_kw: object) -> dict[str, object]:
+            return {}
+
+        def lom_get(self, **_kw: object) -> dict[str, object]:
+            raise AssertionError("Live is blocked by the dialog; it must not be called")
+
+    with pytest.raises(AppError) as exc:
+        live_menu.freeze_track(Client(), 0, osascript=osascript, sleep=lambda _s: None)
+    assert "cannot be frozen" in exc.value.message
+    assert clicked == ["OK"]

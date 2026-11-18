@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .errors import AppError, ErrorCode, ExitCode
-from .live_dialog import PROCESS_NAME, _osascript, read_live_dialog
+from .live_dialog import PROCESS_NAME, _osascript, click_button, read_live_dialog
 from .live_restart import DEFAULT_APP
 
 Point = tuple[float, float]
@@ -131,6 +131,15 @@ def post_clicks(points: list[Point], sleep: Callable[[float], None] = time.sleep
         sleep(0.2)
 
 
+def _raise_if_refused(osascript: Callable[[str], str]) -> None:
+    """Live answers a menu command it cannot do with a one-button warning that blocks it
+    (and the Remote Script) until closed: close it and report its text."""
+    dialog = read_live_dialog(osascript)
+    if dialog is not None and len(dialog.buttons) == 1:
+        click_button(dialog.buttons[0], osascript)
+        raise _fail(f"Live refused: {dialog.message}", "Fix what Live says, then try again.")
+
+
 def _require_macos() -> None:
     if sys.platform != "darwin":
         raise _fail("live-menu needs macOS", "Use Live's menus directly.")
@@ -233,9 +242,10 @@ def freeze_track(
     click_menu("Edit", "Freeze Track", osascript)
     waited = 0.0
     while waited < wait_seconds:
+        sleep(0.5)
+        _raise_if_refused(osascript)
         if client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
             return {"track": track, "frozen": True}
-        sleep(0.5)
         waited += 0.5
     return {"track": track, "frozen": False, "note": "Live is still freezing"}
 
@@ -253,6 +263,7 @@ def bounce_track(
     sleep(0.2)
     click_menu("Edit", "Bounce Track in Place", osascript)
     sleep(1.0)
+    _raise_if_refused(osascript)
     dialog = read_live_dialog(osascript)
     return {"track": track, "bounced": True, "dialog": dialog.to_dict() if dialog else None}
 
@@ -276,6 +287,7 @@ def clip_to_midi(
     sleep(0.3)
     click_menu("Create", _TO_MIDI[kind], osascript)
     sleep(2.0)
+    _raise_if_refused(osascript)
     dialog = read_live_dialog(osascript)
     after = len(_track_names(client))
     return {
