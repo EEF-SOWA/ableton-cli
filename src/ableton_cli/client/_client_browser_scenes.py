@@ -191,3 +191,21 @@ class _AbletonClientBrowserScenesMixin:
         args: dict[str, Any] = {"track": track, "index": index, "enabled": enabled}
         self._add_if_not_none(args, "mode", mode)
         return self._call("arrangement_clip_warp_set", args)
+
+    def record_set(
+        self,
+        *,
+        session_record: bool | None = None,
+        arrangement_overdub: bool | None = None,
+        punch_in: bool | None = None,
+        punch_out: bool | None = None,
+        count_in: int | None = None,
+    ) -> dict[str, Any]:
+        # Unset flags are left out, not sent as null: the Remote Script reads absence as "leave it".
+        args: dict[str, Any] = {}
+        self._add_if_not_none(args, "session_record", session_record)
+        self._add_if_not_none(args, "arrangement_overdub", arrangement_overdub)
+        self._add_if_not_none(args, "punch_in", punch_in)
+        self._add_if_not_none(args, "punch_out", punch_out)
+        self._add_if_not_none(args, "count_in", count_in)
+        return self._call("record_set", args)

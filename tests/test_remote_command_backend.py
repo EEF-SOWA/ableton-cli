@@ -48,6 +48,69 @@ def test_remote_ref_validators_reject_missing_mode_specific_field() -> None:
 
 
 class _BackendStub:
+    def lom_get(self, target: dict[str, object]):  # noqa: ANN201
+        return {"target": target, "values": {}}
+
+    def lom_set(self, target: dict[str, object], prop_name: str, value: object):  # noqa: ANN201
+        return {"target": target, "prop": prop_name, "value": value}
+
+    def tracks_duplicate(self, track: int):  # noqa: ANN201
+        return {"track": track, "duplicated": True}
+
+    def scenes_duplicate(self, scene: int):  # noqa: ANN201
+        return {"scene": scene, "duplicated": True}
+
+    def track_stop_clips(self, track: int):  # noqa: ANN201
+        return {"track": track, "stopped": True}
+
+    def track_clip_to_arrangement(self, track: int, clip: int, time: float):  # noqa: ANN201
+        return {"track": track, "clip": clip, "time": time}
+
+    def clip_duplicate_loop(self, track: int, clip: int):  # noqa: ANN201
+        return {"track": track, "clip": clip, "duplicated": True}
+
+    def clip_crop(self, track: int, clip: int):  # noqa: ANN201
+        return {"track": track, "clip": clip, "cropped": True}
+
+    def cue_jump(self, direction: str):  # noqa: ANN201
+        return {"direction": direction}
+
+    def song_jump_by(self, beats: float):  # noqa: ANN201
+        return {"beats": beats}
+
+    def song_reenable_automation(self):  # noqa: ANN201
+        return {"reenabled": True}
+
+    def chain_insert(self, track: int, device: int, index: int | None):  # noqa: ANN201
+        return {"track": track, "device": device, "index": index}
+
+    def rack_variation(self, track: int, device: int, action: str, index: int | None):  # noqa: ANN201
+        return {"track": track, "device": device, "action": action, "index": index}
+
+    def rack_macros_randomize(self, track: int, device: int):  # noqa: ANN201
+        return {"track": track, "device": device, "randomized": True}
+
+    def device_parameter_reset(self, track: int, device: int, parameter: int):  # noqa: ANN201
+        return {"track": track, "device": device, "parameter": parameter}
+
+    def view_select(self, track, scene, clip, device):  # noqa: ANN001, ANN201
+        return {"track": track, "scene": scene, "clip": clip, "device": device}
+
+    def view_show(self, view_name: str):  # noqa: ANN201
+        return {"view": view_name}
+
+    def view_follow_set(self, enabled: bool):  # noqa: ANN201
+        return {"follow_song": enabled}
+
+    def record_state_get(self):  # noqa: ANN201
+        return {"session_record": False, "arrangement_overdub": False, "count_in": 0}
+
+    def record_set(self, values: dict[str, object]):  # noqa: ANN201
+        return dict(values)
+
+    def capture_midi(self):  # noqa: ANN201
+        return {"captured": True}
+
     def ping_info(self):  # noqa: ANN201
         return {
             "pong": True,
@@ -2715,3 +2778,27 @@ def test_execute_batch_rejects_multi_tick_locator_steps() -> None:
         )
 
     assert exc_info.value.details["failed_error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_dispatch_routes_lom_view_record_and_duplicate_commands() -> None:
+    backend = _BackendStub()
+
+    assert dispatch_command(
+        backend,
+        "lom_set",
+        {"kind": "clip", "track": 0, "clip": 1, "prop": "launch_mode", "value": "trigger"},
+    ) == {
+        "target": {"kind": "clip", "track": 0, "clip": 1},
+        "prop": "launch_mode",
+        "value": "trigger",
+    }
+    assert dispatch_command(backend, "view_show", {"view": "session"}) == {"view": "session"}
+    assert dispatch_command(backend, "tracks_duplicate", {"track": 2}) == {
+        "track": 2,
+        "duplicated": True,
+    }
+
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(backend, "record_set", {"count_in": 5})
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"

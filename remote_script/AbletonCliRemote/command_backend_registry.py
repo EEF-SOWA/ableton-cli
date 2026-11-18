@@ -12,6 +12,7 @@ from .command_backend_handlers_device_control import DEVICE_CONTROL_HANDLERS
 from .command_backend_handlers_device_racks import DEVICE_RACKS_HANDLERS
 from .command_backend_handlers_devices import DEVICE_HANDLERS
 from .command_backend_handlers_envelopes import ENVELOPE_HANDLERS
+from .command_backend_handlers_extended import EXTENDED_HANDLERS
 from .command_backend_handlers_song_transport import SONG_TRANSPORT_HANDLERS
 from .command_backend_handlers_tracks_clips import TRACKS_CLIPS_HANDLERS
 
@@ -48,6 +49,7 @@ def _build_handlers() -> dict[str, Handler]:
     handlers.update(DEVICE_RACKS_HANDLERS)
     handlers.update(DEVICE_CONTROL_HANDLERS)
     handlers.update(ENVELOPE_HANDLERS)
+    handlers.update(EXTENDED_HANDLERS)
     handlers["execute_batch"] = make_execute_batch_handler(dispatch_command)
     return handlers
 

@@ -3558,3 +3558,90 @@ def test_batch_stream_continues_after_assert_failure(runner, cli_app, monkeypatc
     assert responses[0]["error"]["code"] == "BATCH_ASSERT_FAILED"
     assert responses[1]["id"] == "ok"
     assert responses[1]["ok"] is True
+
+
+class _LomClientStub:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def lom_set(self, **kwargs):  # noqa: ANN003, ANN201
+        self.calls.append(("lom_set", kwargs))
+        return {"prop": kwargs["prop"], "value": kwargs["value"]}
+
+    def song_jump_by(self, beats):  # noqa: ANN001, ANN201
+        self.calls.append(("song_jump_by", {"beats": beats}))
+        return {"beats": beats}
+
+    def record_set(self, **kwargs):  # noqa: ANN003, ANN201
+        self.calls.append(("record_set", kwargs))
+        return dict(kwargs)
+
+
+def test_lom_set_sends_clip_target_and_typed_value(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import lom
+
+    client = _LomClientStub()
+    monkeypatch.setattr(lom, "get_client", lambda ctx: client)
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "lom",
+            "set",
+            "clip",
+            "launch_mode",
+            "trigger",
+            "--track",
+            "0",
+            "--clip",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert client.calls == [
+        (
+            "lom_set",
+            {
+                "kind": "clip",
+                "prop": "launch_mode",
+                "value": "trigger",
+                "track": 0,
+                "clip": 1,
+                "scene": None,
+                "track_ref": None,
+                "device_ref": None,
+                "chain": None,
+                "note": None,
+            },
+        )
+    ]
+
+
+def test_arrange_jump_by_accepts_negative_beats(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import lom
+
+    client = _LomClientStub()
+    monkeypatch.setattr(lom, "get_client", lambda ctx: client)
+
+    result = runner.invoke(cli_app, ["--output", "json", "arrange", "jump-by", "-4"])
+
+    assert result.exit_code == 0, result.stdout
+    assert client.calls == [("song_jump_by", {"beats": -4.0})]
+
+
+def test_record_set_sends_only_the_flags_given(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import lom
+
+    client = _LomClientStub()
+    monkeypatch.setattr(lom, "get_client", lambda ctx: client)
+
+    result = runner.invoke(
+        cli_app,
+        ["--output", "json", "record", "set", "--session-record", "--count-in", "1"],
+    )
+
+    assert result.exit_code == 0
+    assert client.calls == [("record_set", {"session_record": True, "count_in": 1})]

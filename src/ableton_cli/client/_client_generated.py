@@ -82,6 +82,16 @@ class _AbletonClientGeneratedMixin:
     def capture_and_insert_scene(self) -> dict[str, Any]:
         return self._call("capture_and_insert_scene")
 
+    def capture_midi(self) -> dict[str, Any]:
+        return self._call("capture_midi")
+
+    def chain_insert(
+        self, track_ref: RefPayload, device_ref: RefPayload, index: int | None = None
+    ) -> dict[str, Any]:
+        return self._call(
+            "chain_insert", {"track_ref": track_ref, "device_ref": device_ref, "index": index}
+        )
+
     def clip_active_get(self, track: int, clip: int) -> dict[str, Any]:
         return self._call("clip_active_get", {"track": track, "clip": clip})
 
@@ -94,8 +104,14 @@ class _AbletonClientGeneratedMixin:
     def clip_color_set(self, track: int, clip: int, color: int) -> dict[str, Any]:
         return self._call("clip_color_set", {"track": track, "clip": clip, "color": color})
 
+    def clip_crop(self, track: int, clip: int) -> dict[str, Any]:
+        return self._call("clip_crop", {"track": track, "clip": clip})
+
     def clip_delete(self, track: int, clip: int) -> dict[str, Any]:
         return self._call("clip_delete", {"track": track, "clip": clip})
+
+    def clip_duplicate_loop(self, track: int, clip: int) -> dict[str, Any]:
+        return self._call("clip_duplicate_loop", {"track": track, "clip": clip})
 
     def clip_envelope_set(
         self,
@@ -196,6 +212,9 @@ class _AbletonClientGeneratedMixin:
     def create_scene(self, index: int) -> dict[str, Any]:
         return self._call("create_scene", {"index": index})
 
+    def cue_jump(self, direction: str) -> dict[str, Any]:
+        return self._call("cue_jump", {"direction": direction})
+
     def device_active_get(self, track_ref: RefPayload, device_ref: RefPayload) -> dict[str, Any]:
         return self._call("device_active_get", {"track_ref": track_ref, "device_ref": device_ref})
 
@@ -253,6 +272,14 @@ class _AbletonClientGeneratedMixin:
                 "parameter_ref": parameter_ref,
                 "value": value,
             },
+        )
+
+    def device_parameter_reset(
+        self, track_ref: RefPayload, device_ref: RefPayload, parameter_ref: RefPayload
+    ) -> dict[str, Any]:
+        return self._call(
+            "device_parameter_reset",
+            {"track_ref": track_ref, "device_ref": device_ref, "parameter_ref": parameter_ref},
         )
 
     def device_parameter_select(
@@ -372,6 +399,60 @@ class _AbletonClientGeneratedMixin:
     def locators_list(self) -> dict[str, Any]:
         return self._call("locators_list")
 
+    def lom_get(
+        self,
+        kind: str,
+        track: int | None = None,
+        clip: int | None = None,
+        scene: int | None = None,
+        track_ref: RefPayload | None = None,
+        device_ref: RefPayload | None = None,
+        chain: int | None = None,
+        note: int | None = None,
+    ) -> dict[str, Any]:
+        return self._call(
+            "lom_get",
+            {
+                "kind": kind,
+                "track": track,
+                "clip": clip,
+                "scene": scene,
+                "track_ref": track_ref,
+                "device_ref": device_ref,
+                "chain": chain,
+                "note": note,
+            },
+        )
+
+    def lom_set(
+        self,
+        kind: str,
+        prop: str,
+        value: Any,
+        track: int | None = None,
+        clip: int | None = None,
+        scene: int | None = None,
+        track_ref: RefPayload | None = None,
+        device_ref: RefPayload | None = None,
+        chain: int | None = None,
+        note: int | None = None,
+    ) -> dict[str, Any]:
+        return self._call(
+            "lom_set",
+            {
+                "kind": kind,
+                "prop": prop,
+                "value": value,
+                "track": track,
+                "clip": clip,
+                "scene": scene,
+                "track_ref": track_ref,
+                "device_ref": device_ref,
+                "chain": chain,
+                "note": note,
+            },
+        )
+
     def master_devices_list(self) -> dict[str, Any]:
         return self._call("master_devices_list")
 
@@ -478,6 +559,24 @@ class _AbletonClientGeneratedMixin:
     def ping(self) -> dict[str, object]:
         return self._call("ping")
 
+    def rack_macros_randomize(
+        self, track_ref: RefPayload, device_ref: RefPayload
+    ) -> dict[str, Any]:
+        return self._call(
+            "rack_macros_randomize", {"track_ref": track_ref, "device_ref": device_ref}
+        )
+
+    def rack_variation(
+        self, track_ref: RefPayload, device_ref: RefPayload, action: str, index: int | None = None
+    ) -> dict[str, Any]:
+        return self._call(
+            "rack_variation",
+            {"track_ref": track_ref, "device_ref": device_ref, "action": action, "index": index},
+        )
+
+    def record_state_get(self) -> dict[str, Any]:
+        return self._call("record_state_get")
+
     def return_track_create(self) -> dict[str, Any]:
         return self._call("return_track_create")
 
@@ -510,6 +609,9 @@ class _AbletonClientGeneratedMixin:
 
     def scenes_delete(self, scene: int) -> dict[str, Any]:
         return self._call("scenes_delete", {"scene": scene})
+
+    def scenes_duplicate(self, scene: int) -> dict[str, Any]:
+        return self._call("scenes_duplicate", {"scene": scene})
 
     def scenes_list(self) -> dict[str, Any]:
         return self._call("scenes_list")
@@ -577,11 +679,17 @@ class _AbletonClientGeneratedMixin:
     def song_info(self) -> dict[str, object]:
         return self._call("song_info")
 
+    def song_jump_by(self, beats: float) -> dict[str, Any]:
+        return self._call("song_jump_by", {"beats": beats})
+
     def song_new(self) -> dict[str, object]:
         return self._call("song_new")
 
     def song_redo(self) -> dict[str, object]:
         return self._call("song_redo")
+
+    def song_reenable_automation(self) -> dict[str, Any]:
+        return self._call("song_reenable_automation")
 
     def song_save(self, path: str) -> dict[str, object]:
         return self._call("song_save", {"path": path})
@@ -623,6 +731,9 @@ class _AbletonClientGeneratedMixin:
 
     def track_arm_set(self, track_ref: RefPayload, value: bool) -> dict[str, Any]:
         return self._call("track_arm_set", {"track_ref": track_ref, "value": value})
+
+    def track_clip_to_arrangement(self, track: int, clip: int, time: float) -> dict[str, Any]:
+        return self._call("track_clip_to_arrangement", {"track": track, "clip": clip, "time": time})
 
     def track_meter_get(self, track_ref: RefPayload) -> dict[str, Any]:
         return self._call("track_meter_get", {"track_ref": track_ref})
@@ -681,6 +792,9 @@ class _AbletonClientGeneratedMixin:
     def track_solo_set(self, track_ref: RefPayload, value: bool) -> dict[str, Any]:
         return self._call("track_solo_set", {"track_ref": track_ref, "value": value})
 
+    def track_stop_clips(self, track: int) -> dict[str, Any]:
+        return self._call("track_stop_clips", {"track": track})
+
     def track_volume_get(self, track_ref: RefPayload) -> dict[str, Any]:
         return self._call("track_volume_get", {"track_ref": track_ref})
 
@@ -689,6 +803,9 @@ class _AbletonClientGeneratedMixin:
 
     def tracks_delete(self, track: int) -> dict[str, Any]:
         return self._call("tracks_delete", {"track": track})
+
+    def tracks_duplicate(self, track: int) -> dict[str, Any]:
+        return self._call("tracks_duplicate", {"track": track})
 
     def tracks_list(self) -> dict[str, Any]:
         return self._call("tracks_list")
@@ -716,3 +833,21 @@ class _AbletonClientGeneratedMixin:
 
     def transport_toggle(self) -> dict[str, object]:
         return self._call("transport_toggle")
+
+    def view_follow_set(self, enabled: bool) -> dict[str, Any]:
+        return self._call("view_follow_set", {"enabled": enabled})
+
+    def view_select(
+        self,
+        track_ref: RefPayload | None = None,
+        scene: int | None = None,
+        clip: int | None = None,
+        device_ref: RefPayload | None = None,
+    ) -> dict[str, Any]:
+        return self._call(
+            "view_select",
+            {"track_ref": track_ref, "scene": scene, "clip": clip, "device_ref": device_ref},
+        )
+
+    def view_show(self, view: str) -> dict[str, Any]:
+        return self._call("view_show", {"view": view})

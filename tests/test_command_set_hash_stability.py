@@ -20,12 +20,18 @@ from __future__ import annotations
 #: Changed again for ``locators_list``, ``locator_add`` and ``locator_delete``.
 #: Changed again for ``song_undo_step`` (group several commands into one undo step).
 #: Changed again for ``clip_delete`` and ``scenes_delete`` (destructive deletions).
-EXPECTED_COMMAND_SET_HASH = "8cb9e9a1a3050a6bf9c5aefa02893b24f3989c0839b2f39db399eaa6d3411674"
+#: Changed again for the LOM extension: ``lom_get``, ``lom_set``, ``tracks_duplicate``,
+#: ``scenes_duplicate``, ``track_stop_clips``, ``track_clip_to_arrangement``,
+#: ``clip_duplicate_loop``, ``clip_crop``, ``cue_jump``, ``song_jump_by``,
+#: ``song_reenable_automation``, ``chain_insert``, ``rack_variation``,
+#: ``rack_macros_randomize``, ``device_parameter_reset``, ``view_select``,
+#: ``view_show``, ``view_follow_set``, ``record_state_get``, ``record_set``, ``capture_midi``.
+EXPECTED_COMMAND_SET_HASH = "1cd7a5c0b3c83f54556cd19ab4cde0e30b3d883272458c449e9ddc9b59879247"
 
 #: Size of the remote command set the hash is computed over. Pinned separately
 #: so an accidental add+drop that happens to collide is still caught, and so a
 #: failure message tells you which direction the set moved.
-EXPECTED_REMOTE_COMMAND_COUNT = 189
+EXPECTED_REMOTE_COMMAND_COUNT = 210
 
 
 def test_command_set_hash_is_unchanged() -> None:

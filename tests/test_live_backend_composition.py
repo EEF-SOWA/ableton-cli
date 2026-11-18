@@ -38,7 +38,7 @@ def test_backend_exposes_context_and_services() -> None:
     backend = LiveBackend(_SurfaceStub())
     assert isinstance(backend.context, LiveBackendContext)
     assert isinstance(backend.services, BackendServices)
-    assert len(backend.services.all()) == 8
+    assert len(backend.services.all()) == 9
     for service in backend.services.all():
         assert isinstance(service, LiveBackendService)
         assert service._ctx is backend.context  # noqa: SLF001

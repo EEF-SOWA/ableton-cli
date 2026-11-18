@@ -74,6 +74,36 @@ uv run ableton-cli shortcuts --section "Session View"
 
 Looks up the Live 12 keyboard shortcut table imported from the official manual. Each row carries both Windows and macOS keys, so read the `mac` field on this machine.
 
+### LOM, arrangement, rack, view and record
+
+```bash
+uv run ableton-cli lom get clip --track 0 --clip 1
+uv run ableton-cli lom set clip launch_mode trigger --track 0 --clip 1
+uv run ableton-cli lom get chain --device-track 0 --device 2 --chain 0
+uv run ableton-cli lom set song loop_length 8
+uv run ableton-cli arrange duplicate-track 2
+uv run ableton-cli arrange duplicate-scene 3
+uv run ableton-cli arrange stop-track 1
+uv run ableton-cli arrange clip-to-arrangement 0 1 16
+uv run ableton-cli arrange cue-jump next
+uv run ableton-cli arrange jump-by -4
+uv run ableton-cli arrange reenable-automation
+uv run ableton-cli clip-edit duplicate-loop 0 1
+uv run ableton-cli clip-edit crop 0 1
+uv run ableton-cli rack chain-insert 1 0 --index 0
+uv run ableton-cli rack variation 1 0 store
+uv run ableton-cli rack randomize 1 0
+uv run ableton-cli rack param-reset 1 0 3
+uv run ableton-cli view select --track 0 --scene 2
+uv run ableton-cli view show arranger
+uv run ableton-cli view follow false
+uv run ableton-cli record status
+uv run ableton-cli record set --session-record --count-in 1
+uv run ableton-cli record capture-midi
+```
+
+`lom get` and `lom set` read or write whitelisted properties of a song, track, scene, clip, chain, drum pad or Simpler. `lom set` parses the value as JSON first, so `true`, `120.5` and `"trigger"` keep their type. Quote a value that must stay text, such as a track name that looks like a number. `--device-track` and `--device` select a device, and `--chain` or `--note` narrow it further. Only flags you pass are changed by `record set`. `arrange reenable-automation`, `clip-edit crop` and `rack variation` discard data. Use `--require-confirmation --yes` to guard them.
+
 ### Song / Session
 
 ```bash

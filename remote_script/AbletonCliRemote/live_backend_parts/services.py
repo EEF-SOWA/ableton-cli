@@ -22,6 +22,7 @@ from .clip_notes import LiveBackendClipNotesMixin
 from .device_control import LiveBackendDeviceControlMixin
 from .devices import LiveBackendDeviceSharedMixin, LiveBackendFamilyDevicesMixin
 from .devices_racks import LiveBackendDeviceRacksMixin
+from .lom_extended import LiveBackendLomExtendedMixin
 from .mixer_audit import LiveBackendMixerAuditMixin
 from .scenes_arrangement import LiveBackendScenesArrangementMixin
 from .service import LiveBackendService
@@ -90,6 +91,10 @@ class BrowserService(
     """Live browser reads, search and loading."""
 
 
+class LomExtendedService(LiveBackendService, LiveBackendLomExtendedMixin):
+    """Whitelisted LOM properties and the LOM methods added after the original surface."""
+
+
 @dataclass(frozen=True, slots=True)
 class BackendServices:
     """Every service, reachable by the name used in cross-service calls."""
@@ -102,6 +107,7 @@ class BackendServices:
     devices: DevicesService
     device_racks: DeviceRacksService
     browser: BrowserService
+    lom_extended: LomExtendedService
 
     def all(self) -> tuple[LiveBackendService, ...]:
         return (
@@ -113,6 +119,7 @@ class BackendServices:
             self.devices,
             self.device_racks,
             self.browser,
+            self.lom_extended,
         )
 
 
@@ -126,6 +133,7 @@ def build_services(context: LiveBackendContext) -> BackendServices:
         devices=DevicesService(context),
         device_racks=DeviceRacksService(context),
         browser=BrowserService(context),
+        lom_extended=LomExtendedService(context),
     )
     context.bind_services(services)
     return services

@@ -22,6 +22,7 @@ from .commands import (
     live_dialog,
     live_set,
     liveset,
+    lom,
     master,
     mixer,
     plugin_window,
@@ -72,6 +73,7 @@ _COMMAND_MODULES = (
     plugin_window,
     live_dialog,
     live_set,
+    lom,
     screenshot,
     shortcuts,
 )
