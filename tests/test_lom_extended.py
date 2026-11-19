@@ -196,3 +196,16 @@ def test_tracks_list_survives_a_group_track(live) -> None:  # noqa: ANN001
     surface.song().tracks[-1] = GroupTrack()  # in place of the fixture's bare track
     rows = backend.tracks_list()["tracks"]
     assert rows[-1]["name"] == "Group" and rows[-1]["arm"] is False
+
+
+def test_browser_load_lands_on_a_return_track() -> None:
+    surface = _SurfaceStub()
+    surface.application().browser.instruments.children[0].uri = "inst:synth"
+    backend = LiveBackend(surface)
+    before = len(surface.song().return_tracks[1].devices)
+    result = backend.load_instrument_or_effect(
+        ("return", 1), uri="inst:synth", path=None, target_track_mode="existing"
+    )
+    assert result["loaded"] is True
+    assert surface.song().view.selected_track is surface.song().return_tracks[1]
+    assert len(surface.song().return_tracks[1].devices) == before + 1

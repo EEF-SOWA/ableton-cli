@@ -1411,6 +1411,16 @@ def test_dispatch_calls_backend_for_browser_search() -> None:
     }
 
 
+def test_dispatch_loads_onto_a_return_track() -> None:
+    backend = _BackendStub()
+    result = dispatch_command(
+        backend,
+        "load_instrument_or_effect",
+        {"return_track": 1, "uri": "query:Plugins#VST3:EON%20Audio:Console%20Sum"},
+    )
+    assert result["track"] == ("return", 1)
+
+
 def test_dispatch_calls_backend_for_browser_load_with_path() -> None:
     backend = _BackendStub()
     result = dispatch_command(

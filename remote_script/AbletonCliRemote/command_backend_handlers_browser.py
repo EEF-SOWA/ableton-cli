@@ -56,7 +56,12 @@ def _handle_load_instrument_or_effect(
 ) -> dict[str, Any]:
     main = _as_bool("main", args.get("main", False))
     # The main track has no index in this call, so -1 stands in for it.
-    track = -1 if main else _track_index("track", args.get("track"))
+    track: int | tuple[str, int] = -1 if main else 0
+    if args.get("return_track") is not None and not main:
+        # ("return", n) is the backend's locator for return track n.
+        track = ("return", _track_index("return_track", args.get("return_track")))
+    elif not main:
+        track = _track_index("track", args.get("track"))
     uri, path = _parse_exclusive_string_args(
         args,
         first_key="uri",
