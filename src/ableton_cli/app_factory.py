@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import functools
+import importlib
 import os
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from types import ModuleType
 from typing import Annotated
 
 import click
@@ -11,82 +13,133 @@ import typer
 
 from .bootstrap import build_runtime_context
 from .command_registry import command_roots
-from .commands import (
-    arrangement,
-    audio,
-    batch,
-    browser,
-    clip,
-    device,
-    effect,
-    live_dialog,
-    live_menu,
-    live_set,
-    liveset,
-    lom,
-    master,
-    mixer,
-    plugin_window,
-    plugins,
-    remix,
-    return_track,
-    return_tracks,
-    scenes,
-    screenshot,
-    session,
-    setup,
-    shortcuts,
-    song,
-    synth,
-    track,
-    tracks,
-    transport,
-)
 from .errors import AppError
 from .output import OutputMode, emit_human_error, emit_json, error_payload
 from .plugins.host import PluginSource, load_plugins
 from .plugins.model import PluginLoadReport
 from .version import version_callback
 
+#: Command modules in help order; each is imported only when its commands are needed.
 _COMMAND_MODULES = (
-    setup,
-    remix,
-    audio,
-    liveset,
-    batch,
-    song,
-    arrangement,
-    session,
-    scenes,
-    master,
-    mixer,
-    return_tracks,
-    return_track,
-    tracks,
-    transport,
-    track,
-    clip,
-    browser,
-    device,
-    synth,
-    effect,
-    plugins,
-    plugin_window,
-    live_dialog,
-    live_menu,
-    live_set,
-    lom,
-    screenshot,
-    shortcuts,
+    "setup",
+    "remix",
+    "audio",
+    "liveset",
+    "batch",
+    "song",
+    "arrangement",
+    "session",
+    "scenes",
+    "master",
+    "mixer",
+    "return_tracks",
+    "return_track",
+    "tracks",
+    "transport",
+    "track",
+    "clip",
+    "browser",
+    "device",
+    "synth",
+    "effect",
+    "plugins",
+    "plugin_window",
+    "live_dialog",
+    "live_menu",
+    "live_set",
+    "lom",
+    "screenshot",
+    "shortcuts",
 )
+
+#: Root command -> the module that registers it. A test checks it against the modules.
+_ROOT_MODULES = {
+    "config": "setup",
+    "doctor": "setup",
+    "install-remote-script": "setup",
+    "install-skill": "setup",
+    "ping": "setup",
+    "wait-ready": "setup",
+    "completion": "setup",
+    "remix": "remix",
+    "audio": "audio",
+    "set": "liveset",
+    "batch": "batch",
+    "song": "song",
+    "arrangement": "arrangement",
+    "session": "session",
+    "scenes": "scenes",
+    "master": "master",
+    "mixer": "mixer",
+    "return-tracks": "return_tracks",
+    "return-track": "return_track",
+    "tracks": "tracks",
+    "transport": "transport",
+    "track": "track",
+    "clip": "clip",
+    "browser": "browser",
+    "device": "device",
+    "synth": "synth",
+    "effect": "effect",
+    "plugins": "plugins",
+    "plugin-window": "plugin_window",
+    "live-dialog": "live_dialog",
+    "live-menu": "live_menu",
+    "live-set": "live_set",
+    "lom": "lom",
+    "arrange": "lom",
+    "clip-edit": "lom",
+    "rack": "lom",
+    "view": "lom",
+    "record": "lom",
+    "screenshot": "screenshot",
+    "shortcuts": "shortcuts",
+}
+
+#: Root options that take a value, so their value is not mistaken for the command.
+_VALUE_OPTIONS = frozenset(
+    {
+        "--host",
+        "--port",
+        "--timeout-ms",
+        "--protocol-version",
+        "--auth-token",
+        "--output",
+        "--log-file",
+        "--config",
+        "--record",
+        "--replay",
+    }
+)
+
+
+def _command_module(name: str) -> ModuleType:
+    return importlib.import_module(f".commands.{name}", __package__)
+
+
+def module_for_argv(argv: list[str]) -> str | None:
+    """The one command module a command line needs, or None when it needs them all
+    (root --help, no command, a plugin command, shell completion)."""
+    if any(key.endswith("_COMPLETE") for key in os.environ):
+        return None
+    skip = False
+    for token in argv:
+        if skip:
+            skip = False
+        elif token in _VALUE_OPTIONS:
+            skip = True
+        elif not token.startswith("-"):
+            return _ROOT_MODULES.get(token)
+    return None
+
 
 #: Where the root callback finds the plugin report; click shares ``meta`` across contexts.
 _PLUGIN_REPORT_META_KEY = "ableton_cli.plugins"
 
 
-def register_commands(app: typer.Typer) -> None:
-    for command_module in _COMMAND_MODULES:
-        command_module.register(app)
+def register_commands(app: typer.Typer, only: str | None = None) -> None:
+    for name in _COMMAND_MODULES if only is None else (only,):
+        _command_module(name).register(app)
 
 
 def main(
@@ -214,14 +267,18 @@ def create_app(
     *,
     plugin_sources: Iterable[PluginSource] | None = None,
     env: Mapping[str, str] | None = None,
+    argv: list[str] | None = None,
 ) -> typer.Typer:
-    """Build the CLI; ``plugin_sources=None`` discovers installed plugin entry points."""
+    """Build the CLI; ``plugin_sources=None`` discovers installed plugin entry points.
+
+    With ``argv``, only the command module that command line needs is imported, which
+    keeps startup short; without it every command is registered."""
     app = typer.Typer(
         help="Control and inspect Ableton Live through a local Remote Script.",
         no_args_is_help=True,
         add_completion=True,
     )
-    register_commands(app)
+    register_commands(app, None if argv is None else module_for_argv(argv))
     report = load_plugins(
         app,
         sources=plugin_sources,

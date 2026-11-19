@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -1277,23 +1278,26 @@ def _build_contract_specs() -> dict[str, CommandContractSpec]:
     return specs
 
 
-_CONTRACTS = _build_contract_specs()
+@functools.cache
+def _contracts() -> dict[str, CommandContractSpec]:
+    # Built on first use: building it costs ~20 ms that most CLI runs never need.
+    return _build_contract_specs()
 
 
 def get_registered_contracts() -> dict[str, dict[str, Any]]:
-    return {name: spec.to_public_contract() for name, spec in _CONTRACTS.items()}
+    return {name: spec.to_public_contract() for name, spec in _contracts().items()}
 
 
 def read_only_remote_command_names() -> set[str]:
     return {
         spec.remote_command
-        for spec in _CONTRACTS.values()
+        for spec in _contracts().values()
         if spec.remote_command is not None and spec.side_effect["kind"] == "read"
     }
 
 
 def validate_command_contract(*, command: str, args: dict[str, Any], result: Any) -> None:
-    contract = _CONTRACTS.get(command)
+    contract = _contracts().get(command)
     if contract is None:
         return
 
