@@ -100,7 +100,6 @@ Use the CLI first. Use Computer Use when the CLI cannot do the step, or when the
 
 - Follow `docs/computer-use/`. Report GUI-only steps in the handoff. No silent fallback.
 - Add new gaps and procedures to `docs/computer-use/` and link them from its README.
-- Do not add GUI automation to the CLI or Remote Script.
 
 ## Audio Analysis
 
