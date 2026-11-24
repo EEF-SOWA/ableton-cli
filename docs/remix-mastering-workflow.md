@@ -8,21 +8,21 @@ and `ffmpeg`/`ffprobe` on `PATH`; without them the `analysis` commands fail expl
 [mastering.md](mastering.md)) so QA reads it.
 
 ```bash
-uv run ableton-cli --output json remix mastering profile list
-uv run ableton-cli --output json remix mastering target set --project ./proj/remix_project.json --profile anime-club-demo --true-peak-dbtp-max -1.0
-uv run ableton-cli --output json remix mastering reference add --project ./proj/remix_project.json --path ./refs/reference.wav --role commercial-reference --id ref-main
-uv run ableton-cli --output json analysis loudness analyze --path ./renders/remix.wav --report-out ./proj/reports/remix_loudness.json
-uv run ableton-cli --output json analysis reference compare --candidate ./renders/remix.wav --reference ./refs/reference.wav --report-out ./proj/reports/remix_reference.json
-uv run ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
-uv run ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind reference_compare --report ./proj/reports/remix_reference.json
-uv run ableton-cli --output json remix mastering plan --project ./proj/remix_project.json --target anime-club-demo --chain utility,eq8,compressor,limiter
-uv run ableton-cli --output json remix mastering apply --project ./proj/remix_project.json --dry-run
-uv run ableton-cli --output json remix mastering apply --project ./proj/remix_project.json --yes
-uv run ableton-cli --output json song export audio --path ./renders/remix_mastered.wav
-uv run ableton-cli --output json analysis loudness analyze --path ./renders/remix_mastered.wav --report-out ./proj/reports/remix_mastered_loudness.json
-uv run ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_mastered_loudness.json
-uv run ableton-cli --output json remix mastering qa --project ./proj/remix_project.json --render ./renders/remix_mastered.wav --strict
-uv run ableton-cli --output json remix qa --project ./proj/remix_project.json --include-mastering --render ./renders/remix_mastered.wav
+ableton-cli --output json remix mastering profile list
+ableton-cli --output json remix mastering target set --project ./proj/remix_project.json --profile anime-club-demo --true-peak-dbtp-max -1.0
+ableton-cli --output json remix mastering reference add --project ./proj/remix_project.json --path ./refs/reference.wav --role commercial-reference --id ref-main
+ableton-cli --output json analysis loudness analyze --path ./renders/remix.wav --report-out ./proj/reports/remix_loudness.json
+ableton-cli --output json analysis reference compare --candidate ./renders/remix.wav --reference ./refs/reference.wav --report-out ./proj/reports/remix_reference.json
+ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
+ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind reference_compare --report ./proj/reports/remix_reference.json
+ableton-cli --output json remix mastering plan --project ./proj/remix_project.json --target anime-club-demo --chain utility,eq8,compressor,limiter
+ableton-cli --output json remix mastering apply --project ./proj/remix_project.json --dry-run
+ableton-cli --output json remix mastering apply --project ./proj/remix_project.json --yes
+ableton-cli --output json song export audio --path ./renders/remix_mastered.wav
+ableton-cli --output json analysis loudness analyze --path ./renders/remix_mastered.wav --report-out ./proj/reports/remix_mastered_loudness.json
+ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_mastered_loudness.json
+ableton-cli --output json remix mastering qa --project ./proj/remix_project.json --render ./renders/remix_mastered.wav --strict
+ableton-cli --output json remix qa --project ./proj/remix_project.json --include-mastering --render ./renders/remix_mastered.wav
 ```
 
 The manifest schema is v2. Loading a v1 remix manifest migrates it by adding:

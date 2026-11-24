@@ -29,7 +29,7 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         client_method="transport_play",
         remote_command="transport_play",
         action_name="play",
-        action_command="uv run ableton-cli --output json transport play",
+        action_command="ableton-cli --output json transport play",
         capability="Start transport playback from the current playhead position.",
     ),
     TransportSurfaceSpec(
@@ -37,7 +37,7 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         client_method="transport_stop",
         remote_command="transport_stop",
         action_name="stop",
-        action_command="uv run ableton-cli --output json transport stop",
+        action_command="ableton-cli --output json transport stop",
         capability="Stop transport playback.",
     ),
     TransportSurfaceSpec(
@@ -55,7 +55,7 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         client_method="transport_tempo_set",
         remote_command="transport_tempo_set",
         action_name="set_tempo",
-        action_command="uv run ableton-cli --output json transport tempo set <bpm>",
+        action_command="ableton-cli --output json transport tempo set <bpm>",
         capability="Update song tempo in BPM.",
     ),
     TransportSurfaceSpec(
@@ -63,7 +63,7 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         client_method="transport_position_get",
         remote_command="transport_position_get",
         action_name="transport_position_get",
-        action_command="uv run ableton-cli --output json transport position get",
+        action_command="ableton-cli --output json transport position get",
         capability="Read current transport beat/time position.",
     ),
     TransportSurfaceSpec(
@@ -86,7 +86,7 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         client_method="transport_position_set",
         remote_command="transport_position_set",
         action_name="transport_position_set",
-        action_command="uv run ableton-cli --output json transport position set <beats>",
+        action_command="ableton-cli --output json transport position set <beats>",
         capability="Move transport playhead to a beat position, verified by read-back.",
     ),
     TransportSurfaceSpec(
@@ -94,7 +94,7 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         client_method="transport_rewind",
         remote_command="transport_rewind",
         action_name="transport_rewind",
-        action_command="uv run ableton-cli --output json transport rewind",
+        action_command="ableton-cli --output json transport rewind",
         capability="Rewind transport playhead to beat 0.",
     ),
 )

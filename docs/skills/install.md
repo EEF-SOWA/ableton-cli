@@ -7,19 +7,19 @@ Use this guide when you want to install the repository skill file into Codex, Cl
 Codex:
 
 ```bash
-uv run ableton-cli install-skill --yes
+ableton-cli install-skill --yes
 ```
 
 Claude Code:
 
 ```bash
-uv run ableton-cli install-skill --target claude --yes
+ableton-cli install-skill --target claude --yes
 ```
 
 Cursor:
 
 ```bash
-uv run ableton-cli install-skill --target cursor --yes
+ableton-cli install-skill --target cursor --yes
 ```
 
 Codex installation requires `CODEX_HOME` to be set.
@@ -54,5 +54,5 @@ ls "$HOME/.cursor/skills/ableton-cli/SKILL.md"
 5. Run a command using the documented skill command form:
 
 ```bash
-uv run ableton-cli --output json ping
+ableton-cli --output json ping
 ```

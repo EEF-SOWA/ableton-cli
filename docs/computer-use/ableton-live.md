@@ -22,7 +22,7 @@ Verified with Ableton Live 12.4 on macOS.
 4. Close the window and click `Configure` again to leave Configure mode.
 5. Verify through the CLI:
 
-       uv run ableton-cli --output json device parameters list --track-index <track> --device-index <device>
+       ableton-cli --output json device parameters list --track-index <track> --device-index <device>
 
    The exposed parameters are listed after `Device On` and can now be set with
    `device parameter set`.
@@ -53,14 +53,14 @@ Verified with Ableton Live 12.4 on macOS.
 2. Choose the folder and type a file name. Live creates a `<name> Project` folder next to it.
 3. Verify the result offline:
 
-       uv run ableton-cli --output json set lint --path "<saved set>.als"
+       ableton-cli --output json set lint --path "<saved set>.als"
 
 ## Return to arrangement playback
 
 `session capture` leaves its take in the session slot and lights Back to Arrangement, so the take
 plays over the arrangement on the next play.
 
-1. Stop the take on the CLI: `uv run ableton-cli session stop-all-clips`.
+1. Stop the take on the CLI: `ableton-cli session stop-all-clips`.
 2. Take a screenshot, find the lit (orange) Back to Arrangement button, and click it.
 3. Confirm the button is unlit before the next playback.
 

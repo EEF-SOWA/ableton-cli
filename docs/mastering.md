@@ -15,11 +15,11 @@ To feed `remix mastering qa`, write the render's reports with `--report-out` and
 each one in the remix manifest:
 
 ```bash
-uv run ableton-cli --output json analysis loudness analyze --path ./renders/remix.wav --report-out ./proj/reports/remix_loudness.json
-uv run ableton-cli --output json analysis spectrum analyze --path ./renders/remix.wav --profile anime-club --report-out ./proj/reports/remix_spectrum.json
-uv run ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
-uv run ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind spectrum --report ./proj/reports/remix_spectrum.json
-uv run ableton-cli --output json remix mastering qa --project ./proj/remix_project.json --render ./renders/remix.wav
+ableton-cli --output json analysis loudness analyze --path ./renders/remix.wav --report-out ./proj/reports/remix_loudness.json
+ableton-cli --output json analysis spectrum analyze --path ./renders/remix.wav --profile anime-club --report-out ./proj/reports/remix_spectrum.json
+ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
+ableton-cli --output json remix mastering report add --project ./proj/remix_project.json --kind spectrum --report ./proj/reports/remix_spectrum.json
+ableton-cli --output json remix mastering qa --project ./proj/remix_project.json --render ./renders/remix.wav
 ```
 
 `remix mastering report add --kind loudness|spectrum|reference_compare --report <json>`
@@ -32,8 +32,8 @@ spectrum: `bands`, `stereo`, `warnings`).
 ### Per-track band diagnosis
 
 ```bash
-uv run ableton-cli --output json session capture-tracks --track-index 0 --track-index 4 --track-index 9 --start 304 --bars 8 --bypass-main-devices
-uv run ableton-cli --output json analysis spectrum shares --stem Kick=<captures[0].file_path> --stem Bass=<captures[1].file_path> --stem Lead=<captures[2].file_path> --resolution third-octave --focus Lead
+ableton-cli --output json session capture-tracks --track-index 0 --track-index 4 --track-index 9 --start 304 --bars 8 --bypass-main-devices
+ableton-cli --output json analysis spectrum shares --stem Kick=<captures[0].file_path> --stem Bass=<captures[1].file_path> --stem Lead=<captures[2].file_path> --resolution third-octave --focus Lead
 ```
 
 `session capture-tracks` solos each listed track in turn and records the main output into a
@@ -59,14 +59,14 @@ to see which track owns each band.
 ## Master track primitives
 
 ```bash
-uv run ableton-cli --output json master volume set 0.85
-uv run ableton-cli --output json master panning set -- 0.0
-uv run ableton-cli --output json device insert Utility --main
-uv run ableton-cli --output json device move --to-index 0 --main --device-index 2
-uv run ableton-cli --output json device delete --main --device-index 3
-uv run ableton-cli --output json device parameters list --main --device-index 0
-uv run ableton-cli --output json device parameter set-display --main --device-name Utility --parameter-name Gain -- -1.5
-uv run ableton-cli --output json master effect limiter set 0.4 --device-query "Limiter" --parameter-key ceiling
+ableton-cli --output json master volume set 0.85
+ableton-cli --output json master panning set -- 0.0
+ableton-cli --output json device insert Utility --main
+ableton-cli --output json device move --to-index 0 --main --device-index 2
+ableton-cli --output json device delete --main --device-index 3
+ableton-cli --output json device parameters list --main --device-index 0
+ableton-cli --output json device parameter set-display --main --device-name Utility --parameter-name Gain -- -1.5
+ableton-cli --output json master effect limiter set 0.4 --device-query "Limiter" --parameter-key ceiling
 ```
 
 Main-track devices are edited with the `device` commands and `--main`; results report

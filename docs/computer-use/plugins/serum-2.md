@@ -4,8 +4,8 @@ Verified with Serum 2 (VST3, Xfer Records) in Ableton Live 12.4.
 
 ## Load
 
-    uv run ableton-cli --output json browser search Serum --item-type loadable
-    uv run ableton-cli --output json browser load <track> <uri-from-search>
+    ableton-cli --output json browser search Serum --item-type loadable
+    ableton-cli --output json browser load <track> <uri-from-search>
 
 Right after loading, `device parameters list` reports only `Device On`. Everything below needs
 Computer Use until the parameters are configured

@@ -47,7 +47,7 @@ uv sync
 2. Install the Remote Script files:
 
 ```bash
-uv run ableton-cli install-remote-script --yes
+ableton-cli install-remote-script --yes
 ```
 
 3. In Ableton Live, open Preferences and set Control Surface to `AbletonCliRemote`.
@@ -55,13 +55,13 @@ uv run ableton-cli install-remote-script --yes
 4. Run diagnostics:
 
 ```bash
-uv run ableton-cli doctor
+ableton-cli doctor
 ```
 
 5. Verify connection:
 
 ```bash
-uv run ableton-cli ping
+ableton-cli ping
 ```
 
 ## Core Commands
@@ -69,91 +69,91 @@ uv run ableton-cli ping
 Representative commands:
 
 ```bash
-uv run ableton-cli doctor
-uv run ableton-cli install-remote-script --yes
-uv run ableton-cli install-skill --yes
-uv run ableton-cli wait-ready
-uv run ableton-cli song info
-uv run ableton-cli song undo
-uv run ableton-cli song redo
-uv run ableton-cli song capture
-uv run ableton-cli transport play
-uv run ableton-cli transport tempo set 128
-uv run ableton-cli transport tap-tempo
-uv run ableton-cli transport metronome set true
-uv run ableton-cli transport position get
-uv run ableton-cli transport position set 32
-uv run ableton-cli transport rewind
-uv run ableton-cli tracks list
-uv run ableton-cli track volume get --track-index 0
-uv run ableton-cli track meter get --track-index 0 --samples 20 --interval-ms 50
-uv run ableton-cli track volume set 0.7 --track-index 0
-uv run ableton-cli track panning set --track-index 0 -- -0.25
-uv run ableton-cli track send set 1 0.6 --track-index 0
-uv run ableton-cli track routing input get --selected-track
-uv run ableton-cli track routing output set --type Master --channel 3/4 --track-name "Bass"
-uv run ableton-cli return-tracks list
-uv run ableton-cli return-track volume set 0 0.5
-uv run ableton-cli return-track meter get 0 --samples 20
-uv run ableton-cli master info
-uv run ableton-cli master meter get --samples 20 --interval-ms 50
-uv run ableton-cli master devices list
-uv run ableton-cli device insert Utility --main
-uv run ableton-cli device parameter set-display --main --device-name "Glue Compressor" --parameter-name Threshold -- -10
-uv run ableton-cli session capture-tracks --track-index 0 --track-index 9 --start 304 --bars 8 --bypass-main-devices
-uv run ableton-cli session capture-mix --start 4 --bars 8 --bypass-main-devices
-uv run ableton-cli audio transient analyze --path ./loops/drum-break.wav --bpm 174 --max-slices 16
-uv run ableton-cli remix mastering target set --project ./proj/remix_project.json --profile anime-club-demo
-uv run ableton-cli remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
-uv run ableton-cli remix mastering plan --project ./proj/remix_project.json
-uv run ableton-cli remix mastering apply --project ./proj/remix_project.json --dry-run
-uv run ableton-cli remix mastering qa --project ./proj/remix_project.json --render ./renders/remix.wav
-uv run ableton-cli mixer audit
-uv run ableton-cli mixer crossfader set -- -0.2
-uv run ableton-cli mixer cue-routing get
-uv run ableton-cli clip create 0 0 --length 4
-uv run ableton-cli clip notes add 0 0 --notes-json '[{"pitch":60,"start_time":0.0,"duration":0.5,"velocity":100,"mute":false}]'
-uv run ableton-cli clip notes update 0 0 --notes-json '[{"note_id":3,"velocity":90,"probability":0.75}]'
-uv run ableton-cli clip cut-to-drum-rack --source-file ./loops/drum-break.wav --transient --bpm 174 --max-slices 16 --create-trigger-clip --trigger-clip-slot 1
-uv run ableton-cli clip cut-to-drum-rack --source-track 1 --source-clip 0 --slice-count 8 --create-trigger-clip --trigger-clip-slot 1
-uv run ableton-cli arrangement clip create 0 --start 8 --length 4 --notes-json '[{"pitch":60,"start_time":0.0,"duration":0.5,"velocity":100,"mute":false}]'
-uv run ableton-cli arrangement clip notes get 0 0 --start-time 0.0 --end-time 4.0 --pitch 60
-uv run ableton-cli arrangement clip notes import-browser 0 0 sounds/Bass\ Loop.alc --mode replace --import-length --import-groove
-uv run ableton-cli arrangement clip delete 0 --start 0 --end 16
-uv run ableton-cli arrangement from-session --scenes "0:24,1:48"
-uv run ableton-cli arrangement locator list
-uv run ableton-cli arrangement locator add 32 Chorus   # renames an existing locator at that beat
-uv run ableton-cli arrangement locator delete 0
-uv run ableton-cli clip fire 0 0
-uv run ableton-cli scenes list
-uv run ableton-cli browser search drift --item-type loadable
-uv run ableton-cli browser search "Drum Rack" --path drums --item-type loadable --limit 10
-uv run ableton-cli browser search "Kit" --path drums --item-type loadable --limit 10
-uv run ableton-cli browser load 0 query:Synths#Operator
-uv run ableton-cli browser load-main "query:Plugins#VST3:<vendor>:<plugin>"
-uv run ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
-uv run ableton-cli batch run --steps-file ./steps.json
-uv run ableton-cli device parameter set 0.25 --track-index 0 --device-index 0 --parameter-index 0
-uv run ableton-cli device parameters list --track-name Vox --device-name "Auto Shift"
-uv run ableton-cli device parameter set-display --track-name Bass --device-name Compressor --parameter-name Threshold -- -18
-uv run ableton-cli device parameter select RMS --track-name Bass --device-name Compressor --parameter-name Model
-uv run ableton-cli device sidechain set --type "1-Kick" --channel "Post FX" --track-name Bass --device-name Compressor
-uv run ableton-cli device insert Compressor --track-name Bass
-uv run ableton-cli device parameter set-display 4.5 --return-track-index 0 --device-index 0 --parameter-name Decay
-uv run ableton-cli device preset set 2 --track-name Vox --device-index 0
-uv run ableton-cli return-tracks create
-uv run ableton-cli song scale set --root A --name Minor --mode
-uv run ableton-cli synth find --type wavetable
-uv run ableton-cli synth wavetable keys
-uv run ableton-cli synth wavetable set 0.6 --selected-track --selected-device --parameter-key filter_cutoff
-uv run ableton-cli effect find --type eq8
-uv run ableton-cli effect eq8 keys
-uv run ableton-cli effect eq8 set 0.6 --track-query Bass --device-query EQ --parameter-key band1_freq
-uv run ableton-cli set inspect --path ./Song\ Project/Song.als
-uv run ableton-cli set lint --path ./Song\ Project/Song.als
-uv run ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
-uv run ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
-uv run ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
+ableton-cli doctor
+ableton-cli install-remote-script --yes
+ableton-cli install-skill --yes
+ableton-cli wait-ready
+ableton-cli song info
+ableton-cli song undo
+ableton-cli song redo
+ableton-cli song capture
+ableton-cli transport play
+ableton-cli transport tempo set 128
+ableton-cli transport tap-tempo
+ableton-cli transport metronome set true
+ableton-cli transport position get
+ableton-cli transport position set 32
+ableton-cli transport rewind
+ableton-cli tracks list
+ableton-cli track volume get --track-index 0
+ableton-cli track meter get --track-index 0 --samples 20 --interval-ms 50
+ableton-cli track volume set 0.7 --track-index 0
+ableton-cli track panning set --track-index 0 -- -0.25
+ableton-cli track send set 1 0.6 --track-index 0
+ableton-cli track routing input get --selected-track
+ableton-cli track routing output set --type Master --channel 3/4 --track-name "Bass"
+ableton-cli return-tracks list
+ableton-cli return-track volume set 0 0.5
+ableton-cli return-track meter get 0 --samples 20
+ableton-cli master info
+ableton-cli master meter get --samples 20 --interval-ms 50
+ableton-cli master devices list
+ableton-cli device insert Utility --main
+ableton-cli device parameter set-display --main --device-name "Glue Compressor" --parameter-name Threshold -- -10
+ableton-cli session capture-tracks --track-index 0 --track-index 9 --start 304 --bars 8 --bypass-main-devices
+ableton-cli session capture-mix --start 4 --bars 8 --bypass-main-devices
+ableton-cli audio transient analyze --path ./loops/drum-break.wav --bpm 174 --max-slices 16
+ableton-cli remix mastering target set --project ./proj/remix_project.json --profile anime-club-demo
+ableton-cli remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
+ableton-cli remix mastering plan --project ./proj/remix_project.json
+ableton-cli remix mastering apply --project ./proj/remix_project.json --dry-run
+ableton-cli remix mastering qa --project ./proj/remix_project.json --render ./renders/remix.wav
+ableton-cli mixer audit
+ableton-cli mixer crossfader set -- -0.2
+ableton-cli mixer cue-routing get
+ableton-cli clip create 0 0 --length 4
+ableton-cli clip notes add 0 0 --notes-json '[{"pitch":60,"start_time":0.0,"duration":0.5,"velocity":100,"mute":false}]'
+ableton-cli clip notes update 0 0 --notes-json '[{"note_id":3,"velocity":90,"probability":0.75}]'
+ableton-cli clip cut-to-drum-rack --source-file ./loops/drum-break.wav --transient --bpm 174 --max-slices 16 --create-trigger-clip --trigger-clip-slot 1
+ableton-cli clip cut-to-drum-rack --source-track 1 --source-clip 0 --slice-count 8 --create-trigger-clip --trigger-clip-slot 1
+ableton-cli arrangement clip create 0 --start 8 --length 4 --notes-json '[{"pitch":60,"start_time":0.0,"duration":0.5,"velocity":100,"mute":false}]'
+ableton-cli arrangement clip notes get 0 0 --start-time 0.0 --end-time 4.0 --pitch 60
+ableton-cli arrangement clip notes import-browser 0 0 sounds/Bass\ Loop.alc --mode replace --import-length --import-groove
+ableton-cli arrangement clip delete 0 --start 0 --end 16
+ableton-cli arrangement from-session --scenes "0:24,1:48"
+ableton-cli arrangement locator list
+ableton-cli arrangement locator add 32 Chorus   # renames an existing locator at that beat
+ableton-cli arrangement locator delete 0
+ableton-cli clip fire 0 0
+ableton-cli scenes list
+ableton-cli browser search drift --item-type loadable
+ableton-cli browser search "Drum Rack" --path drums --item-type loadable --limit 10
+ableton-cli browser search "Kit" --path drums --item-type loadable --limit 10
+ableton-cli browser load 0 query:Synths#Operator
+ableton-cli browser load-main "query:Plugins#VST3:<vendor>:<plugin>"
+ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
+ableton-cli batch run --steps-file ./steps.json
+ableton-cli device parameter set 0.25 --track-index 0 --device-index 0 --parameter-index 0
+ableton-cli device parameters list --track-name Vox --device-name "Auto Shift"
+ableton-cli device parameter set-display --track-name Bass --device-name Compressor --parameter-name Threshold -- -18
+ableton-cli device parameter select RMS --track-name Bass --device-name Compressor --parameter-name Model
+ableton-cli device sidechain set --type "1-Kick" --channel "Post FX" --track-name Bass --device-name Compressor
+ableton-cli device insert Compressor --track-name Bass
+ableton-cli device parameter set-display 4.5 --return-track-index 0 --device-index 0 --parameter-name Decay
+ableton-cli device preset set 2 --track-name Vox --device-index 0
+ableton-cli return-tracks create
+ableton-cli song scale set --root A --name Minor --mode
+ableton-cli synth find --type wavetable
+ableton-cli synth wavetable keys
+ableton-cli synth wavetable set 0.6 --selected-track --selected-device --parameter-key filter_cutoff
+ableton-cli effect find --type eq8
+ableton-cli effect eq8 keys
+ableton-cli effect eq8 set 0.6 --track-query Bass --device-query EQ --parameter-key band1_freq
+ableton-cli set inspect --path ./Song\ Project/Song.als
+ableton-cli set lint --path ./Song\ Project/Song.als
+ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
+ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
+ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
 ```
 
 Offline loudness, spectrum, band-share and reference analysis through ffmpeg is not part of
@@ -221,26 +221,26 @@ Complete command coverage:
 For agent-driven composition, run a high-timeout preflight before mutating the set:
 
 ```bash
-uv run ableton-cli --timeout-ms 15000 --output json wait-ready
-uv run ableton-cli --timeout-ms 15000 --output json doctor
-uv run ableton-cli --timeout-ms 15000 --output json tracks list
+ableton-cli --timeout-ms 15000 --output json wait-ready
+ableton-cli --timeout-ms 15000 --output json doctor
+ableton-cli --timeout-ms 15000 --output json tracks list
 ```
 
 Discover browser targets before loading instruments or kits. Browser catalogs vary by Live version,
 packs, locale, and user library state, so do not assume a fixed Drum Rack or kit URI exists:
 
 ```bash
-uv run ableton-cli --timeout-ms 15000 --output json browser categories all
-uv run ableton-cli --timeout-ms 15000 --output json browser search "Drum Rack" --path drums --item-type loadable --limit 10
-uv run ableton-cli --timeout-ms 15000 --output json browser search "Kit" --path drums --item-type loadable --limit 10
-uv run ableton-cli --timeout-ms 15000 --output json browser search "Operator" --path instruments --item-type loadable --limit 10
+ableton-cli --timeout-ms 15000 --output json browser categories all
+ableton-cli --timeout-ms 15000 --output json browser search "Drum Rack" --path drums --item-type loadable --limit 10
+ableton-cli --timeout-ms 15000 --output json browser search "Kit" --path drums --item-type loadable --limit 10
+ableton-cli --timeout-ms 15000 --output json browser search "Operator" --path instruments --item-type loadable --limit 10
 ```
 
 Choose exact `uri` or `path` values from those results, then pass them explicitly:
 
 ```bash
-uv run ableton-cli --timeout-ms 15000 --output json browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
-uv run ableton-cli --timeout-ms 15000 --output json browser load 1 <synth-uri-or-path-from-search>
+ableton-cli --timeout-ms 15000 --output json browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
+ableton-cli --timeout-ms 15000 --output json browser load 1 <synth-uri-or-path-from-search>
 ```
 
 ## JSON Output for Automation
@@ -248,7 +248,7 @@ uv run ableton-cli --timeout-ms 15000 --output json browser load 1 <synth-uri-or
 Use `--output json` for machine-readable output.
 
 ```bash
-uv run ableton-cli --output json ping
+ableton-cli --output json ping
 ```
 
 Output envelope (stable):
@@ -290,10 +290,10 @@ Global options must appear before the subcommand.
 
 ```bash
 # Correct
-uv run ableton-cli --output json doctor
+ableton-cli --output json doctor
 
 # Incorrect
-uv run ableton-cli doctor --output json
+ableton-cli doctor --output json
 ```
 
 Installer/config commands also support command-local forms:
@@ -416,7 +416,7 @@ Protocol versions must match exactly. After upgrading the CLI, reinstall the
 Remote Script and re-select the Control Surface in Live:
 
 ```bash
-uv run ableton-cli install-remote-script --yes
+ableton-cli install-remote-script --yes
 ```
 
 ### Response (success)
@@ -458,7 +458,7 @@ For repeated automation commands, prefer `batch stream` to keep one process aliv
 `batch stream` expects one JSON object per stdin line and emits one JSON response line per request:
 
 ```bash
-cat <<'JSONL' | uv run ableton-cli batch stream
+cat <<'JSONL' | ableton-cli batch stream
 {"id":"a1","steps":[{"name":"song_info","args":{}}]}
 {"id":"a2","steps":[{"name":"track_volume_get","args":{"track_ref":{"mode":"index","index":0}}}]}
 JSONL
@@ -466,8 +466,8 @@ JSONL
 
 Compatibility validation is now explicit:
 
-- `uv run ableton-cli ping` for protocol/version metadata
-- `uv run ableton-cli doctor` for supported command integrity checks
+- `ableton-cli ping` for protocol/version metadata
+- `ableton-cli doctor` for supported command integrity checks
 
 ### Batch step retries
 
@@ -512,7 +512,7 @@ executing it, a failing `current` assertion marks the already-executed step as
 failed, and the step after any failed step sees no `previous` payload.
 
 ```bash
-uv run ableton-cli --output json batch run --continue-on-error --steps-file ./steps.json
+ableton-cli --output json batch run --continue-on-error --steps-file ./steps.json
 ```
 
 ## Exit Codes
@@ -654,8 +654,8 @@ This currently applies to `remix setup-sound`, `remix mix-macro`, `remix setup-m
 Typer built-in completion is available:
 
 ```bash
-uv run ableton-cli --install-completion
-uv run ableton-cli --show-completion
+ableton-cli --install-completion
+ableton-cli --show-completion
 ```
 
 ## Man Page
@@ -682,17 +682,17 @@ man ableton-cli
 
 Use these steps to enable the `ableton-cli` skill for agent workflows:
 
-1. Complete Quick Setup and confirm connectivity with `uv run ableton-cli ping`.
+1. Complete Quick Setup and confirm connectivity with `ableton-cli ping`.
 2. Install the skill:
 
 ```bash
-uv run ableton-cli install-skill --yes
-uv run ableton-cli install-skill --target claude --yes
-uv run ableton-cli install-skill --target cursor --yes
+ableton-cli install-skill --yes
+ableton-cli install-skill --target claude --yes
+ableton-cli install-skill --target cursor --yes
 ```
 
 3. Confirm detailed install notes in `docs/skills/install.md`.
-4. Run agent automation using `uv run ableton-cli ...` commands.
+4. Run agent automation using `ableton-cli ...` commands.
 
 Cursor users do not need any install step when working inside this repository:
 `.cursor/rules/*.mdc` and `.cursor/skills/ableton-cli/SKILL.md` are committed,
@@ -707,7 +707,7 @@ Skill-oriented references:
 - Stable action mappings: `docs/skills/skill-actions.md`
 - JSON output examples: `docs/skills/examples/*.json`
 
-All skill command examples assume the `uv run ableton-cli ...` form.
+All skill command examples assume the `ableton-cli ...` form.
 
 ## Plugins
 
@@ -719,14 +719,14 @@ gating tool) ship as plugins: separate Python packages that add a top-level comm
 Install a plugin from its GitHub repository:
 
 ```bash
-uv run ableton-cli --plan plugins install https://github.com/<owner>/<repo>
-uv run ableton-cli plugins install https://github.com/<owner>/<repo>
-uv run ableton-cli plugins install https://github.com/<owner>/<repo>/tree/v1.2.0
-uv run ableton-cli plugins list
-uv run ableton-cli plugins info <name>
-uv run ableton-cli plugins update <name> --ref <branch|tag|sha>
-uv run ableton-cli plugins uninstall <name>
-uv run ableton-cli plugins sync
+ableton-cli --plan plugins install https://github.com/<owner>/<repo>
+ableton-cli plugins install https://github.com/<owner>/<repo>
+ableton-cli plugins install https://github.com/<owner>/<repo>/tree/v1.2.0
+ableton-cli plugins list
+ableton-cli plugins info <name>
+ableton-cli plugins update <name> --ref <branch|tag|sha>
+ableton-cli plugins uninstall <name>
+ableton-cli plugins sync
 ```
 
 - Only `https://github.com/<owner>/<repo>` URLs are accepted, optionally ending in
@@ -763,22 +763,22 @@ Development workflows (local checks, quality gates, and merge criteria) are docu
 
 ## Troubleshooting
 
-1. Run `uv run ableton-cli doctor`.
+1. Run `ableton-cli doctor`.
 2. Confirm Ableton is running and `AbletonCliRemote` is selected as Control Surface.
 3. Confirm host/port (`127.0.0.1:8765` by default).
 4. Try a longer timeout: `--timeout-ms 30000`.
 5. If `doctor` fails `remote_script_version` or the protocol mismatches, the Remote Script
    running in Live is from a different release than this CLI:
-   run `uv run ableton-cli install-remote-script --yes`, restart Ableton Live, and re-select
+   run `ableton-cli install-remote-script --yes`, restart Ableton Live, and re-select
    `AbletonCliRemote` as Control Surface. Use `--protocol-version <n>` or
-   `uv run ableton-cli config set protocol_version <n>` only to talk to a deliberately pinned
+   `ableton-cli config set protocol_version <n>` only to talk to a deliberately pinned
    Remote Script version.
 
 ### `AbletonCliRemote` not shown in Control Surface list
 
-1. Reinstall the script files: `uv run ableton-cli install-remote-script --yes`.
+1. Reinstall the script files: `ableton-cli install-remote-script --yes`.
 2. Restart Ableton Live completely.
-3. Run `uv run ableton-cli --output json doctor` and check:
+3. Run `ableton-cli --output json doctor` and check:
    - `remote_script_files`
    - `remote_script_entrypoint`
 4. Verify installed paths under:
@@ -791,5 +791,5 @@ If behavior still looks old after `install-remote-script --yes` (for example, un
 
 1. In Ableton Live Preferences, set Control Surface to `None`.
 2. Set it back to `AbletonCliRemote`.
-3. Re-run `uv run ableton-cli --output json ping` and `uv run ableton-cli --output json doctor`.
+3. Re-run `ableton-cli --output json ping` and `ableton-cli --output json doctor`.
 4. If unchanged, restart Ableton Live and retry.

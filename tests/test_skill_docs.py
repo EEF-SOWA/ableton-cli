@@ -39,7 +39,7 @@ def _extract_frontmatter_keys(markdown: str) -> list[str]:
 
 def _extract_skill_doc_mapping(markdown: str) -> dict[str, str]:
     pattern = re.compile(
-        r"^- `(?P<action>[a-z_]+)` -> `(?P<command>uv run ableton-cli [^`]+)`$",
+        r"^- `(?P<action>[a-z_]+)` -> `(?P<command>ableton-cli [^`]+)`$",
         flags=re.MULTILINE,
     )
     matches = pattern.findall(markdown)
@@ -48,7 +48,7 @@ def _extract_skill_doc_mapping(markdown: str) -> dict[str, str]:
 
 def _extract_action_doc_mapping(markdown: str) -> dict[str, str]:
     pattern = re.compile(
-        r"^\| `(?P<action>[a-z_]+)` \| `(?P<command>uv run ableton-cli [^`]+)` \| [^|]+ \|$",
+        r"^\| `(?P<action>[a-z_]+)` \| `(?P<command>ableton-cli [^`]+)` \| [^|]+ \|$",
         flags=re.MULTILINE,
     )
     matches = pattern.findall(markdown)
@@ -95,13 +95,13 @@ def test_action_mappings_are_consistent_between_docs() -> None:
     assert skill_doc_mapping == expected_mapping
     assert action_doc_mapping == expected_mapping
     for command in skill_doc_mapping.values():
-        assert command.startswith("uv run ableton-cli ")
+        assert command.startswith("ableton-cli ")
 
 
 def test_skill_doc_covers_all_leaf_cli_commands() -> None:
     markdown = _read(SKILL_DOC)
     for command in _collect_leaf_commands():
-        pattern = rf"^uv run ableton-cli {re.escape(command)}(?:\s|$)"
+        pattern = rf"^ableton-cli {re.escape(command)}(?:\s|$)"
         assert re.search(pattern, markdown, flags=re.MULTILINE), (
             f"missing command documentation for: {command}"
         )

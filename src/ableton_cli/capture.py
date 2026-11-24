@@ -81,7 +81,7 @@ def capture_session(
                 message=f"track {track} input routing is {current_type!r}, not 'Resampling'",
                 hint=(
                     "Pass --set-routing to set it automatically, or run: "
-                    f"uv run ableton-cli track routing input set Resampling <channel> "
+                    f"ableton-cli track routing input set Resampling <channel> "
                     f"--track-index {track}"
                 ),
                 step="check_routing",

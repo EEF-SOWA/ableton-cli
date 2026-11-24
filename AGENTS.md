@@ -40,8 +40,8 @@ Read what the task needs. The main sources are:
 
 ## Command Rules
 
-- Use `uv run ...` and `uv run ableton-cli ...`.
-- Put global options before the subcommand: `uv run ableton-cli --output json doctor`.
+- Use `uv run ...` for Python tools. Call `ableton-cli ...` directly; it is the editable `uv tool install -e .`, so source edits apply without reinstall (new dependencies need `uv tool install -e . --reinstall`).
+- Put global options before the subcommand: `ableton-cli --output json doctor`.
 - Use `--output json` for automation and tests.
 - Keep the JSON envelope (`ok`, `command`, `args`, `result`, `error`) and exit codes stable unless the task intentionally changes the contract.
 - Discover browser targets. Do not hard-code catalog URIs, pack names, locale paths, or user libraries.
@@ -85,9 +85,9 @@ Commands can change the user's Live Set.
 
 - Before mutating a running set, run the preflight:
 
-      uv run ableton-cli --timeout-ms 15000 --output json wait-ready
-      uv run ableton-cli --timeout-ms 15000 --output json doctor
-      uv run ableton-cli --timeout-ms 15000 --output json tracks list
+      ableton-cli --timeout-ms 15000 --output json wait-ready
+      ableton-cli --timeout-ms 15000 --output json doctor
+      ableton-cli --timeout-ms 15000 --output json tracks list
 
 - Use `--read-only` for inspection when it fits.
 - Use `--plan` or `--dry-run` where supported.
@@ -135,8 +135,8 @@ Quality harness, when relevant:
 
 For packaging or CI changes:
 
-    uv run ableton-cli --help
-    uv run ableton-cli --version
+    ableton-cli --help
+    ableton-cli --version
     uv run python -m build
 
 For command or skill docs:
