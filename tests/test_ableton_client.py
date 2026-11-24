@@ -323,6 +323,16 @@ def test_client_sends_request_timeout_meta(monkeypatch) -> None:
             },
         ),
         (
+            lambda client: client.load_instrument_or_effect(return_track=0, path="effects/Reverb"),
+            "load_instrument_or_effect",
+            {
+                "return_track": 0,
+                "path": "effects/Reverb",
+                "target_track_mode": "auto",
+                "preserve_track_name": False,
+            },
+        ),
+        (
             lambda client: client.load_instrument_or_effect(
                 track=2,
                 uri=None,

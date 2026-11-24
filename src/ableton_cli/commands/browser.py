@@ -255,7 +255,7 @@ def browser_search(
 @browser_app.command("load")
 def browser_load(
     ctx: typer.Context,
-    track: TrackArgument,
+    track: Annotated[str, typer.Argument(help="Track index or return:<index> (0-based)")],
     target: Annotated[str, typer.Argument(help="Browser target (URI or path)")],
     target_track_mode: Annotated[
         str,
@@ -294,12 +294,31 @@ def browser_load(
         ),
     ] = False,
 ) -> None:
+    is_return = track.startswith("return:")
+    index_text = track.removeprefix("return:")
+    try:
+        index = int(index_text)
+    except ValueError:
+        index = None
+
     def _method_kwargs() -> dict[str, object]:
+        if index is None:
+            raise invalid_argument(
+                message=f"Invalid track selector: {track}",
+                hint="Use a track index or return:<index> from 'ableton-cli return-tracks list'.",
+            )
         valid_track = require_non_negative(
             "track",
-            track,
-            hint="Use a valid track index from 'ableton-cli tracks list'.",
+            index,
+            hint="Use a non-negative track index.",
         )
+        if is_return and (
+            target_track_mode.lower() == "new" or clip_slot is not None or notes_mode is not None
+        ):
+            raise invalid_argument(
+                message="Return tracks do not support new-track or clip loading options",
+                hint="Load an effect onto an existing return track.",
+            )
         valid_mode = require_non_empty_string(
             "target_track_mode",
             target_track_mode,
@@ -342,7 +361,7 @@ def browser_load(
             )
         valid_uri, valid_path = resolve_uri_or_path_target(target=target)
         return {
-            "track": valid_track,
+            ("return_track" if is_return else "track"): valid_track,
             "uri": valid_uri,
             "path": valid_path,
             "target_track_mode": valid_mode,
@@ -357,7 +376,7 @@ def browser_load(
         ctx,
         spec=BROWSER_LOAD_SPEC,
         args={
-            "track": track,
+            "track": index if index is not None and not is_return else track,
             "target": target,
             "target_track_mode": target_track_mode,
             "clip_slot": clip_slot,

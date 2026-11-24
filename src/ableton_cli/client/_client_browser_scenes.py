@@ -6,7 +6,7 @@ from typing import Any
 class _AbletonClientBrowserScenesMixin:
     def load_instrument_or_effect(
         self,
-        track: int,
+        track: int | None = None,
         uri: str | None = None,
         path: str | None = None,
         target_track_mode: str = "auto",
@@ -16,12 +16,15 @@ class _AbletonClientBrowserScenesMixin:
         import_length: bool | None = None,
         import_groove: bool | None = None,
         main: bool = False,
+        *,
+        return_track: int | None = None,
     ) -> dict[str, Any]:
         args: dict[str, Any] = {
-            "track": track,
             "target_track_mode": target_track_mode,
             "preserve_track_name": preserve_track_name,
         }
+        self._add_if_not_none(args, "track", track)
+        self._add_if_not_none(args, "return_track", return_track)
         self._add_if_not_none(args, "uri", uri)
         self._add_if_not_none(args, "path", path)
         self._add_if_not_none(args, "clip_slot", clip_slot)

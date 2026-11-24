@@ -401,9 +401,9 @@ class _ClientStub:
 
     def load_instrument_or_effect(  # noqa: ANN201
         self,
-        track: int,
-        uri: str | None,
-        path: str | None,
+        track: int | None = None,
+        uri: str | None = None,
+        path: str | None = None,
         target_track_mode: str = "auto",
         clip_slot: int | None = None,
         preserve_track_name: bool = False,
@@ -411,9 +411,12 @@ class _ClientStub:
         import_length: bool = False,
         import_groove: bool = False,
         main: bool = False,
+        *,
+        return_track: int | None = None,
     ):
         return {
             "track": track,
+            "return_track": return_track,
             "uri": uri,
             "path": path,
             "target_track_mode": target_track_mode,
@@ -1663,6 +1666,29 @@ def test_browser_load_supports_uri_and_path_target(runner, cli_app, monkeypatch)
     assert uri_payload["result"]["path"] is None
     assert path_payload["result"]["path"] == "instruments/Operator"
     assert path_payload["result"]["uri"] is None
+
+
+def test_browser_load_targets_return_track(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import browser
+
+    monkeypatch.setattr(browser, "get_client", lambda ctx: _ClientStub())
+    command = ["--output", "json", "browser", "load"]
+    result = runner.invoke(cli_app, [*command, "return:0", "effects/Reverb"])
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["args"]["track"] == "return:0"
+    assert payload["result"]["return_track"] == 0
+    assert payload["result"]["track"] is None
+
+    for selector, options in [
+        ("return:x", []),
+        ("return:-1", []),
+        ("return:0", ["--target-track-mode", "new"]),
+        ("return:0", ["--clip-slot", "0"]),
+    ]:
+        result = runner.invoke(cli_app, [*command, selector, "effects/Reverb", *options])
+        assert result.exit_code != 0
+        assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
 
 
 def test_browser_load_main_targets_the_main_track(runner, cli_app, monkeypatch) -> None:

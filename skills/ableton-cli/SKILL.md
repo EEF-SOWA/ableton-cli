@@ -507,6 +507,7 @@ ableton-cli browser search "Drum Rack" --path drums --item-type loadable --limit
 ableton-cli browser search "Kit" --path drums --item-type loadable --limit 10
 ableton-cli browser load 0 query:Synths#Operator
 ableton-cli browser load 0 instruments/Drift
+ableton-cli browser load return:0 <effect-uri-from-search>
 ableton-cli browser load-main "query:Plugins#VST3:<vendor>:<plugin>"
 ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-uri <kit-uri-from-search>
 ableton-cli browser load-drum-kit 0 <rack-uri-from-search> --kit-path <kit-path-from-search>
