@@ -398,19 +398,19 @@ def test_lom_new_kinds_resolve_targets(live) -> None:  # noqa: ANN001
     assert values["values"]["name"] == "Freq"
     backend.lom_set({"kind": "parameter", "track": 2, "device": 0, "parameter": 0}, "value", 0.25)
     assert param.value == 0.25
-    lane_values = backend.lom_get({"kind": "take_lane", "track": 2, "lane": 0})["values"]
+    lane_values = backend.lom_get({"kind": "take_lane", "track": 2, "index": 0})["values"]
     assert lane_values["arrangement_clips"] == [{"class": "SimpleNamespace", "name": "Vox"}]
-    backend.lom_set({"kind": "groove", "groove": 0}, "timing_amount", 75.0)
+    backend.lom_set({"kind": "groove", "index": 0}, "timing_amount", 75.0)
     assert song.groove_pool.grooves[0].timing_amount == 75.0
-    assert backend.lom_get({"kind": "cue_point", "cue": 0})["values"] == {
+    assert backend.lom_get({"kind": "cue_point", "index": 0})["values"] == {
         "name": "Drop",
         "time": 32.0,
     }
     slot = backend.lom_get({"kind": "clip_slot", "track": 2, "clip": 0})["values"]
     assert slot["has_clip"] is True
     for target in (
-        {"kind": "cue_point", "cue": 3},
-        {"kind": "take_lane", "track": 2, "lane": 1},
+        {"kind": "cue_point", "index": 3},
+        {"kind": "take_lane", "track": 2, "index": 1},
         {"kind": "tuning_system"},
     ):
         with pytest.raises(CommandError) as missing:

@@ -97,7 +97,7 @@ ableton-cli lom query clip get_all_notes_extended --track 0 --clip 1
 ableton-cli lom call clip duplicate_notes_by_id '[3,4]' 8 12 --track 0 --clip 1
 ableton-cli lom query envelope value_at_time 2.0 --track 0 --clip 1 --device-track 0 --device 0 --parameter 4
 ableton-cli lom get parameter --device-track 0 --device 0 --parameter 4
-ableton-cli lom set groove timing_amount 60 --groove 0
+ableton-cli lom set groove timing_amount 60 --index 0
 ableton-cli lom call browser preview_item query:Synths#Drift
 ableton-cli lom describe device --device-track 1 --device 0
 ableton-cli arrange duplicate-track 2
@@ -123,7 +123,7 @@ ableton-cli record capture-midi
 
 `lom get` and `lom set` read or write whitelisted properties of a song, the Live application, a track, scene, clip, chain, drum pad, Simpler or any device. `lom get device` returns only the properties that device type has, such as Looper record length, EQ Eight modes, Wavetable oscillator choices or Drift modulation sources. `lom set` parses the value as JSON first, so `true`, `120.5` and `"trigger"` keep their type. Quote a value that must stay text, such as a track name that looks like a number. `--device-track` and `--device` select a device, and `--chain` or `--note` narrow it further.
 
-Other kinds are `return_track`, `master_track` (track properties), `arrangement_clip` (clip properties, `--clip` is the arrangement clip index), `clip_slot` (also empty slots), `take_lane` (`--lane`), `groove` (`--groove`, a groove pool index), `cue_point` (`--cue`), `tuning_system`, `browser`, `parameter` (`--parameter`) and `envelope` (a session clip's automation envelope for one device parameter). Live objects in results come back as `{class, name}`, and value objects such as notes or beat times come back as their fields.
+Other kinds are `return_track`, `master_track` (track properties), `arrangement_clip` (clip properties, `--clip` is the arrangement clip index), `clip_slot` (also empty slots), `take_lane`, `groove` (a groove pool index) and `cue_point` (each selected with `--index`, plus `--track` for take lanes), `tuning_system`, `browser`, `parameter` (`--parameter`) and `envelope` (a session clip's automation envelope for one device parameter). Live objects in results come back as `{class, name}`, and value objects such as notes or beat times come back as their fields.
 
 `lom query KIND METHOD [ARGS]...` runs only read-only methods, so it works under `--read-only`. `lom describe KIND` lists the whitelist for that object, the public Live names it does not cover (`unlisted`) and the whitelisted names this object lacks (`missing`).
 

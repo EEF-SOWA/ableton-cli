@@ -29268,9 +29268,7 @@
         "\u2502 --chain               INTEGER  Chain index (0-based)                                             \u2502",
         "\u2502 --note                INTEGER  Drum pad MIDI note (0-127)                                        \u2502",
         "\u2502 --parameter           INTEGER  Device parameter index (0-based)                                  \u2502",
-        "\u2502 --lane                INTEGER  Take lane index (0-based)                                         \u2502",
-        "\u2502 --groove              INTEGER  Groove pool index (0-based)                                       \u2502",
-        "\u2502 --cue                 INTEGER  Cue point index (0-based)                                         \u2502",
+        "\u2502 --index               INTEGER  Take lane, groove pool or cue point index (0-based)               \u2502",
         "\u2502 --help                         Show this message and exit.                                       \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -29552,68 +29550,16 @@
           "envvar": null,
           "expose_value": true,
           "flag_value": null,
-          "help": "Take lane index (0-based)",
+          "help": "Take lane, groove pool or cue point index (0-based)",
           "hidden": false,
           "is_flag": false,
           "kind": "option",
           "metavar": null,
           "multiple": false,
-          "name": "lane",
+          "name": "index",
           "nargs": 1,
           "opts": [
-            "--lane"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Groove pool index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "groove",
-          "nargs": 1,
-          "opts": [
-            "--groove"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Cue point index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "cue",
-          "nargs": 1,
-          "opts": [
-            "--cue"
+            "--index"
           ],
           "prompt": null,
           "required": false,
@@ -29656,9 +29602,7 @@
         "\u2502 --chain               INTEGER  Chain index (0-based)                                             \u2502",
         "\u2502 --note                INTEGER  Drum pad MIDI note (0-127)                                        \u2502",
         "\u2502 --parameter           INTEGER  Device parameter index (0-based)                                  \u2502",
-        "\u2502 --lane                INTEGER  Take lane index (0-based)                                         \u2502",
-        "\u2502 --groove              INTEGER  Groove pool index (0-based)                                       \u2502",
-        "\u2502 --cue                 INTEGER  Cue point index (0-based)                                         \u2502",
+        "\u2502 --index               INTEGER  Take lane, groove pool or cue point index (0-based)               \u2502",
         "\u2502 --help                         Show this message and exit.                                       \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -29900,68 +29844,16 @@
           "envvar": null,
           "expose_value": true,
           "flag_value": null,
-          "help": "Take lane index (0-based)",
+          "help": "Take lane, groove pool or cue point index (0-based)",
           "hidden": false,
           "is_flag": false,
           "kind": "option",
           "metavar": null,
           "multiple": false,
-          "name": "lane",
+          "name": "index",
           "nargs": 1,
           "opts": [
-            "--lane"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Groove pool index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "groove",
-          "nargs": 1,
-          "opts": [
-            "--groove"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Cue point index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "cue",
-          "nargs": 1,
-          "opts": [
-            "--cue"
+            "--index"
           ],
           "prompt": null,
           "required": false,
@@ -30004,9 +29896,7 @@
         "\u2502 --chain               INTEGER  Chain index (0-based)                                             \u2502",
         "\u2502 --note                INTEGER  Drum pad MIDI note (0-127)                                        \u2502",
         "\u2502 --parameter           INTEGER  Device parameter index (0-based)                                  \u2502",
-        "\u2502 --lane                INTEGER  Take lane index (0-based)                                         \u2502",
-        "\u2502 --groove              INTEGER  Groove pool index (0-based)                                       \u2502",
-        "\u2502 --cue                 INTEGER  Cue point index (0-based)                                         \u2502",
+        "\u2502 --index               INTEGER  Take lane, groove pool or cue point index (0-based)               \u2502",
         "\u2502 --help                         Show this message and exit.                                       \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -30248,68 +30138,16 @@
           "envvar": null,
           "expose_value": true,
           "flag_value": null,
-          "help": "Take lane index (0-based)",
+          "help": "Take lane, groove pool or cue point index (0-based)",
           "hidden": false,
           "is_flag": false,
           "kind": "option",
           "metavar": null,
           "multiple": false,
-          "name": "lane",
+          "name": "index",
           "nargs": 1,
           "opts": [
-            "--lane"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Groove pool index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "groove",
-          "nargs": 1,
-          "opts": [
-            "--groove"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Cue point index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "cue",
-          "nargs": 1,
-          "opts": [
-            "--cue"
+            "--index"
           ],
           "prompt": null,
           "required": false,
@@ -30354,9 +30192,7 @@
         "\u2502 --chain               INTEGER  Chain index (0-based)                                             \u2502",
         "\u2502 --note                INTEGER  Drum pad MIDI note (0-127)                                        \u2502",
         "\u2502 --parameter           INTEGER  Device parameter index (0-based)                                  \u2502",
-        "\u2502 --lane                INTEGER  Take lane index (0-based)                                         \u2502",
-        "\u2502 --groove              INTEGER  Groove pool index (0-based)                                       \u2502",
-        "\u2502 --cue                 INTEGER  Cue point index (0-based)                                         \u2502",
+        "\u2502 --index               INTEGER  Take lane, groove pool or cue point index (0-based)               \u2502",
         "\u2502 --help                         Show this message and exit.                                       \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -30638,68 +30474,16 @@
           "envvar": null,
           "expose_value": true,
           "flag_value": null,
-          "help": "Take lane index (0-based)",
+          "help": "Take lane, groove pool or cue point index (0-based)",
           "hidden": false,
           "is_flag": false,
           "kind": "option",
           "metavar": null,
           "multiple": false,
-          "name": "lane",
+          "name": "index",
           "nargs": 1,
           "opts": [
-            "--lane"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Groove pool index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "groove",
-          "nargs": 1,
-          "opts": [
-            "--groove"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Cue point index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "cue",
-          "nargs": 1,
-          "opts": [
-            "--cue"
+            "--index"
           ],
           "prompt": null,
           "required": false,
@@ -30744,9 +30528,7 @@
         "\u2502 --chain               INTEGER  Chain index (0-based)                                             \u2502",
         "\u2502 --note                INTEGER  Drum pad MIDI note (0-127)                                        \u2502",
         "\u2502 --parameter           INTEGER  Device parameter index (0-based)                                  \u2502",
-        "\u2502 --lane                INTEGER  Take lane index (0-based)                                         \u2502",
-        "\u2502 --groove              INTEGER  Groove pool index (0-based)                                       \u2502",
-        "\u2502 --cue                 INTEGER  Cue point index (0-based)                                         \u2502",
+        "\u2502 --index               INTEGER  Take lane, groove pool or cue point index (0-based)               \u2502",
         "\u2502 --help                         Show this message and exit.                                       \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
@@ -31028,68 +30810,16 @@
           "envvar": null,
           "expose_value": true,
           "flag_value": null,
-          "help": "Take lane index (0-based)",
+          "help": "Take lane, groove pool or cue point index (0-based)",
           "hidden": false,
           "is_flag": false,
           "kind": "option",
           "metavar": null,
           "multiple": false,
-          "name": "lane",
+          "name": "index",
           "nargs": 1,
           "opts": [
-            "--lane"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Groove pool index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "groove",
-          "nargs": 1,
-          "opts": [
-            "--groove"
-          ],
-          "prompt": null,
-          "required": false,
-          "secondary_opts": [],
-          "show_default": true,
-          "type": {
-            "class": "IntParamType",
-            "name": "integer"
-          }
-        },
-        {
-          "count": false,
-          "default": null,
-          "envvar": null,
-          "expose_value": true,
-          "flag_value": null,
-          "help": "Cue point index (0-based)",
-          "hidden": false,
-          "is_flag": false,
-          "kind": "option",
-          "metavar": null,
-          "multiple": false,
-          "name": "cue",
-          "nargs": 1,
-          "opts": [
-            "--cue"
+            "--index"
           ],
           "prompt": null,
           "required": false,

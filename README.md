@@ -161,10 +161,10 @@ ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ P
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
 ```
 
-The remote command set includes `return_track_rename` and `lom_call`. When upgrading from an earlier command set, run `ableton-cli install-remote-script --yes` and reload the control surface in Live.
+The remote command set includes `return_track_rename`, `lom_call`, `lom_query` and `lom_describe`. When upgrading from an earlier command set, run `ableton-cli install-remote-script --yes` and reload the control surface in Live.
 
-`lom get`, `lom set` and `lom call` reach Live Object Model properties and methods that have no
-dedicated command. `lom get device` returns only the properties the selected device type has.
+`lom get`, `lom set`, `lom call` and `lom query` reach Live Object Model properties and methods that have no
+dedicated command, and `lom describe` lists what an object exposes. `lom get device` returns only the properties the selected device type has.
 `lom call` runs whitelisted methods, including Live's audio-to-MIDI and Drum Rack conversions,
 Looper transport, Simpler slices and the current dialog's buttons. Run it with
 `--require-confirmation --yes` to guard methods that discard data. The whitelists and the
@@ -692,6 +692,18 @@ Then:
 ```bash
 man ableton-cli
 ```
+
+## MCP Server
+
+`ableton-cli-mcp` exposes every public command as an MCP tool over stdio. Install the `mcp` extra and register it:
+
+```bash
+uv tool install -e '/path/to/ableton-cli[mcp]' --reinstall
+codex mcp add ableton -- ableton-cli-mcp
+claude mcp add ableton -- ableton-cli-mcp
+```
+
+Destructive tools run only with `confirm: true`, and `ableton-cli-mcp --read-only` exposes reads only. See [docs/mcp.md](docs/mcp.md).
 
 ## Skills Integration
 

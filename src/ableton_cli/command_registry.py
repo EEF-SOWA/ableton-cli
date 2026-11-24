@@ -534,9 +534,7 @@ _LOM_TARGET_PARAMS = tuple(
         ("chain", "int"),
         ("note", "int"),
         ("parameter", "int"),
-        ("lane", "int"),
-        ("groove", "int"),
-        ("cue", "int"),
+        ("index", "int"),
     )
 )
 

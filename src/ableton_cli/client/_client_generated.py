@@ -412,9 +412,7 @@ class _AbletonClientGeneratedMixin:
         chain: int | None = None,
         note: int | None = None,
         parameter: int | None = None,
-        lane: int | None = None,
-        groove: int | None = None,
-        cue: int | None = None,
+        index: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_call",
@@ -430,9 +428,7 @@ class _AbletonClientGeneratedMixin:
                 "chain": chain,
                 "note": note,
                 "parameter": parameter,
-                "lane": lane,
-                "groove": groove,
-                "cue": cue,
+                "index": index,
             },
         )
 
@@ -447,9 +443,7 @@ class _AbletonClientGeneratedMixin:
         chain: int | None = None,
         note: int | None = None,
         parameter: int | None = None,
-        lane: int | None = None,
-        groove: int | None = None,
-        cue: int | None = None,
+        index: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_describe",
@@ -463,9 +457,7 @@ class _AbletonClientGeneratedMixin:
                 "chain": chain,
                 "note": note,
                 "parameter": parameter,
-                "lane": lane,
-                "groove": groove,
-                "cue": cue,
+                "index": index,
             },
         )
 
@@ -480,9 +472,7 @@ class _AbletonClientGeneratedMixin:
         chain: int | None = None,
         note: int | None = None,
         parameter: int | None = None,
-        lane: int | None = None,
-        groove: int | None = None,
-        cue: int | None = None,
+        index: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_get",
@@ -496,9 +486,7 @@ class _AbletonClientGeneratedMixin:
                 "chain": chain,
                 "note": note,
                 "parameter": parameter,
-                "lane": lane,
-                "groove": groove,
-                "cue": cue,
+                "index": index,
             },
         )
 
@@ -515,9 +503,7 @@ class _AbletonClientGeneratedMixin:
         chain: int | None = None,
         note: int | None = None,
         parameter: int | None = None,
-        lane: int | None = None,
-        groove: int | None = None,
-        cue: int | None = None,
+        index: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_query",
@@ -533,9 +519,7 @@ class _AbletonClientGeneratedMixin:
                 "chain": chain,
                 "note": note,
                 "parameter": parameter,
-                "lane": lane,
-                "groove": groove,
-                "cue": cue,
+                "index": index,
             },
         )
 
@@ -552,9 +536,7 @@ class _AbletonClientGeneratedMixin:
         chain: int | None = None,
         note: int | None = None,
         parameter: int | None = None,
-        lane: int | None = None,
-        groove: int | None = None,
-        cue: int | None = None,
+        index: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_set",
@@ -570,9 +552,7 @@ class _AbletonClientGeneratedMixin:
                 "chain": chain,
                 "note": note,
                 "parameter": parameter,
-                "lane": lane,
-                "groove": groove,
-                "cue": cue,
+                "index": index,
             },
         )
 

@@ -281,6 +281,7 @@ PROPS: dict[str, dict[str, Prop]] = {
         "time_signature_denominator": _DENOMINATOR,
         "time_signature_enabled": Prop("bool"),
         "is_empty": Prop("bool", read_only=True),
+        "is_triggered": _RO_BOOL,
     },
     "chain": {
         "name": Prop("str"),

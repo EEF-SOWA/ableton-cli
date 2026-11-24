@@ -38,9 +38,10 @@ NoteOpt = Annotated[int | None, typer.Option("--note", help="Drum pad MIDI note 
 ParameterOpt = Annotated[
     int | None, typer.Option("--parameter", help="Device parameter index (0-based)")
 ]
-LaneOpt = Annotated[int | None, typer.Option("--lane", help="Take lane index (0-based)")]
-GrooveOpt = Annotated[int | None, typer.Option("--groove", help="Groove pool index (0-based)")]
-CueOpt = Annotated[int | None, typer.Option("--cue", help="Cue point index (0-based)")]
+IndexOpt = Annotated[
+    int | None,
+    typer.Option("--index", help="Take lane, groove pool or cue point index (0-based)"),
+]
 
 
 def _run(
@@ -80,9 +81,7 @@ def _lom_kwargs(params: dict[str, Any]) -> dict[str, Any]:
         "chain": params["chain"],
         "note": params["note"],
         "parameter": params["parameter"],
-        "lane": params["lane"],
-        "groove": params["groove"],
-        "cue": params["cue"],
+        "index": params["index"],
     }
 
 
@@ -98,9 +97,7 @@ def lom_get(
     chain: ChainOpt = None,
     note: NoteOpt = None,
     parameter: ParameterOpt = None,
-    lane: LaneOpt = None,
-    groove: GrooveOpt = None,
-    cue: CueOpt = None,
+    index: IndexOpt = None,
 ) -> None:
     """Read the whitelisted properties of one Live object."""
     kwargs = _lom_kwargs(ctx.params)
@@ -122,9 +119,7 @@ def lom_set(
     chain: ChainOpt = None,
     note: NoteOpt = None,
     parameter: ParameterOpt = None,
-    lane: LaneOpt = None,
-    groove: GrooveOpt = None,
-    cue: CueOpt = None,
+    index: IndexOpt = None,
 ) -> None:
     """Set one whitelisted property of a Live object."""
     kwargs = {
@@ -152,9 +147,7 @@ def lom_call(
     chain: ChainOpt = None,
     note: NoteOpt = None,
     parameter: ParameterOpt = None,
-    lane: LaneOpt = None,
-    groove: GrooveOpt = None,
-    cue: CueOpt = None,
+    index: IndexOpt = None,
 ) -> None:
     """Call one whitelisted method of a Live object."""
     kwargs = {
@@ -182,9 +175,7 @@ def lom_query(
     chain: ChainOpt = None,
     note: NoteOpt = None,
     parameter: ParameterOpt = None,
-    lane: LaneOpt = None,
-    groove: GrooveOpt = None,
-    cue: CueOpt = None,
+    index: IndexOpt = None,
 ) -> None:
     """Call one whitelisted read-only method of a Live object."""
     kwargs = {
@@ -207,9 +198,7 @@ def lom_describe(
     chain: ChainOpt = None,
     note: NoteOpt = None,
     parameter: ParameterOpt = None,
-    lane: LaneOpt = None,
-    groove: GrooveOpt = None,
-    cue: CueOpt = None,
+    index: IndexOpt = None,
 ) -> None:
     """List the whitelisted properties and methods of a Live object and its unlisted names."""
     kwargs = _lom_kwargs(ctx.params)

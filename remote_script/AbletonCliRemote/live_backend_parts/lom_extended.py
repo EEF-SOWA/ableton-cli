@@ -58,7 +58,7 @@ def _check_number(name: str, prop: Prop, value: Any) -> float:
     return float(value)
 
 
-def _to_live(name: str, prop: Prop, value: Any) -> Any:
+def _scalar_to_live(name: str, prop: Prop, value: Any) -> Any:
     if prop.kind == "bool":
         if not isinstance(value, bool):
             raise _invalid_argument(message=f"{name} must be true or false", hint="Pass a bool.")
@@ -82,46 +82,49 @@ def _to_live(name: str, prop: Prop, value: Any) -> Any:
                 hint="Pass one of the listed names.",
             )
         return values[value]
-    if prop.kind in ("int_list", "float_list"):
-        if not isinstance(value, list):
-            raise _invalid_argument(message=f"{name} must be a JSON list", hint="Pass [1, 2].")
-        item = Prop(prop.kind.removesuffix("_list"), prop.low, prop.high)
-        return [_to_live(f"{name} item", item, entry) for entry in value]
-    if prop.kind == "any":
-        if value is not None and not isinstance(value, (bool, int, float, str)):
-            raise _invalid_argument(message=f"{name} must be a JSON scalar", hint="Pass 1 or a.")
-        return value
-    if prop.kind == "clip_slot":
-        if (
-            not isinstance(value, list)
-            or len(value) != 2
-            or not all(isinstance(i, int) and not isinstance(i, bool) and i >= 0 for i in value)
-        ):
-            raise _invalid_argument(
-                message=f"{name} must be [track, slot]", hint="Pass a JSON list such as [0, 2]."
-            )
-        return value
-    if prop.kind == "parameter":
-        return _to_live(name, Prop("int", 0, None), value)
-    if prop.kind == "device_parameter":
-        if (
-            not isinstance(value, list)
-            or len(value) != 3
-            or not all(isinstance(i, int) and not isinstance(i, bool) and i >= 0 for i in value)
-        ):
-            raise _invalid_argument(
-                message=f"{name} must be [track, device, parameter]",
-                hint="Pass a JSON list such as [0, 1, 4].",
-            )
-        return value
-    if prop.kind == "browser_item":
-        return _to_live(name, Prop("str"), value)
     number = _check_number(name, prop, value)
     if prop.kind == "int":
         if number != int(number):
             raise _invalid_argument(message=f"{name} must be a whole number", hint="Pass an int.")
         return int(number)
     return number
+
+
+#: Object arguments given as a list of indexes; _lom_argument resolves them to Live objects.
+_INDEX_LISTS = {
+    "clip_slot": ("track", "slot"),
+    "device_parameter": ("track", "device", "parameter"),
+}
+#: Object arguments given as one scalar: a parameter index on the device, or a browser URI or path.
+_SCALAR_ARGUMENTS = {"parameter": Prop("int", 0, None), "browser_item": Prop("str")}
+
+
+def _to_live(name: str, prop: Prop, value: Any) -> Any:
+    """Validate a JSON value for a Live property or method argument and convert it."""
+    if prop.kind in _SCALAR_ARGUMENTS:
+        return _scalar_to_live(name, _SCALAR_ARGUMENTS[prop.kind], value)
+    if prop.kind in _INDEX_LISTS:
+        fields = _INDEX_LISTS[prop.kind]
+        if not isinstance(value, list) or len(value) != len(fields):
+            raise _invalid_argument(
+                message=f"{name} must be [{', '.join(fields)}]",
+                hint="Pass a JSON list of 0-based indexes, such as [0, 2].",
+            )
+        index = Prop("int", 0, None)
+        return [
+            _scalar_to_live(f"{name} {field}", index, item)
+            for field, item in zip(fields, value, strict=True)
+        ]
+    if prop.kind in ("int_list", "float_list"):
+        if not isinstance(value, list):
+            raise _invalid_argument(message=f"{name} must be a JSON list", hint="Pass [1, 2].")
+        item = Prop(prop.kind.removesuffix("_list"), prop.low, prop.high)
+        return [_scalar_to_live(f"{name} item", item, entry) for entry in value]
+    if prop.kind == "any":
+        if value is not None and not isinstance(value, (bool, int, float, str)):
+            raise _invalid_argument(message=f"{name} must be a JSON scalar", hint="Pass 1 or a.")
+        return value
+    return _scalar_to_live(name, prop, value)
 
 
 def _serialize(value: Any) -> Any:
@@ -216,13 +219,13 @@ class LiveBackendLomExtendedMixin:
             return _item_at(clips, target["clip"], "arrangement clip", hint)
         if kind == "take_lane":
             lanes = getattr(self._ctx._track_at(target["track"]), "take_lanes", None)
-            return _item_at(lanes, target["lane"], "take lane", "See 'track take-lanes list'.")
+            return _item_at(lanes, target["index"], "take lane", "See 'track take-lanes list'.")
         if kind == "groove":
             grooves = getattr(getattr(song, "groove_pool", None), "grooves", None)
-            return _item_at(grooves, target["groove"], "groove", "See 'groove list'.")
+            return _item_at(grooves, target["index"], "groove", "See 'groove list'.")
         if kind == "cue_point":
             cues = getattr(song, "cue_points", None)
-            return _item_at(cues, target["cue"], "cue point", "See 'arrangement locator list'.")
+            return _item_at(cues, target["index"], "cue point", "See 'arrangement locator list'.")
         if kind == "browser":
             return self._ctx.services.browser._browser()
         if kind == "tuning_system":

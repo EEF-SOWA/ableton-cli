@@ -52,14 +52,10 @@ def _target(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
         target["track"] = _track_index("track", args.get("track"))
     if kind in ("clip", "clip_slot", "arrangement_clip"):
         target["clip"] = _track_index("clip", args.get("clip"))
-    if kind == "take_lane":
-        target["lane"] = _track_index("lane", args.get("lane"))
+    if kind in ("take_lane", "groove", "cue_point"):
+        target["index"] = _track_index("index", args.get("index"))
     if kind == "scene":
         target["scene"] = _track_index("scene", args.get("scene"))
-    if kind == "groove":
-        target["groove"] = _track_index("groove", args.get("groove"))
-    if kind == "cue_point":
-        target["cue"] = _track_index("cue", args.get("cue"))
     if kind in _DEVICE_KINDS:
         target["track"], target["device"] = _device(backend, args)
     if kind == "chain":

@@ -3642,9 +3642,7 @@ def test_lom_set_sends_clip_target_and_typed_value(runner, cli_app, monkeypatch)
                 "chain": None,
                 "note": None,
                 "parameter": None,
-                "lane": None,
-                "groove": None,
-                "cue": None,
+                "index": None,
             },
         )
     ]
