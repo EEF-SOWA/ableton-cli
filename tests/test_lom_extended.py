@@ -10,6 +10,7 @@ from remote_script.AbletonCliRemote.live_backend import LiveBackend
 from remote_script.AbletonCliRemote.live_backend_parts.lom_extended import (
     METHODS,
     PROPS,
+    _serialize,
     _to_live,
 )
 from tests.test_live_backend import _SurfaceStub
@@ -361,3 +362,166 @@ def test_browser_load_lands_on_a_return_track() -> None:
     assert result["loaded"] is True
     assert surface.song().view.selected_track is surface.song().return_tracks[1]
     assert len(surface.song().return_tracks[1].devices) == before + 1
+
+
+def test_lom_serializes_live_objects_and_value_objects() -> None:
+    class BeatTime:
+        bars, beats, sub_division, ticks = 2, 1, 3, 0
+
+        def __str__(self) -> str:  # a method must not leak into the dict
+            return "2.1.3"
+
+    pad = NS(name="C1", note=36)
+    assert _serialize([1, (2.5, "x"), None]) == [1, [2.5, "x"], None]
+    assert _serialize(pad) == {"class": "SimpleNamespace", "name": "C1", "note": 36}
+    assert _serialize(BeatTime()) == {
+        "class": "BeatTime",
+        "bars": 2,
+        "beats": 1,
+        "sub_division": 3,
+        "ticks": 0,
+    }
+
+
+def test_lom_new_kinds_resolve_targets(live) -> None:  # noqa: ANN001
+    backend, surface, track = live
+    song = surface.song()
+    param = NS(name="Freq", value=0.5, min=0.0, max=1.0, is_quantized=False)
+    track.devices[0].parameters = [param]
+    lane = NS(name="Take 1", arrangement_clips=[NS(name="Vox")])
+    track.take_lanes = [lane]
+    song.groove_pool = NS(grooves=[NS(name="Swing", timing_amount=50.0)])
+    song.cue_points = [NS(name="Drop", time=32.0)]
+    song.tuning_system = None
+
+    values = backend.lom_get({"kind": "parameter", "track": 2, "device": 0, "parameter": 0})
+    assert values["values"]["name"] == "Freq"
+    backend.lom_set({"kind": "parameter", "track": 2, "device": 0, "parameter": 0}, "value", 0.25)
+    assert param.value == 0.25
+    lane_values = backend.lom_get({"kind": "take_lane", "track": 2, "lane": 0})["values"]
+    assert lane_values["arrangement_clips"] == [{"class": "SimpleNamespace", "name": "Vox"}]
+    backend.lom_set({"kind": "groove", "groove": 0}, "timing_amount", 75.0)
+    assert song.groove_pool.grooves[0].timing_amount == 75.0
+    assert backend.lom_get({"kind": "cue_point", "cue": 0})["values"] == {
+        "name": "Drop",
+        "time": 32.0,
+    }
+    slot = backend.lom_get({"kind": "clip_slot", "track": 2, "clip": 0})["values"]
+    assert slot["has_clip"] is True
+    for target in (
+        {"kind": "cue_point", "cue": 3},
+        {"kind": "take_lane", "track": 2, "lane": 1},
+        {"kind": "tuning_system"},
+    ):
+        with pytest.raises(CommandError) as missing:
+            backend.lom_get(target)
+        assert missing.value.code == "INVALID_ARGUMENT"
+
+
+def test_lom_call_optional_list_and_object_arguments(live) -> None:  # noqa: ANN001
+    backend, surface, track = live
+    fired: list[tuple] = []
+    track.clip_slots[0].fire = lambda *args: fired.append(args)
+    slot = {"kind": "clip_slot", "track": 2, "clip": 0}
+    backend.lom_call(slot, "fire", [])
+    backend.lom_call(slot, "fire", [4, 1])
+    assert fired == [(), (4.0, 1)]
+    with pytest.raises(CommandError):
+        backend.lom_call(slot, "fire", [4, 1, True, 9])
+
+    copied: list[object] = []
+    track.clip_slots[0].duplicate_clip_to = copied.append
+    track.clip_slots.append(NS(has_clip=False))
+    backend.lom_call(slot, "duplicate_clip_to", [[2, 1]])
+    assert copied == [track.clip_slots[1]]
+    with pytest.raises(CommandError):
+        backend.lom_call(slot, "duplicate_clip_to", [[2]])
+
+    param = NS(name="Cutoff")
+    track.devices[0].parameters = [param]
+    modulated: list[object] = []
+    track.devices[0].add_parameter_to_modulation_matrix = modulated.append
+    backend.lom_call(
+        {"kind": "device", "track": 2, "device": 0}, "add_parameter_to_modulation_matrix", [0]
+    )
+    assert modulated == [param]
+
+    tuning = NS(name="Pelog", note_tunings=[0.0, 100.0])
+    surface.song().tuning_system = tuning
+    backend.lom_set({"kind": "tuning_system"}, "note_tunings", [0, 120.5])
+    assert tuning.note_tunings == [0.0, 120.5]
+    with pytest.raises(CommandError):
+        backend.lom_set({"kind": "tuning_system"}, "note_tunings", "0 120")
+
+
+def test_lom_query_runs_only_read_only_methods(live) -> None:  # noqa: ANN001
+    backend, surface, _track = live
+    song = surface.song()
+    song.get_current_beats_song_time = lambda: NS(name="1.1.1")
+    song.jump_to_next_cue = lambda: None
+    result = backend.lom_query({"kind": "song"}, "get_current_beats_song_time", [])
+    assert result["result"] == {"class": "SimpleNamespace", "name": "1.1.1"}
+    with pytest.raises(CommandError) as refused:
+        backend.lom_query({"kind": "song"}, "jump_to_next_cue", [])
+    assert "changes Live state" in refused.value.message
+    assert backend.lom_call({"kind": "song"}, "get_current_beats_song_time", [])["result"]
+
+
+def test_lom_describe_reports_unlisted_and_missing_names(live) -> None:  # noqa: ANN001
+    backend, _surface, track = live
+    target = {"kind": "track", "track": 2}
+    described = backend.lom_describe(target)
+    assert described["props"]["name"]["kind"] == "str"
+    assert "stop_all_clips" in described["unlisted"]
+    assert "name" not in described["unlisted"]
+    assert "output_meter_left" in described["missing"]
+    assert "name" not in described["missing"]
+    via_handler = dispatch_command(backend, "lom_describe", {"kind": "track", "track": 2})
+    assert via_handler["class"] == "SimpleNamespace"
+
+
+def test_lom_envelope_kind_and_device_parameter_argument(live) -> None:  # noqa: ANN001
+    backend, _surface, track = live
+    param = NS(name="Cutoff")
+    track.devices[0].parameters = [param]
+    clip = track.clip_slots[0].clip
+    envelope = NS(value_at_time=lambda time: 0.5 + time)
+    clip.automation_envelope = lambda found: envelope if found is param else None
+    target = {"kind": "envelope", "track": 2, "clip": 0, "device": 0, "parameter": 0}
+    assert backend.lom_query(target, "value_at_time", [1.0])["result"] == 1.5
+
+    clip.automation_envelope = lambda _found: None
+    with pytest.raises(CommandError) as missing:
+        backend.lom_get(target)
+    assert "clip envelope set" in missing.value.hint
+
+    shown: list[object] = []
+    clip.view = NS(select_envelope_parameter=shown.append)
+    backend.lom_call(_clip_target(), "select_envelope_parameter", [[2, 0, 0]])
+    assert shown == [param]
+    with pytest.raises(CommandError):
+        backend.lom_call(_clip_target(), "select_envelope_parameter", [[2, 0]])
+
+
+def test_lom_notes_by_id_and_browser_preview(live) -> None:  # noqa: ANN001
+    backend, surface, track = live
+    clip = track.clip_slots[0].clip
+    duplicated: list[tuple] = []
+    clip.duplicate_notes_by_id = lambda *args: duplicated.append(args)
+    backend.lom_call(_clip_target(), "duplicate_notes_by_id", [[1, 2]])
+    backend.lom_call(_clip_target(), "duplicate_notes_by_id", [[1], 8, 12])
+    assert duplicated == [([1, 2],), ([1], 8.0, 12)]
+    with pytest.raises(CommandError):
+        backend.lom_call(_clip_target(), "select_notes_by_id", [[1, -2]])
+
+    item = NS(name="Drift", uri="query:Synths#Drift")
+    previewed: list[object] = []
+    surface.application().browser = NS(preview_item=previewed.append, hotswap_target=None)
+    backend.services.browser._find_browser_item_by_uri = lambda uri: (
+        item if uri == item.uri else None
+    )
+    backend.lom_call({"kind": "browser"}, "preview_item", ["query:Synths#Drift"])
+    assert previewed == [item]
+    with pytest.raises(CommandError) as unknown:
+        backend.lom_call({"kind": "browser"}, "preview_item", ["query:Synths#Nope"])
+    assert "browser search" in unknown.value.hint

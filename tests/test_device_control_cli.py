@@ -225,6 +225,35 @@ def test_lom_call_sends_typed_arguments_in_order(runner, cli_app, client) -> Non
     assert client.calls[1][1]["kind"] == "clip" and client.calls[1][1]["track"] == 1
 
 
+def test_lom_query_and_describe_send_new_selectors(runner, cli_app, client) -> None:
+    query = _invoke(
+        runner,
+        cli_app,
+        "lom",
+        "query",
+        "parameter",
+        "str_for_value",
+        "0.5",
+        "--device-track",
+        "0",
+        "--device",
+        "1",
+        "--parameter",
+        "4",
+    )
+    describe = _invoke(
+        runner, cli_app, "lom", "describe", "take_lane", "--track", "2", "--lane", "1"
+    )
+
+    assert query.exit_code == 0, query.output
+    assert describe.exit_code == 0, describe.output
+    name, payload = client.calls[0]
+    assert name == "lom_query" and payload["args"] == [0.5] and payload["parameter"] == 4
+    assert payload["device_ref"] == {"mode": "index", "index": 1}
+    name, payload = client.calls[1]
+    assert name == "lom_describe" and payload["lane"] == 1 and payload["track"] == 2
+
+
 def test_return_tracks_create_and_delete(runner, cli_app, client) -> None:
     created = _invoke(runner, cli_app, "return-tracks", "create")
     deleted = _invoke(runner, cli_app, "return-tracks", "delete", "1")

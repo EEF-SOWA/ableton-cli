@@ -93,6 +93,13 @@ ableton-cli lom call clip audio_to_midi_clip melody_to_midi --track 2 --clip 0
 ableton-cli lom call device record --device-track 1 --device 0
 ableton-cli lom call simpler insert_slice 44100 --device-track 3 --device 0
 ableton-cli lom call application press_current_dialog_button 0
+ableton-cli lom query clip get_all_notes_extended --track 0 --clip 1
+ableton-cli lom call clip duplicate_notes_by_id '[3,4]' 8 12 --track 0 --clip 1
+ableton-cli lom query envelope value_at_time 2.0 --track 0 --clip 1 --device-track 0 --device 0 --parameter 4
+ableton-cli lom get parameter --device-track 0 --device 0 --parameter 4
+ableton-cli lom set groove timing_amount 60 --groove 0
+ableton-cli lom call browser preview_item query:Synths#Drift
+ableton-cli lom describe device --device-track 1 --device 0
 ableton-cli arrange duplicate-track 2
 ableton-cli arrange duplicate-scene 3
 ableton-cli arrange stop-track 1
@@ -115,6 +122,10 @@ ableton-cli record capture-midi
 ```
 
 `lom get` and `lom set` read or write whitelisted properties of a song, the Live application, a track, scene, clip, chain, drum pad, Simpler or any device. `lom get device` returns only the properties that device type has, such as Looper record length, EQ Eight modes, Wavetable oscillator choices or Drift modulation sources. `lom set` parses the value as JSON first, so `true`, `120.5` and `"trigger"` keep their type. Quote a value that must stay text, such as a track name that looks like a number. `--device-track` and `--device` select a device, and `--chain` or `--note` narrow it further.
+
+Other kinds are `return_track`, `master_track` (track properties), `arrangement_clip` (clip properties, `--clip` is the arrangement clip index), `clip_slot` (also empty slots), `take_lane` (`--lane`), `groove` (`--groove`, a groove pool index), `cue_point` (`--cue`), `tuning_system`, `browser`, `parameter` (`--parameter`) and `envelope` (a session clip's automation envelope for one device parameter). Live objects in results come back as `{class, name}`, and value objects such as notes or beat times come back as their fields.
+
+`lom query KIND METHOD [ARGS]...` runs only read-only methods, so it works under `--read-only`. `lom describe KIND` lists the whitelist for that object, the public Live names it does not cover (`unlisted`) and the whitelisted names this object lacks (`missing`).
 
 `lom call KIND METHOD [ARGS]...` calls one whitelisted Live method, with arguments parsed like `lom set` values. An unknown method returns `INVALID_ARGUMENT` with the list of methods for that kind. A method missing from this Live version or device type returns `not_supported_by_live_api`. Live's `Live.Conversions` functions run through the clip, Simpler, drum pad and song kinds: `audio_to_midi_clip` (`harmony_to_midi`, `melody_to_midi` or `drums_to_midi`), `create_midi_track_with_simpler`, `create_drum_rack_from_audio_clip`, `sliced_simpler_to_drum_rack`, `create_midi_track_from_drum_pad` and `move_devices_on_track_to_new_drum_rack_pad`. `lom get application` reports open dialogs and CPU load, and `lom call application press_current_dialog_button N` answers the current dialog.
 

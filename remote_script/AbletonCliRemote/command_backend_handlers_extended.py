@@ -17,8 +17,20 @@ from .command_backend_validators import (
 
 Handler = Callable[[CommandBackend, dict[str, Any]], dict[str, Any]]
 
-_DEVICE_KINDS = ("chain", "drum_pad", "simpler", "device")
-_KINDS = ("song", "application", "track", "scene", "clip", *_DEVICE_KINDS)
+_DEVICE_KINDS = ("chain", "drum_pad", "simpler", "device", "parameter", "envelope")
+_TRACK_KINDS = ("track", "return_track", "clip", "clip_slot", "arrangement_clip", "take_lane")
+_KINDS = (
+    "song",
+    "application",
+    "master_track",
+    "scene",
+    "groove",
+    "cue_point",
+    "tuning_system",
+    "browser",
+    *_TRACK_KINDS,
+    *_DEVICE_KINDS,
+)
 
 
 def _invalid(message: str, hint: str) -> CommandError:
@@ -36,18 +48,28 @@ def _target(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
     if kind not in _KINDS:
         raise _invalid(f"kind must be one of {', '.join(_KINDS)}", "Pass a target kind.")
     target: dict[str, Any] = {"kind": kind}
-    if kind in ("track", "clip"):
+    if kind in _TRACK_KINDS:
         target["track"] = _track_index("track", args.get("track"))
-    if kind == "clip":
+    if kind in ("clip", "clip_slot", "arrangement_clip"):
         target["clip"] = _track_index("clip", args.get("clip"))
+    if kind == "take_lane":
+        target["lane"] = _track_index("lane", args.get("lane"))
     if kind == "scene":
         target["scene"] = _track_index("scene", args.get("scene"))
+    if kind == "groove":
+        target["groove"] = _track_index("groove", args.get("groove"))
+    if kind == "cue_point":
+        target["cue"] = _track_index("cue", args.get("cue"))
     if kind in _DEVICE_KINDS:
         target["track"], target["device"] = _device(backend, args)
     if kind == "chain":
         target["chain"] = _track_index("chain", args.get("chain"))
     if kind == "drum_pad":
         target["note"] = _track_index("note", args.get("note"))
+    if kind in ("parameter", "envelope"):
+        target["parameter"] = _track_index("parameter", args.get("parameter"))
+    if kind == "envelope":
+        target["clip"] = _track_index("clip", args.get("clip"))
     return target
 
 
@@ -62,12 +84,24 @@ def _handle_lom_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, 
     return backend.lom_set(_target(backend, args), prop, args["value"])
 
 
-def _handle_lom_call(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+def _method_call(args: dict[str, Any]) -> tuple[str, list[Any]]:
     method = _non_empty_string("method", args.get("method"))
     call_args = args.get("args") or []
     if not isinstance(call_args, list):
         raise _invalid("args must be a list", "Pass the method arguments as a JSON list.")
-    return backend.lom_call(_target(backend, args), method, call_args)
+    return method, call_args
+
+
+def _handle_lom_call(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    return backend.lom_call(_target(backend, args), *_method_call(args))
+
+
+def _handle_lom_query(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    return backend.lom_query(_target(backend, args), *_method_call(args))
+
+
+def _handle_lom_describe(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    return backend.lom_describe(_target(backend, args))
 
 
 def _handle_tracks_duplicate(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
@@ -198,6 +232,8 @@ EXTENDED_HANDLERS: dict[str, Handler] = {
     "lom_get": _handle_lom_get,
     "lom_set": _handle_lom_set,
     "lom_call": _handle_lom_call,
+    "lom_describe": _handle_lom_describe,
+    "lom_query": _handle_lom_query,
     "rack_macros_randomize": _handle_rack_macros_randomize,
     "rack_variation": _handle_rack_variation,
     "record_set": _handle_record_set,

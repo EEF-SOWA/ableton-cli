@@ -251,7 +251,9 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("live-set open", None, _WRITE),
     _d("live-set save", None, _WRITE),
     _d("lom call", "lom_call", _DESTRUCTIVE),
+    _d("lom describe", "lom_describe", _READ),
     _d("lom get", "lom_get", _READ),
+    _d("lom query", "lom_query", _READ),
     _d("lom set", "lom_set", _WRITE),
     _d("master devices list", "master_devices_list", _READ),
     _d("master effect compressor keys", "master_effect_keys", _READ),
@@ -520,6 +522,24 @@ def _m(
     return ClientMethodSpec(remote_command=remote_command, params=params, returns=returns)
 
 
+#: Optional target selectors shared by the lom_* client methods.
+_LOM_TARGET_PARAMS = tuple(
+    _p(name, f"{kind} | None", default="None")
+    for name, kind in (
+        ("track", "int"),
+        ("clip", "int"),
+        ("scene", "int"),
+        ("track_ref", "RefPayload"),
+        ("device_ref", "RefPayload"),
+        ("chain", "int"),
+        ("note", "int"),
+        ("parameter", "int"),
+        ("lane", "int"),
+        ("groove", "int"),
+        ("cue", "int"),
+    )
+)
+
 #: Every pass-through client method, sorted by name. Transcribed from the
 #: hand-written mixins by AST, not by hand. ``tools/generate_client_methods.py``
 #: turns this into ``client/_client_generated.py``.
@@ -725,26 +745,24 @@ CLIENT_METHOD_SPECS: tuple[ClientMethodSpec, ...] = (
             _p("kind", "str"),
             _p("method", "str"),
             _p("args", "list[Any]"),
-            _p("track", "int | None", default="None"),
-            _p("clip", "int | None", default="None"),
-            _p("scene", "int | None", default="None"),
-            _p("track_ref", "RefPayload | None", default="None"),
-            _p("device_ref", "RefPayload | None", default="None"),
-            _p("chain", "int | None", default="None"),
-            _p("note", "int | None", default="None"),
+            *_LOM_TARGET_PARAMS,
         ),
     ),
+    _m("lom_describe", (_p("kind", "str"), *_LOM_TARGET_PARAMS)),
     _m(
         "lom_get",
         (
             _p("kind", "str"),
-            _p("track", "int | None", default="None"),
-            _p("clip", "int | None", default="None"),
-            _p("scene", "int | None", default="None"),
-            _p("track_ref", "RefPayload | None", default="None"),
-            _p("device_ref", "RefPayload | None", default="None"),
-            _p("chain", "int | None", default="None"),
-            _p("note", "int | None", default="None"),
+            *_LOM_TARGET_PARAMS,
+        ),
+    ),
+    _m(
+        "lom_query",
+        (
+            _p("kind", "str"),
+            _p("method", "str"),
+            _p("args", "list[Any]"),
+            *_LOM_TARGET_PARAMS,
         ),
     ),
     _m(
@@ -753,13 +771,7 @@ CLIENT_METHOD_SPECS: tuple[ClientMethodSpec, ...] = (
             _p("kind", "str"),
             _p("prop", "str"),
             _p("value", "Any"),
-            _p("track", "int | None", default="None"),
-            _p("clip", "int | None", default="None"),
-            _p("scene", "int | None", default="None"),
-            _p("track_ref", "RefPayload | None", default="None"),
-            _p("device_ref", "RefPayload | None", default="None"),
-            _p("chain", "int | None", default="None"),
-            _p("note", "int | None", default="None"),
+            *_LOM_TARGET_PARAMS,
         ),
     ),
     _m("master_devices_list", ()),

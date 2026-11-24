@@ -16,7 +16,11 @@ rack_app = typer.Typer(help="Rack chain, variation and macro commands", no_args_
 view_app = typer.Typer(help="Live view and selection commands", no_args_is_help=True)
 record_app = typer.Typer(help="Record flags and MIDI capture", no_args_is_help=True)
 
-_LOM_KIND = "Target kind: song, application, track, scene, clip, chain, drum_pad, simpler or device"
+_LOM_KIND = (
+    "Target kind: song, application, track, return_track, master_track, scene, clip, clip_slot, "
+    "arrangement_clip, take_lane, groove, cue_point, tuning_system, browser, device, parameter, "
+    "envelope, chain, drum_pad or simpler"
+)
 
 TrackArg = Annotated[int, typer.Argument(help="Track index (0-based)")]
 SceneArg = Annotated[int, typer.Argument(help="Scene index (0-based)")]
@@ -31,6 +35,12 @@ DeviceTrackOpt = Annotated[
 DeviceOpt = Annotated[int | None, typer.Option("--device", help="Device index (0-based)")]
 ChainOpt = Annotated[int | None, typer.Option("--chain", help="Chain index (0-based)")]
 NoteOpt = Annotated[int | None, typer.Option("--note", help="Drum pad MIDI note (0-127)")]
+ParameterOpt = Annotated[
+    int | None, typer.Option("--parameter", help="Device parameter index (0-based)")
+]
+LaneOpt = Annotated[int | None, typer.Option("--lane", help="Take lane index (0-based)")]
+GrooveOpt = Annotated[int | None, typer.Option("--groove", help="Groove pool index (0-based)")]
+CueOpt = Annotated[int | None, typer.Option("--cue", help="Cue point index (0-based)")]
 
 
 def _run(
@@ -58,25 +68,21 @@ def _parse_value(raw: str) -> Any:
         return raw
 
 
-def _lom_kwargs(
-    kind: str,
-    track: int | None,
-    clip: int | None,
-    scene: int | None,
-    device_track: int | None,
-    device: int | None,
-    chain: int | None,
-    note: int | None,
-) -> dict[str, Any]:
+def _lom_kwargs(params: dict[str, Any]) -> dict[str, Any]:
+    """Target payload from the shared lom options in click's ctx.params."""
     return {
-        "kind": kind,
-        "track": track,
-        "clip": clip,
-        "scene": scene,
-        "track_ref": _optional_index_ref(device_track),
-        "device_ref": _optional_index_ref(device),
-        "chain": chain,
-        "note": note,
+        "kind": params["kind"],
+        "track": params["track"],
+        "clip": params["clip"],
+        "scene": params["scene"],
+        "track_ref": _optional_index_ref(params["device_track"]),
+        "device_ref": _optional_index_ref(params["device"]),
+        "chain": params["chain"],
+        "note": params["note"],
+        "parameter": params["parameter"],
+        "lane": params["lane"],
+        "groove": params["groove"],
+        "cue": params["cue"],
     }
 
 
@@ -91,9 +97,13 @@ def lom_get(
     device: DeviceOpt = None,
     chain: ChainOpt = None,
     note: NoteOpt = None,
+    parameter: ParameterOpt = None,
+    lane: LaneOpt = None,
+    groove: GrooveOpt = None,
+    cue: CueOpt = None,
 ) -> None:
     """Read the whitelisted properties of one Live object."""
-    kwargs = _lom_kwargs(kind, track, clip, scene, device_track, device, chain, note)
+    kwargs = _lom_kwargs(ctx.params)
     _run(ctx, "lom get", kwargs, lambda c: c.lom_get(**kwargs))
 
 
@@ -111,10 +121,14 @@ def lom_set(
     device: DeviceOpt = None,
     chain: ChainOpt = None,
     note: NoteOpt = None,
+    parameter: ParameterOpt = None,
+    lane: LaneOpt = None,
+    groove: GrooveOpt = None,
+    cue: CueOpt = None,
 ) -> None:
     """Set one whitelisted property of a Live object."""
     kwargs = {
-        **_lom_kwargs(kind, track, clip, scene, device_track, device, chain, note),
+        **_lom_kwargs(ctx.params),
         "prop": prop,
         "value": _parse_value(value),
     }
@@ -137,14 +151,69 @@ def lom_call(
     device: DeviceOpt = None,
     chain: ChainOpt = None,
     note: NoteOpt = None,
+    parameter: ParameterOpt = None,
+    lane: LaneOpt = None,
+    groove: GrooveOpt = None,
+    cue: CueOpt = None,
 ) -> None:
     """Call one whitelisted method of a Live object."""
     kwargs = {
-        **_lom_kwargs(kind, track, clip, scene, device_track, device, chain, note),
+        **_lom_kwargs(ctx.params),
         "method": method,
         "args": [_parse_value(arg) for arg in args or []],
     }
     _run(ctx, "lom call", kwargs, lambda c: c.lom_call(**kwargs))
+
+
+# Negative arguments such as -2 would otherwise be parsed as unknown options.
+@lom_app.command("query", context_settings={"ignore_unknown_options": True})
+def lom_query(
+    ctx: typer.Context,
+    kind: Annotated[str, typer.Argument(help=_LOM_KIND)],
+    method: Annotated[str, typer.Argument(help="Method name, e.g. get_version_string")],
+    args: Annotated[
+        list[str] | None, typer.Argument(help="Method arguments in order, as JSON or text")
+    ] = None,
+    track: TrackOpt = None,
+    clip: ClipOpt = None,
+    scene: SceneOpt = None,
+    device_track: DeviceTrackOpt = None,
+    device: DeviceOpt = None,
+    chain: ChainOpt = None,
+    note: NoteOpt = None,
+    parameter: ParameterOpt = None,
+    lane: LaneOpt = None,
+    groove: GrooveOpt = None,
+    cue: CueOpt = None,
+) -> None:
+    """Call one whitelisted read-only method of a Live object."""
+    kwargs = {
+        **_lom_kwargs(ctx.params),
+        "method": method,
+        "args": [_parse_value(arg) for arg in args or []],
+    }
+    _run(ctx, "lom query", kwargs, lambda c: c.lom_query(**kwargs))
+
+
+@lom_app.command("describe")
+def lom_describe(
+    ctx: typer.Context,
+    kind: Annotated[str, typer.Argument(help=_LOM_KIND)],
+    track: TrackOpt = None,
+    clip: ClipOpt = None,
+    scene: SceneOpt = None,
+    device_track: DeviceTrackOpt = None,
+    device: DeviceOpt = None,
+    chain: ChainOpt = None,
+    note: NoteOpt = None,
+    parameter: ParameterOpt = None,
+    lane: LaneOpt = None,
+    groove: GrooveOpt = None,
+    cue: CueOpt = None,
+) -> None:
+    """List the whitelisted properties and methods of a Live object and its unlisted names."""
+    kwargs = _lom_kwargs(ctx.params)
+    _run(ctx, "lom describe", kwargs, lambda c: c.lom_describe(**kwargs))
 
 
 @arrange_app.command("duplicate-track")

@@ -411,6 +411,10 @@ class _AbletonClientGeneratedMixin:
         device_ref: RefPayload | None = None,
         chain: int | None = None,
         note: int | None = None,
+        parameter: int | None = None,
+        lane: int | None = None,
+        groove: int | None = None,
+        cue: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_call",
@@ -425,6 +429,43 @@ class _AbletonClientGeneratedMixin:
                 "device_ref": device_ref,
                 "chain": chain,
                 "note": note,
+                "parameter": parameter,
+                "lane": lane,
+                "groove": groove,
+                "cue": cue,
+            },
+        )
+
+    def lom_describe(
+        self,
+        kind: str,
+        track: int | None = None,
+        clip: int | None = None,
+        scene: int | None = None,
+        track_ref: RefPayload | None = None,
+        device_ref: RefPayload | None = None,
+        chain: int | None = None,
+        note: int | None = None,
+        parameter: int | None = None,
+        lane: int | None = None,
+        groove: int | None = None,
+        cue: int | None = None,
+    ) -> dict[str, Any]:
+        return self._call(
+            "lom_describe",
+            {
+                "kind": kind,
+                "track": track,
+                "clip": clip,
+                "scene": scene,
+                "track_ref": track_ref,
+                "device_ref": device_ref,
+                "chain": chain,
+                "note": note,
+                "parameter": parameter,
+                "lane": lane,
+                "groove": groove,
+                "cue": cue,
             },
         )
 
@@ -438,6 +479,10 @@ class _AbletonClientGeneratedMixin:
         device_ref: RefPayload | None = None,
         chain: int | None = None,
         note: int | None = None,
+        parameter: int | None = None,
+        lane: int | None = None,
+        groove: int | None = None,
+        cue: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_get",
@@ -450,6 +495,47 @@ class _AbletonClientGeneratedMixin:
                 "device_ref": device_ref,
                 "chain": chain,
                 "note": note,
+                "parameter": parameter,
+                "lane": lane,
+                "groove": groove,
+                "cue": cue,
+            },
+        )
+
+    def lom_query(
+        self,
+        kind: str,
+        method: str,
+        args: list[Any],
+        track: int | None = None,
+        clip: int | None = None,
+        scene: int | None = None,
+        track_ref: RefPayload | None = None,
+        device_ref: RefPayload | None = None,
+        chain: int | None = None,
+        note: int | None = None,
+        parameter: int | None = None,
+        lane: int | None = None,
+        groove: int | None = None,
+        cue: int | None = None,
+    ) -> dict[str, Any]:
+        return self._call(
+            "lom_query",
+            {
+                "kind": kind,
+                "method": method,
+                "args": args,
+                "track": track,
+                "clip": clip,
+                "scene": scene,
+                "track_ref": track_ref,
+                "device_ref": device_ref,
+                "chain": chain,
+                "note": note,
+                "parameter": parameter,
+                "lane": lane,
+                "groove": groove,
+                "cue": cue,
             },
         )
 
@@ -465,6 +551,10 @@ class _AbletonClientGeneratedMixin:
         device_ref: RefPayload | None = None,
         chain: int | None = None,
         note: int | None = None,
+        parameter: int | None = None,
+        lane: int | None = None,
+        groove: int | None = None,
+        cue: int | None = None,
     ) -> dict[str, Any]:
         return self._call(
             "lom_set",
@@ -479,6 +569,10 @@ class _AbletonClientGeneratedMixin:
                 "device_ref": device_ref,
                 "chain": chain,
                 "note": note,
+                "parameter": parameter,
+                "lane": lane,
+                "groove": groove,
+                "cue": cue,
             },
         )
 
