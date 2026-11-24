@@ -399,6 +399,35 @@ class _AbletonClientGeneratedMixin:
     def locators_list(self) -> dict[str, Any]:
         return self._call("locators_list")
 
+    def lom_call(
+        self,
+        kind: str,
+        method: str,
+        args: list[Any],
+        track: int | None = None,
+        clip: int | None = None,
+        scene: int | None = None,
+        track_ref: RefPayload | None = None,
+        device_ref: RefPayload | None = None,
+        chain: int | None = None,
+        note: int | None = None,
+    ) -> dict[str, Any]:
+        return self._call(
+            "lom_call",
+            {
+                "kind": kind,
+                "method": method,
+                "args": args,
+                "track": track,
+                "clip": clip,
+                "scene": scene,
+                "track_ref": track_ref,
+                "device_ref": device_ref,
+                "chain": chain,
+                "note": note,
+            },
+        )
+
     def lom_get(
         self,
         kind: str,
@@ -591,6 +620,9 @@ class _AbletonClientGeneratedMixin:
 
     def return_track_mute_set(self, return_track: int, value: bool) -> dict[str, Any]:
         return self._call("return_track_mute_set", {"return_track": return_track, "value": value})
+
+    def return_track_rename(self, return_track: int, name: str) -> dict[str, Any]:
+        return self._call("return_track_rename", {"return_track": return_track, "name": name})
 
     def return_track_solo_get(self, return_track: int) -> dict[str, Any]:
         return self._call("return_track_solo_get", {"return_track": return_track})

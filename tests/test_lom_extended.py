@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace as NS
 
 import pytest
 
-from remote_script.AbletonCliRemote.command_backend import CommandError
+from remote_script.AbletonCliRemote.command_backend import CommandError, dispatch_command
 from remote_script.AbletonCliRemote.live_backend import LiveBackend
-from remote_script.AbletonCliRemote.live_backend_parts.lom_extended import PROPS, _to_live
+from remote_script.AbletonCliRemote.live_backend_parts.lom_extended import (
+    METHODS,
+    PROPS,
+    _to_live,
+)
 from tests.test_live_backend import _SurfaceStub
 
 
@@ -173,11 +178,158 @@ def test_recording_flags_and_capture(live) -> None:  # noqa: ANN001
 
 
 def test_every_enum_row_lists_names_and_rejects_others() -> None:
-    for kind, props in PROPS.items():
-        for name, prop in props.items():
-            if prop.kind == "enum":
-                assert prop.names, (kind, name)
-                assert _to_live(name, prop, prop.names[-1]) == len(prop.names) - 1
+    method_params = [
+        (f"{kind}.{name}", param)
+        for kind, methods in METHODS.items()
+        for name, method in methods.items()
+        for param in method.params
+    ]
+    rows = [(name, prop) for props in PROPS.values() for name, prop in props.items()]
+    for name, prop in [*rows, *method_params]:
+        if prop.kind == "enum":
+            assert prop.names, name
+            assert _to_live(name, prop, prop.names[-1]) == len(prop.names) - 1
+    assert set(METHODS) <= set(PROPS)
+
+
+def test_device_kind_reads_only_what_the_device_has(live) -> None:  # noqa: ANN001
+    backend, _surface, track = live
+    looper = NS(
+        name="Looper",
+        overdub_after_record=True,
+        record_length_index=2,
+        record_length_list=("x", "1 Bar", "2 Bars"),
+        view=NS(is_collapsed=False),
+        calls=[],
+    )
+    looper.double_speed = lambda: looper.calls.append("double_speed")
+    track.devices.append(looper)
+    target = {"kind": "device", "track": 2, "device": 1}
+    values = backend.lom_get(target)["values"]
+    assert values == {
+        "is_collapsed": False,
+        "overdub_after_record": True,
+        "record_length_index": 2,
+        "record_length_list": ["x", "1 Bar", "2 Bars"],
+    }
+    assert backend.lom_set(target, "is_collapsed", True)["undo"] is False
+    assert looper.view.is_collapsed is True
+    with pytest.raises(CommandError) as missing:
+        backend.lom_set(target, "oversample", True)  # an EQ Eight property
+    assert "not available on this object" in missing.value.message
+    with pytest.raises(CommandError):
+        backend.lom_set(target, "record_length_list", ["1 Bar"])
+    assert backend.lom_call(target, "double_speed", [])["result"] is None
+    with pytest.raises(CommandError):
+        backend.lom_call(target, "copy_pad", [0, 1])  # the Looper has no copy_pad
+    assert looper.calls == ["double_speed"]
+
+
+def test_simpler_sample_and_application_holders(live) -> None:  # noqa: ANN001
+    backend, surface, track = live
+    sample = NS(slicing_style=0, slicing_sensitivity=0.5, slices=(100, 2000), cleared=False)
+    sample.clear_slices = lambda: setattr(sample, "cleared", True)
+    inserted: list[object] = []
+    sample.insert_slice = inserted.append
+    simpler = NS(playback_mode=2, retrigger=False, sample=sample)
+    track.devices.append(simpler)
+    target = {"kind": "simpler", "track": 2, "device": 1}
+    backend.lom_set(target, "slicing_style", "manual")
+    values = backend.lom_get(target)["values"]
+    assert values["slicing_style"] == "manual" and sample.slicing_style == 3
+    assert values["slices"] == [100, 2000] and values["playback_mode"] == "slicing"
+    backend.lom_call(target, "clear_slices", [])
+    assert sample.cleared is True
+    backend.lom_call(target, "insert_slice", [1000])
+    assert inserted == [1000] and type(inserted[0]) is int
+
+    app = surface.application()
+    app.open_dialog_count = 1
+    app.current_dialog_message = "Save changes?"
+    pressed: list[int] = []
+    app.press_current_dialog_button = pressed.append
+    app.get_version_string = lambda: "12.4.6"
+    values = backend.lom_get({"kind": "application"})["values"]
+    assert values == {"open_dialog_count": 1, "current_dialog_message": "Save changes?"}
+    backend.lom_call({"kind": "application"}, "press_current_dialog_button", [2])
+    assert pressed == [2]
+    version = backend.lom_call({"kind": "application"}, "get_version_string", [])
+    assert version["result"] == "12.4.6"
+
+
+def test_lom_call_validates_before_calling(live) -> None:  # noqa: ANN001
+    backend, surface, _track = live
+    song = surface.song()
+    scrubbed: list[float] = []
+    song.scrub_by = scrubbed.append
+    assert backend.lom_call({"kind": "song"}, "scrub_by", [-2])["args"] == [-2]
+    assert scrubbed == [-2.0]
+    for method, args in (("scrub_by", []), ("scrub_by", ["far"]), ("delete_track", [0])):
+        with pytest.raises(CommandError) as refused:
+            backend.lom_call({"kind": "song"}, method, args)
+        assert refused.value.code == "INVALID_ARGUMENT"
+    assert scrubbed == [-2.0]
+
+    def refuse() -> None:
+        raise RuntimeError("Maximum number of macros reached")
+
+    song.jump_to_next_cue = refuse
+    with pytest.raises(CommandError) as refused:
+        backend.lom_call({"kind": "song"}, "jump_to_next_cue", [])
+    assert refused.value.code == "INVALID_ARGUMENT"
+    assert "Maximum number of macros" in refused.value.message
+
+    with pytest.raises(CommandError) as bad_args:
+        dispatch_command(backend, "lom_call", {"kind": "song", "method": "scrub_by", "args": "-2"})
+    assert bad_args.value.code == "INVALID_ARGUMENT"
+
+
+def test_lom_set_maps_live_refusal_to_invalid_argument(live) -> None:  # noqa: ANN001
+    backend, _surface, track = live
+
+    class OneChainRack:
+        @property
+        def is_showing_chains(self) -> bool:
+            return False
+
+        @is_showing_chains.setter
+        def is_showing_chains(self, _value: bool) -> None:
+            raise RuntimeError("Rack needs at least 2 chains to show in-line mixer")
+
+    track.devices.append(OneChainRack())
+    target = {"kind": "device", "track": 2, "device": len(track.devices) - 1}
+    with pytest.raises(CommandError) as refused:
+        backend.lom_set(target, "is_showing_chains", True)
+    assert refused.value.code == "INVALID_ARGUMENT"
+    assert "at least 2 chains" in refused.value.message
+
+
+def test_conversions_take_the_song_target_and_enum_member(live, monkeypatch) -> None:  # noqa: ANN001
+    backend, surface, track = live
+    calls: list[tuple[object, ...]] = []
+
+    class Member(int):
+        """Stands in for a Live enum member, which converts to its int value."""
+
+    melody = Member(1)
+    conversions = NS(
+        AudioToMidiType=NS(
+            harmony_to_midi=Member(0), melody_to_midi=melody, drums_to_midi=Member(2)
+        ),
+        audio_to_midi_clip=lambda *args: calls.append(args),
+        move_devices_on_track_to_new_drum_rack_pad=lambda *args: calls.append(args),
+    )
+    monkeypatch.setitem(sys.modules, "Live", NS(Conversions=conversions))
+    backend.lom_call(_clip_target(), "audio_to_midi_clip", ["melody_to_midi"])
+    backend.lom_call({"kind": "song"}, "move_devices_on_track_to_new_drum_rack_pad", [2])
+    song, clip = surface.song(), track.clip_slots[0].clip
+    assert calls == [(song, clip, 1), (song, 2)] and calls[0][2] is melody
+    with pytest.raises(CommandError):
+        backend.lom_call(_clip_target(), "audio_to_midi_clip", ["vocals_to_midi"])
+    with pytest.raises(CommandError) as unsupported:
+        backend.lom_call(_clip_target(), "create_midi_track_with_simpler", [])
+    assert "not available" in unsupported.value.message
+    assert len(calls) == 2
 
 
 def test_tracks_list_survives_a_group_track(live) -> None:  # noqa: ANN001

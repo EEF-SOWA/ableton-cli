@@ -43,6 +43,7 @@ Stable action names and CLI mappings for automation wrappers.
 | `get_track_meter` | `ableton-cli --output json track meter get --track-index <track> --samples <n> --interval-ms <ms>` | Read a track's output meter peak and mean over a sampling window. |
 | `get_track_send` | `ableton-cli --output json track send get <send> --track-index <track>` | Read one track send level by 0-based send index. |
 | `set_track_send` | `ableton-cli --output json track send set <send> <value> --track-index <track>` | Update one track send level in range 0.0 to 1.0. |
+| `rename_return_track` | `ableton-cli --output json return-tracks rename <return-track> <name>` | Rename a return track by its 0-based index. |
 | `list_return_tracks` | `ableton-cli --output json return-tracks list` | List all return tracks and their mixer state. |
 | `set_return_track_volume` | `ableton-cli --output json return-track volume set <return-track> <value>` | Update one return-track volume in range 0.0 to 1.0. |
 | `get_master_info` | `ableton-cli --output json master info` | Read master track name, volume, and panning. |

@@ -22,10 +22,10 @@ class _RecordingClient:
 
 @pytest.fixture
 def client(monkeypatch) -> _RecordingClient:  # noqa: ANN001
-    from ableton_cli.commands import device, return_tracks, song
+    from ableton_cli.commands import device, lom, return_tracks, song
 
     recording = _RecordingClient()
-    for module in (device, return_tracks, song):
+    for module in (device, lom, return_tracks, song):
         monkeypatch.setattr(module, "get_client", lambda ctx: recording)
     return recording
 
@@ -194,6 +194,35 @@ def test_device_move_requires_to_index(runner, cli_app, client) -> None:
 
     assert result.exit_code != 0
     assert client.calls == []
+
+
+def test_return_tracks_rename(runner, cli_app, client) -> None:
+    result = _invoke(runner, cli_app, "return-tracks", "rename", "1", "Vocal Delay")
+    assert result.exit_code == 0, result.output
+    assert client.calls == [("return_track_rename", {"return_track": 1, "name": "Vocal Delay"})]
+
+
+def test_lom_call_sends_typed_arguments_in_order(runner, cli_app, client) -> None:
+    scrub = _invoke(runner, cli_app, "lom", "call", "song", "scrub_by", "-2")
+    convert = _invoke(
+        runner,
+        cli_app,
+        "lom",
+        "call",
+        "clip",
+        "audio_to_midi_clip",
+        "melody_to_midi",
+        "--track",
+        "1",
+        "--clip",
+        "0",
+    )
+
+    assert scrub.exit_code == 0, scrub.output
+    assert convert.exit_code == 0, convert.output
+    assert client.calls[0][1]["args"] == [-2]
+    assert client.calls[1][1]["args"] == ["melody_to_midi"]
+    assert client.calls[1][1]["kind"] == "clip" and client.calls[1][1]["track"] == 1
 
 
 def test_return_tracks_create_and_delete(runner, cli_app, client) -> None:

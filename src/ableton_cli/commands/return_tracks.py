@@ -19,6 +19,10 @@ RETURN_TRACKS_CREATE_SPEC = CommandSpec(
     command_name="return-tracks create",
     client_method="return_track_create",
 )
+RETURN_TRACKS_RENAME_SPEC = CommandSpec(
+    command_name="return-tracks rename",
+    client_method="return_track_rename",
+)
 RETURN_TRACKS_DELETE_SPEC = CommandSpec(
     command_name="return-tracks delete",
     client_method="return_track_delete",
@@ -55,6 +59,19 @@ def return_tracks_list(ctx: typer.Context) -> None:
 def return_tracks_create(ctx: typer.Context) -> None:
     """Append a new return track."""
     run_client_command_spec(ctx, spec=RETURN_TRACKS_CREATE_SPEC, args={})
+
+
+@return_tracks_app.command("rename")
+def return_tracks_rename(
+    ctx: typer.Context,
+    return_track: Annotated[int, typer.Argument(help="Return track index (0-based)")],
+    name: Annotated[
+        str, typer.Argument(help="New name; Live adds the letter prefix (A-, B-, ...)")
+    ],
+) -> None:
+    """Rename a return track by index."""
+    args = {"return_track": return_track, "name": name}
+    run_client_command_spec(ctx, spec=RETURN_TRACKS_RENAME_SPEC, args=args, method_kwargs=args)
 
 
 @return_tracks_app.command("delete")

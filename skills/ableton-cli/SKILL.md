@@ -86,6 +86,13 @@ ableton-cli lom get clip --track 0 --clip 1
 ableton-cli lom set clip launch_mode trigger --track 0 --clip 1
 ableton-cli lom get chain --device-track 0 --device 2 --chain 0
 ableton-cli lom set song loop_length 8
+ableton-cli lom get device --device-track 1 --device 0
+ableton-cli lom get application
+ableton-cli lom call song jump_to_next_cue
+ableton-cli lom call clip audio_to_midi_clip melody_to_midi --track 2 --clip 0
+ableton-cli lom call device record --device-track 1 --device 0
+ableton-cli lom call simpler insert_slice 44100 --device-track 3 --device 0
+ableton-cli lom call application press_current_dialog_button 0
 ableton-cli arrange duplicate-track 2
 ableton-cli arrange duplicate-scene 3
 ableton-cli arrange stop-track 1
@@ -107,7 +114,11 @@ ableton-cli record set --session-record --count-in 1
 ableton-cli record capture-midi
 ```
 
-`lom get` and `lom set` read or write whitelisted properties of a song, track, scene, clip, chain, drum pad or Simpler. `lom set` parses the value as JSON first, so `true`, `120.5` and `"trigger"` keep their type. Quote a value that must stay text, such as a track name that looks like a number. `--device-track` and `--device` select a device, and `--chain` or `--note` narrow it further. Only flags you pass are changed by `record set`. `arrange reenable-automation`, `clip-edit crop` and `rack variation` discard data. Use `--require-confirmation --yes` to guard them.
+`lom get` and `lom set` read or write whitelisted properties of a song, the Live application, a track, scene, clip, chain, drum pad, Simpler or any device. `lom get device` returns only the properties that device type has, such as Looper record length, EQ Eight modes, Wavetable oscillator choices or Drift modulation sources. `lom set` parses the value as JSON first, so `true`, `120.5` and `"trigger"` keep their type. Quote a value that must stay text, such as a track name that looks like a number. `--device-track` and `--device` select a device, and `--chain` or `--note` narrow it further.
+
+`lom call KIND METHOD [ARGS]...` calls one whitelisted Live method, with arguments parsed like `lom set` values. An unknown method returns `INVALID_ARGUMENT` with the list of methods for that kind. A method missing from this Live version or device type returns `not_supported_by_live_api`. Live's `Live.Conversions` functions run through the clip, Simpler, drum pad and song kinds: `audio_to_midi_clip` (`harmony_to_midi`, `melody_to_midi` or `drums_to_midi`), `create_midi_track_with_simpler`, `create_drum_rack_from_audio_clip`, `sliced_simpler_to_drum_rack`, `create_midi_track_from_drum_pad` and `move_devices_on_track_to_new_drum_rack_pad`. `lom get application` reports open dialogs and CPU load, and `lom call application press_current_dialog_button N` answers the current dialog.
+
+Only flags you pass are changed by `record set`. `lom call`, `arrange reenable-automation`, `clip-edit crop` and `rack variation` can discard data. Use `--require-confirmation --yes` to guard them.
 
 ### Song / Session
 
@@ -354,6 +365,7 @@ Reuse `stable_ref` values emitted by `tracks list`, `track info`, synth/effect f
 ### Return Track
 
 ```bash
+ableton-cli return-tracks rename 0 "Vocal Reverb"
 ableton-cli return-tracks list
 ableton-cli return-tracks create
 ableton-cli return-tracks delete 2
@@ -804,6 +816,7 @@ ableton-cli --output json ping
 - `get_track_meter` -> `ableton-cli --output json track meter get --track-index <track> --samples <n> --interval-ms <ms>`
 - `get_track_send` -> `ableton-cli --output json track send get <send> --track-index <track>`
 - `set_track_send` -> `ableton-cli --output json track send set <send> <value> --track-index <track>`
+- `rename_return_track` -> `ableton-cli --output json return-tracks rename <return-track> <name>`
 - `list_return_tracks` -> `ableton-cli --output json return-tracks list`
 - `set_return_track_volume` -> `ableton-cli --output json return-track volume set <return-track> <value>`
 - `get_master_info` -> `ableton-cli --output json master info`

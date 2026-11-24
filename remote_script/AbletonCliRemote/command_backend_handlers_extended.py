@@ -17,8 +17,8 @@ from .command_backend_validators import (
 
 Handler = Callable[[CommandBackend, dict[str, Any]], dict[str, Any]]
 
-_DEVICE_KINDS = ("chain", "drum_pad", "simpler")
-_KINDS = ("song", "track", "scene", "clip", *_DEVICE_KINDS)
+_DEVICE_KINDS = ("chain", "drum_pad", "simpler", "device")
+_KINDS = ("song", "application", "track", "scene", "clip", *_DEVICE_KINDS)
 
 
 def _invalid(message: str, hint: str) -> CommandError:
@@ -60,6 +60,14 @@ def _handle_lom_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, 
         raise _invalid("value is required", "Pass the new value.")
     prop = _non_empty_string("prop", args.get("prop"))
     return backend.lom_set(_target(backend, args), prop, args["value"])
+
+
+def _handle_lom_call(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    method = _non_empty_string("method", args.get("method"))
+    call_args = args.get("args") or []
+    if not isinstance(call_args, list):
+        raise _invalid("args must be a list", "Pass the method arguments as a JSON list.")
+    return backend.lom_call(_target(backend, args), method, call_args)
 
 
 def _handle_tracks_duplicate(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
@@ -189,6 +197,7 @@ EXTENDED_HANDLERS: dict[str, Handler] = {
     "device_parameter_reset": _handle_device_parameter_reset,
     "lom_get": _handle_lom_get,
     "lom_set": _handle_lom_set,
+    "lom_call": _handle_lom_call,
     "rack_macros_randomize": _handle_rack_macros_randomize,
     "rack_variation": _handle_rack_variation,
     "record_set": _handle_record_set,

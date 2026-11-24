@@ -92,6 +92,7 @@ ableton-cli track panning set --track-index 0 -- -0.25
 ableton-cli track send set 1 0.6 --track-index 0
 ableton-cli track routing input get --selected-track
 ableton-cli track routing output set --type Master --channel 3/4 --track-name "Bass"
+ableton-cli return-tracks rename 0 "Vocal Reverb"
 ableton-cli return-tracks list
 ableton-cli return-track volume set 0 0.5
 ableton-cli return-track meter get 0 --samples 20
@@ -143,6 +144,9 @@ ableton-cli device insert Compressor --track-name Bass
 ableton-cli device parameter set-display 4.5 --return-track-index 0 --device-index 0 --parameter-name Decay
 ableton-cli device preset set 2 --track-name Vox --device-index 0
 ableton-cli return-tracks create
+ableton-cli lom get device --device-track 1 --device 0
+ableton-cli lom call clip audio_to_midi_clip melody_to_midi --track 2 --clip 0
+ableton-cli lom call application press_current_dialog_button 0
 ableton-cli song scale set --root A --name Minor --mode
 ableton-cli synth find --type wavetable
 ableton-cli synth wavetable keys
@@ -156,6 +160,16 @@ ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
 ```
+
+The remote command set includes `return_track_rename` and `lom_call`. When upgrading from an earlier command set, run `ableton-cli install-remote-script --yes` and reload the control surface in Live.
+
+`lom get`, `lom set` and `lom call` reach Live Object Model properties and methods that have no
+dedicated command. `lom get device` returns only the properties the selected device type has.
+`lom call` runs whitelisted methods, including Live's audio-to-MIDI and Drum Rack conversions,
+Looper transport, Simpler slices and the current dialog's buttons. Run it with
+`--require-confirmation --yes` to guard methods that discard data. The whitelists and the
+remaining Live API members are listed in [docs/live-api-coverage.md](docs/live-api-coverage.md).
+
 
 Offline loudness, spectrum, band-share and reference analysis through ffmpeg is not part of
 the core: install the `analysis` plugin (the `ableton-cli-analysis` repository; see

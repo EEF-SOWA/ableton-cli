@@ -260,6 +260,12 @@ def _handle_return_track_create(backend: CommandBackend, _args: dict[str, Any]) 
     return backend.return_track_create()
 
 
+def _handle_return_track_rename(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
+    index = _track_index("return_track", args.get("return_track"))
+    name = _non_empty_string("name", args.get("name"))
+    return backend.return_track_rename(index, name)
+
+
 def _handle_return_track_delete(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
     return_track = _track_index("return_track", args.get("return_track"))
     return backend.return_track_delete(return_track)
@@ -466,6 +472,7 @@ SONG_TRANSPORT_HANDLERS: dict[str, Handler] = {
     "track_send_get": _handle_track_send_get,
     "track_send_set": _handle_track_send_set,
     "return_track_create": _handle_return_track_create,
+    "return_track_rename": _handle_return_track_rename,
     "return_track_delete": _handle_return_track_delete,
     "song_scale_get": _handle_song_scale_get,
     "song_scale_set": _handle_song_scale_set,

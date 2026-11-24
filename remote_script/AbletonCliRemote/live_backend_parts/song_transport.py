@@ -591,6 +591,11 @@ class LiveBackendTransportMixerMixin:
             "return_track_count": len(tracks),
         }
 
+    def return_track_rename(self, return_track: int, name: str) -> dict[str, Any]:
+        target = self._ctx._return_track_at(return_track)
+        target.name = name
+        return {"return_track": return_track, "name": str(target.name)}
+
     def return_track_delete(self, return_track: int) -> dict[str, Any]:
         target = self._ctx._return_track_at(return_track)
         delete = self._song_callable(

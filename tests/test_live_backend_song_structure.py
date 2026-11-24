@@ -160,6 +160,16 @@ def test_dispatch_song_scale_set_end_to_end() -> None:
     assert result["scale_mode"] is True
 
 
+def test_dispatch_return_track_rename() -> None:
+    backend = _backend_with_return_track_api()
+    args = {"return_track": 1, "name": "Vocal Delay"}
+    assert dispatch_command(backend, "return_track_rename", args) == args
+    assert backend.return_tracks_list()["return_tracks"][1]["name"] == "Vocal Delay"
+    with pytest.raises(CommandError):
+        dispatch_command(backend, "return_track_rename", {**args, "name": " "})
+    assert backend.return_tracks_list()["return_tracks"][1]["name"] == "Vocal Delay"
+
+
 def test_dispatch_return_track_delete_end_to_end() -> None:
     backend = _backend_with_return_track_api()
 

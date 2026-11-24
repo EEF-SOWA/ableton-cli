@@ -26,12 +26,14 @@ from __future__ import annotations
 #: ``song_reenable_automation``, ``chain_insert``, ``rack_variation``,
 #: ``rack_macros_randomize``, ``device_parameter_reset``, ``view_select``,
 #: ``view_show``, ``view_follow_set``, ``record_state_get``, ``record_set``, ``capture_midi``.
-EXPECTED_COMMAND_SET_HASH = "1cd7a5c0b3c83f54556cd19ab4cde0e30b3d883272458c449e9ddc9b59879247"
+#: Changed again for ``return_track_rename``.
+#: Changed again for ``lom_call`` (whitelisted LOM methods and Live.Conversions).
+EXPECTED_COMMAND_SET_HASH = "6fa46b6c44f5ff13af8d9da5551829ae49b7f2c6256456a7d5ee278ff8829058"
 
 #: Size of the remote command set the hash is computed over. Pinned separately
 #: so an accidental add+drop that happens to collide is still caught, and so a
 #: failure message tells you which direction the set moved.
-EXPECTED_REMOTE_COMMAND_COUNT = 210
+EXPECTED_REMOTE_COMMAND_COUNT = 212
 
 
 def test_command_set_hash_is_unchanged() -> None:

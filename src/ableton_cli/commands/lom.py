@@ -16,7 +16,7 @@ rack_app = typer.Typer(help="Rack chain, variation and macro commands", no_args_
 view_app = typer.Typer(help="Live view and selection commands", no_args_is_help=True)
 record_app = typer.Typer(help="Record flags and MIDI capture", no_args_is_help=True)
 
-_LOM_KIND = "Target kind: song, track, scene, clip, chain, drum_pad or simpler"
+_LOM_KIND = "Target kind: song, application, track, scene, clip, chain, drum_pad, simpler or device"
 
 TrackArg = Annotated[int, typer.Argument(help="Track index (0-based)")]
 SceneArg = Annotated[int, typer.Argument(help="Scene index (0-based)")]
@@ -119,6 +119,32 @@ def lom_set(
         "value": _parse_value(value),
     }
     _run(ctx, "lom set", kwargs, lambda c: c.lom_set(**kwargs))
+
+
+# Negative arguments such as -2 would otherwise be parsed as unknown options.
+@lom_app.command("call", context_settings={"ignore_unknown_options": True})
+def lom_call(
+    ctx: typer.Context,
+    kind: Annotated[str, typer.Argument(help=_LOM_KIND)],
+    method: Annotated[str, typer.Argument(help="Method name, e.g. jump_to_next_cue")],
+    args: Annotated[
+        list[str] | None, typer.Argument(help="Method arguments in order, as JSON or text")
+    ] = None,
+    track: TrackOpt = None,
+    clip: ClipOpt = None,
+    scene: SceneOpt = None,
+    device_track: DeviceTrackOpt = None,
+    device: DeviceOpt = None,
+    chain: ChainOpt = None,
+    note: NoteOpt = None,
+) -> None:
+    """Call one whitelisted method of a Live object."""
+    kwargs = {
+        **_lom_kwargs(kind, track, clip, scene, device_track, device, chain, note),
+        "method": method,
+        "args": [_parse_value(arg) for arg in args or []],
+    }
+    _run(ctx, "lom call", kwargs, lambda c: c.lom_call(**kwargs))
 
 
 @arrange_app.command("duplicate-track")

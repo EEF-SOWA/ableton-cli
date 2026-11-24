@@ -1,9 +1,10 @@
 """Live Object Model reach beyond the original commands: whitelisted properties through
-``lom_get``/``lom_set``, plus the LOM methods (duplicate, crop, chains, variations,
-selection, views, recording) as commands of their own.
+``lom_get``/``lom_set``, whitelisted methods through ``lom_call``, plus the LOM methods
+(duplicate, crop, chains, variations, selection, views, recording) as commands of their own.
 
-Property names and enum names come from ``dir()`` of Live 12.4.6's API classes. Live has no
-API for group creation, track moves, follow actions or chain deletion.
+Property names and enum names come from ``dir()`` of Live 12.4.6's API classes and from the
+docstrings registered in the Live binary (see docs/live-api-coverage.md). Live has no API for
+group creation, track moves, follow actions or chain deletion.
 """
 
 from __future__ import annotations
@@ -30,6 +31,17 @@ class Prop:
     #: Live records a change of it as an undo step.
     undo: bool = True
     read_only: bool = False
+    #: Attribute of the target that owns the property, e.g. "view", "sample" or "mixer_device".
+    holder: str = ""
+
+
+@dataclass(frozen=True)
+class Method:
+    params: tuple[Prop, ...] = ()
+    #: Attribute of the target that owns the method, e.g. "view" or "sample".
+    holder: str = ""
+    #: A Live.Conversions function, called as fn(song, target, *args); fn(song, *args) for song.
+    conversion: bool = False
 
 
 _SONG_QUANTIZATION = (
@@ -78,6 +90,58 @@ _CLIP_QUANTIZATION = (
 )
 _SIGNATURE = Prop("int", 1, 99)
 _DENOMINATOR = Prop("int", 1, 16)
+_RO_BOOL = Prop("bool", read_only=True)
+_RO_INT = Prop("int", read_only=True)
+_RO_FLOAT = Prop("float", read_only=True)
+_RO_STR = Prop("str", read_only=True)
+_RO_LIST = Prop("list", read_only=True)
+_CHOICE = Prop("int", 0, None)
+_GRID_QUANTIZATION = (
+    "no_grid",
+    "g_8_bars",
+    "g_4_bars",
+    "g_2_bars",
+    "g_bar",
+    "g_half",
+    "g_quarter",
+    "g_eighth",
+    "g_sixteenth",
+    "g_thirtysecond",
+)
+#: Device choosers read as <name>_index plus the entry names in <name>_list.
+_INDEXED_CHOOSERS = (
+    # Drift
+    "voice_mode",
+    "voice_count",
+    "mod_matrix_shape_source",
+    "mod_matrix_lfo_source",
+    "mod_matrix_filter_source_1",
+    "mod_matrix_filter_source_2",
+    "mod_matrix_pitch_source_1",
+    "mod_matrix_pitch_source_2",
+    "mod_matrix_source_1",
+    "mod_matrix_source_2",
+    "mod_matrix_source_3",
+    "mod_matrix_target_1",
+    "mod_matrix_target_2",
+    "mod_matrix_target_3",
+    # Roar, Shifter, Hybrid Reverb
+    "routing_mode",
+    "pitch_mode",
+    "ir_category",
+    "ir_file",
+)
+#: Device choosers read as <name> plus the entry names in <name>_list.
+_PLAIN_CHOOSERS = (
+    # Spectral Resonator
+    "frequency_dial_mode",
+    "midi_gate",
+    "mod_mode",
+    "mono_poly",
+    # CC Control
+    "custom_bool_target",
+    *(f"custom_float_target_{index}" for index in range(12)),
+)
 
 PROPS: dict[str, dict[str, Prop]] = {
     "song": {
@@ -98,6 +162,22 @@ PROPS: dict[str, dict[str, Prop]] = {
         "exclusive_arm": Prop("bool", undo=False),
         "exclusive_solo": Prop("bool", undo=False),
         "select_on_launch": Prop("bool", undo=False),
+        "back_to_arranger": Prop("bool", undo=False),
+        "is_ableton_link_enabled": Prop("bool", undo=False),
+        "is_ableton_link_start_stop_sync_enabled": Prop("bool", undo=False),
+        "session_automation_record": Prop("bool", undo=False),
+        "tempo_follower_enabled": Prop("bool", undo=False),
+        "re_enable_automation_enabled": _RO_BOOL,
+        "can_jump_to_next_cue": _RO_BOOL,
+        "can_jump_to_prev_cue": _RO_BOOL,
+        "session_record_status": Prop(
+            "enum",
+            names=("off", "transition", "on"),
+            enum="Song.SessionRecordStatus",
+            read_only=True,
+        ),
+        "last_event_time": _RO_FLOAT,
+        "draw_mode": Prop("bool", undo=False, holder="view"),
     },
     "track": {
         "name": Prop("str"),
@@ -108,6 +188,17 @@ PROPS: dict[str, dict[str, Prop]] = {
         "is_grouped": Prop("bool", read_only=True),
         "is_frozen": Prop("bool", read_only=True),
         "playing_slot_index": Prop("int", read_only=True),
+        "implicit_arm": _RO_BOOL,
+        "is_visible": _RO_BOOL,
+        "is_part_of_selection": _RO_BOOL,
+        "can_be_frozen": _RO_BOOL,
+        "muted_via_solo": _RO_BOOL,
+        "fired_slot_index": _RO_INT,
+        "performance_impact": _RO_FLOAT,
+        "input_meter_level": _RO_FLOAT,
+        "output_meter_level": _RO_FLOAT,
+        "panning_mode": Prop("enum", names=("stereo", "split_stereo"), holder="mixer_device"),
+        "crossfade_assign": Prop("enum", names=("a", "none", "b"), holder="mixer_device"),
     },
     "clip": {
         "name": Prop("str"),
@@ -124,6 +215,23 @@ PROPS: dict[str, dict[str, Prop]] = {
         "ram_mode": Prop("bool"),
         "signature_numerator": _SIGNATURE,
         "signature_denominator": _DENOMINATOR,
+        "is_session_clip": _RO_BOOL,
+        "is_arrangement_clip": _RO_BOOL,
+        "is_take_lane_clip": _RO_BOOL,
+        "is_triggered": _RO_BOOL,
+        "is_overdubbing": _RO_BOOL,
+        "will_record_on_start": _RO_BOOL,
+        "has_envelopes": _RO_BOOL,
+        # Audio clips only; Live refuses the read on a MIDI clip.
+        "sample_length": _RO_INT,
+        "grid_quantization": Prop(
+            "enum",
+            names=_GRID_QUANTIZATION,
+            enum="Clip.GridQuantization",
+            undo=False,
+            holder="view",
+        ),
+        "grid_is_triplet": Prop("bool", undo=False, holder="view"),
     },
     "scene": {
         "name": Prop("str"),
@@ -140,9 +248,15 @@ PROPS: dict[str, dict[str, Prop]] = {
         "color": Prop("rgb"),
         "mute": Prop("bool"),
         "solo": Prop("bool"),
-        "volume": Prop("float", 0.0, 1.0, parameter=True),
-        "panning": Prop("float", -1.0, 1.0, parameter=True),
-        "chain_activator": Prop("bool", parameter=True),
+        "volume": Prop("float", 0.0, 1.0, parameter=True, holder="mixer_device"),
+        "panning": Prop("float", -1.0, 1.0, parameter=True, holder="mixer_device"),
+        "chain_activator": Prop("bool", parameter=True, holder="mixer_device"),
+        "color_index": Prop("int", 0, 69),
+        "is_auto_colored": Prop("bool"),
+        "muted_via_solo": _RO_BOOL,
+        # Drum Rack chains only.
+        "out_note": Prop("int", 0, 127),
+        "choke_group": Prop("int", 0, 16),
     },
     "drum_pad": {
         "name": Prop("str", read_only=True),
@@ -156,6 +270,206 @@ PROPS: dict[str, dict[str, Prop]] = {
             enum="SimplerDevice.PlaybackMode",
         ),
         "retrigger": Prop("bool"),
+        "slicing_playback_mode": Prop(
+            "enum",
+            names=("mono", "poly", "thru"),
+            enum="SimplerDevice.SlicingPlaybackMode",
+        ),
+        "pad_slicing": Prop("bool"),
+        "voices": Prop("int", 1, None),
+        "pitch_bend_range": Prop("int", 0, None),
+        "note_pitch_bend_range": Prop("int", 0, None),
+        "multi_sample_mode": _RO_BOOL,
+        "playing_position_enabled": _RO_BOOL,
+        "can_warp_as": _RO_BOOL,
+        "can_warp_half": _RO_BOOL,
+        "can_warp_double": _RO_BOOL,
+        "slicing_sensitivity": Prop("float", 0.0, 1.0, holder="sample"),
+        "slicing_style": Prop(
+            "enum", names=("transient", "beat", "region", "manual"), holder="sample"
+        ),
+        "slicing_beat_division": Prop("int", 0, 10, holder="sample"),
+        "slicing_region_count": Prop("int", 1, None, holder="sample"),
+        "slices": Prop("list", read_only=True, holder="sample"),
+        "beats_granulation_resolution": Prop("int", 0, 6, holder="sample"),
+        "beats_transient_loop_mode": Prop(
+            "enum", names=("off", "forward", "back_and_forth"), holder="sample"
+        ),
+        "beats_transient_envelope": Prop("float", 0.0, 100.0, holder="sample"),
+        "tones_grain_size": Prop("float", holder="sample"),
+        "texture_grain_size": Prop("float", holder="sample"),
+        "texture_flux": Prop("float", holder="sample"),
+        "complex_pro_formants": Prop("float", holder="sample"),
+        "complex_pro_envelope": Prop("float", holder="sample"),
+    },
+    # Any device. Each device type answers only its own properties; the rest are skipped.
+    "device": {
+        "is_collapsed": Prop("bool", undo=False, holder="view"),
+        "can_compare_ab": _RO_BOOL,
+        "is_using_compare_preset_b": _RO_BOOL,
+        # Racks
+        "can_show_chains": _RO_BOOL,
+        "is_showing_chains": Prop("bool", undo=False),
+        "has_drum_pads": _RO_BOOL,
+        "has_macro_mappings": _RO_BOOL,
+        "macros_mapped": _RO_LIST,
+        "visible_macro_count": _RO_INT,
+        "is_showing_chain_devices": Prop("bool", undo=False, holder="view"),
+        "drum_pads_scroll_position": Prop("int", 0, 31, undo=False, holder="view"),
+        # Looper
+        "overdub_after_record": Prop("bool"),
+        "record_length_index": _CHOICE,
+        "record_length_list": _RO_LIST,
+        # EQ Eight
+        "global_mode": Prop("enum", names=("stereo", "left_right", "mid_side")),
+        "edit_mode": Prop("int", 0, 1),
+        "oversample": Prop("bool"),
+        "selected_band": Prop("int", 0, 7, undo=False, holder="view"),
+        # Plug-ins
+        "is_editor_open": _RO_BOOL,
+        # Drift
+        "pitch_bend_range": Prop("int", 0, None),
+        # Meld
+        "selected_engine": _CHOICE,
+        "unison_voices": _CHOICE,
+        "poly_voices": _CHOICE,
+        # Roar
+        "env_listen": Prop("bool"),
+        # Hybrid Reverb
+        "ir_time_shaping_on": Prop("bool"),
+        "ir_attack_time": Prop("float"),
+        "ir_decay_time": Prop("float"),
+        "ir_size_factor": Prop("float"),
+        # Wavetable
+        "oscillator_1_effect_mode": _CHOICE,
+        "oscillator_2_effect_mode": _CHOICE,
+        "oscillator_1_wavetable_category": _CHOICE,
+        "oscillator_2_wavetable_category": _CHOICE,
+        "oscillator_1_wavetable_index": _CHOICE,
+        "oscillator_2_wavetable_index": _CHOICE,
+        "oscillator_wavetable_categories": _RO_LIST,
+        "oscillator_1_wavetables": _RO_LIST,
+        "oscillator_2_wavetables": _RO_LIST,
+        "unison_mode": _CHOICE,
+        "unison_voice_count": _CHOICE,
+        "filter_routing": _CHOICE,
+        "visible_modulation_target_names": _RO_LIST,
+        # Spectral Resonator
+        "polyphony": _CHOICE,
+        **{f"{name}_index": _CHOICE for name in _INDEXED_CHOOSERS},
+        **{f"{name}_list": _RO_LIST for name in _INDEXED_CHOOSERS},
+        **{name: _CHOICE for name in _PLAIN_CHOOSERS},
+        **{f"{name}_list": _RO_LIST for name in _PLAIN_CHOOSERS},
+    },
+    "application": {
+        "average_process_usage": _RO_FLOAT,
+        "peak_process_usage": _RO_FLOAT,
+        "open_dialog_count": _RO_INT,
+        "current_dialog_message": _RO_STR,
+        "current_dialog_button_count": _RO_INT,
+        "number_of_push_apps_running": _RO_INT,
+        "unavailable_features": _RO_LIST,
+        "focused_document_view": Prop("str", read_only=True, holder="view"),
+        "browse_mode": Prop("bool", read_only=True, holder="view"),
+    },
+}
+
+_BEATS = Prop("float")
+_TIME = Prop("float", 0.0, None)
+#: Slice positions are sample frames; Live's C++ signature takes an int.
+_FRAME = Prop("int", 0, None)
+_INDEX = Prop("int", 0, None)
+_PAD = Prop("int", 0, 127)
+_NO_ARGS = Method()
+_VIEW = Method(holder="view")
+_SAMPLE = Method(holder="sample")
+_CONVERSION = Method(conversion=True)
+
+METHODS: dict[str, dict[str, Method]] = {
+    "song": {
+        "jump_to_next_cue": _NO_ARGS,
+        "jump_to_prev_cue": _NO_ARGS,
+        "play_selection": _NO_ARGS,
+        "trigger_session_record": _NO_ARGS,
+        "force_link_beat_time": _NO_ARGS,
+        "scrub_by": Method((_BEATS,)),
+        "move_devices_on_track_to_new_drum_rack_pad": Method((_INDEX,), conversion=True),
+    },
+    "track": {
+        "create_take_lane": _NO_ARGS,
+        "jump_in_running_session_clip": Method((_BEATS,)),
+        "duplicate_clip_slot": Method((_INDEX,)),
+    },
+    "scene": {"fire_as_selected": _NO_ARGS},
+    "clip": {
+        "select_all_notes": _NO_ARGS,
+        "deselect_all_notes": _NO_ARGS,
+        "scrub": Method((_TIME,)),
+        "stop_scrub": _NO_ARGS,
+        "move_playing_pos": Method((_BEATS,)),
+        "show_loop": _VIEW,
+        "show_envelope": _VIEW,
+        "hide_envelope": _VIEW,
+        "is_convertible_to_midi": _CONVERSION,
+        "audio_to_midi_clip": Method(
+            (
+                Prop(
+                    "enum",
+                    names=("harmony_to_midi", "melody_to_midi", "drums_to_midi"),
+                    enum="Conversions.AudioToMidiType",
+                ),
+            ),
+            conversion=True,
+        ),
+        "create_midi_track_with_simpler": _CONVERSION,
+        "create_drum_rack_from_audio_clip": _CONVERSION,
+    },
+    "chain": {"duplicate_device": Method((_INDEX,))},
+    "drum_pad": {
+        "delete_all_chains": _NO_ARGS,
+        "create_midi_track_from_drum_pad": _CONVERSION,
+    },
+    "simpler": {
+        "crop": _NO_ARGS,
+        "reverse": _NO_ARGS,
+        "warp_as": Method((Prop("float", 0.0, None),)),
+        "warp_half": _NO_ARGS,
+        "warp_double": _NO_ARGS,
+        "guess_playback_length": _NO_ARGS,
+        "sliced_simpler_to_drum_rack": _CONVERSION,
+        "insert_slice": Method((_FRAME,), holder="sample"),
+        "remove_slice": Method((_FRAME,), holder="sample"),
+        "move_slice": Method((_FRAME, _FRAME), holder="sample"),
+        "clear_slices": _SAMPLE,
+        "reset_slices": _SAMPLE,
+    },
+    "device": {
+        "save_preset_to_compare_ab_slot": _NO_ARGS,
+        # Racks
+        "add_macro": _NO_ARGS,
+        "remove_macro": _NO_ARGS,
+        "recall_last_used_variation": _NO_ARGS,
+        "copy_pad": Method((_PAD, _PAD)),
+        # Looper
+        "record": _NO_ARGS,
+        "overdub": _NO_ARGS,
+        "play": _NO_ARGS,
+        "stop": _NO_ARGS,
+        "clear": _NO_ARGS,
+        "undo": _NO_ARGS,
+        "double_speed": _NO_ARGS,
+        "half_speed": _NO_ARGS,
+        "double_length": _NO_ARGS,
+        "half_length": _NO_ARGS,
+    },
+    "application": {
+        "press_current_dialog_button": Method((_INDEX,)),
+        "get_version_string": _NO_ARGS,
+        "get_major_version": _NO_ARGS,
+        "get_minor_version": _NO_ARGS,
+        "get_bugfix_version": _NO_ARGS,
+        "get_variant": _NO_ARGS,
+        "get_build_id": _NO_ARGS,
     },
 }
 
@@ -172,19 +486,24 @@ _VIEWS = {
 _RECORD_FLAGS = ("session_record", "arrangement_overdub", "punch_in", "punch_out")
 
 
-def _enum_values(prop: Prop) -> dict[str, int]:
-    """Name -> Live value. Read from Live's enum class when running inside Live."""
-    values = {name: index for index, name in enumerate(prop.names)}
-    if not prop.enum:
-        return values
+def _live_attr(path: str) -> Any:
+    """Live.<path>, e.g. "Clip.LaunchMode"; None outside Live or when this Live lacks it."""
     try:
         import Live  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    found: Any = Live
+    for part in path.split("."):
+        found = getattr(found, part, None)
+    return found
 
-        module_name, class_name = prop.enum.split(".")
-        enum_class = getattr(getattr(Live, module_name), class_name)
-        return {name: int(getattr(enum_class, name)) for name in prop.names}
-    except (ImportError, AttributeError):
-        return values
+
+def _enum_values(prop: Prop) -> dict[str, int]:
+    """Name -> Live value. Read from Live's enum class when running inside Live."""
+    enum_class = _live_attr(prop.enum) if prop.enum else None
+    if enum_class is None or not all(hasattr(enum_class, name) for name in prop.names):
+        return {name: index for index, name in enumerate(prop.names)}
+    return {name: int(getattr(enum_class, name)) for name in prop.names}
 
 
 def _check_number(name: str, prop: Prop, value: Any) -> float:
@@ -240,6 +559,8 @@ def _from_live(prop: Prop, raw: Any) -> Any:
         return int(raw)
     if prop.kind == "str":
         return str(raw)
+    if prop.kind == "list":
+        return [item if isinstance(item, (bool, int, float, str)) else str(item) for item in raw]
     return float(raw)
 
 
@@ -250,6 +571,8 @@ class LiveBackendLomExtendedMixin:
         kind = target["kind"]
         if kind == "song":
             return self._ctx._song()
+        if kind == "application":
+            return self._ctx._application()
         if kind == "track":
             return self._ctx._track_at(target["track"])
         if kind == "scene":
@@ -259,6 +582,8 @@ class LiveBackendLomExtendedMixin:
                 target["track"], target["clip"], action="changing it"
             )
         device = self._ctx._device_at(target["track"], target["device"])
+        if kind == "device":
+            return device
         if kind == "simpler":
             if not hasattr(device, "playback_mode"):
                 raise _invalid_argument(message="Device is not a Simpler", hint="Target Simpler.")
@@ -282,25 +607,22 @@ class LiveBackendLomExtendedMixin:
         return pads[note]
 
     @staticmethod
-    def _lom_holder(obj: Any, kind: str, name: str, prop: Prop) -> Any:
-        # Chain mixer values live on chain.mixer_device as DeviceParameters.
-        if kind == "chain" and prop.parameter:
-            return getattr(obj, "mixer_device", None)
-        return obj
+    def _lom_holder(obj: Any, holder: str) -> Any:
+        return getattr(obj, holder, None) if holder else obj
 
     def lom_get(self, target: dict[str, Any]) -> dict[str, Any]:
         kind = target["kind"]
         obj = self._lom_target(target)
         values: dict[str, Any] = {}
         for name, prop in PROPS[kind].items():
-            holder = self._lom_holder(obj, kind, name, prop)
+            holder = self._lom_holder(obj, prop.holder)
             try:
                 raw = getattr(holder, name, None)
                 if prop.parameter and raw is not None:
                     raw = getattr(raw, "value", None)
             except RuntimeError:
                 # Live refuses some reads for this object: pitch on a MIDI clip, fold state
-                # on a track that is not a group.
+                # on a track that is not a group, drum pads on a rack that has none.
                 continue
             if raw is not None:
                 values[name] = _from_live(prop, raw)
@@ -320,24 +642,78 @@ class LiveBackendLomExtendedMixin:
             raise _invalid_argument(
                 message="Track is not a group track", hint="Fold a group track."
             )
-        holder = self._lom_holder(obj, kind, prop_name, prop)
+        holder = self._lom_holder(obj, prop.holder)
         if holder is None or not hasattr(holder, prop_name):
             raise _not_supported_by_live_api(
-                message=f"{kind}.{prop_name} is not available in Live API",
-                hint="Use a newer Live version.",
+                message=f"{kind}.{prop_name} is not available on this object in Live API",
+                hint="Check the device type, or use a newer Live version.",
             )
         live_value = _to_live(prop_name, prop, value)
-        if prop.parameter:
-            getattr(holder, prop_name).value = float(live_value)
-            now = getattr(holder, prop_name).value
-        else:
-            setattr(holder, prop_name, live_value)
-            now = getattr(holder, prop_name)
+        try:
+            if prop.parameter:
+                getattr(holder, prop_name).value = float(live_value)
+                now = getattr(holder, prop_name).value
+            else:
+                setattr(holder, prop_name, live_value)
+                now = getattr(holder, prop_name)
+        except RuntimeError as error:
+            # Live refuses values the object's state does not allow, e.g. a one-chain Rack mixer.
+            raise _invalid_argument(
+                message=f"Live refused {kind}.{prop_name}: {error}",
+                hint="Check the target's current state in Live and retry.",
+            ) from error
         return {
             "target": target,
             "prop": prop_name,
             "value": _from_live(prop, now),
             "undo": prop.undo,
+        }
+
+    def lom_call(self, target: dict[str, Any], method_name: str, args: list[Any]) -> dict[str, Any]:
+        kind = target["kind"]
+        method = METHODS[kind].get(method_name)
+        if method is None:
+            raise _invalid_argument(
+                message=f"{kind} has no callable method '{method_name}'",
+                hint=f"Use one of: {', '.join(sorted(METHODS[kind]))}",
+            )
+        if len(args) != len(method.params):
+            raise _invalid_argument(
+                message=f"{method_name} takes {len(method.params)} argument(s), got {len(args)}",
+                hint="Pass the arguments in order after the method name.",
+            )
+        live_args = []
+        for position, (param, value) in enumerate(zip(method.params, args, strict=True), start=1):
+            live_value = _to_live(f"{method_name} argument {position}", param, value)
+            # Live functions take the enum member itself.
+            enum_class = _live_attr(param.enum) if param.enum else None
+            live_args.append(getattr(enum_class, value, live_value) if enum_class else live_value)
+        obj = self._lom_target(target)
+        if method.conversion:
+            function = getattr(_live_attr("Conversions"), method_name, None)
+            subject = () if kind == "song" else (obj,)
+            call_args = (self._ctx._song(), *subject, *live_args)
+        else:
+            function = getattr(self._lom_holder(obj, method.holder), method_name, None)
+            call_args = tuple(live_args)
+        if not callable(function):
+            raise _not_supported_by_live_api(
+                message=f"{kind}.{method_name} is not available on this object in Live API",
+                hint="Check the device type, or use a newer Live version.",
+            )
+        try:
+            result = function(*call_args)
+        except RuntimeError as error:
+            # Live refuses calls the object's state does not allow, e.g. a Rack at its macro limit.
+            raise _invalid_argument(
+                message=f"Live refused {kind}.{method_name}: {error}",
+                hint="Check the target's current state in Live and retry.",
+            ) from error
+        return {
+            "target": target,
+            "method": method_name,
+            "args": args,
+            "result": result if isinstance(result, (bool, int, float, str)) else None,
         }
 
     # ---- tracks, scenes, clips ----

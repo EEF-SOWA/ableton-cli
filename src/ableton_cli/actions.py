@@ -198,10 +198,13 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     ),
     StableActionMapping(
         action="set_track_send",
-        command=(
-            "ableton-cli --output json track send set <send> <value> --track-index <track>"
-        ),
+        command=("ableton-cli --output json track send set <send> <value> --track-index <track>"),
         capability="Update one track send level in range 0.0 to 1.0.",
+    ),
+    StableActionMapping(
+        action="rename_return_track",
+        command="ableton-cli --output json return-tracks rename <return-track> <name>",
+        capability="Rename a return track by its 0-based index.",
     ),
     StableActionMapping(
         action="list_return_tracks",
@@ -220,9 +223,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     ),
     StableActionMapping(
         action="get_master_meter",
-        command=(
-            "ableton-cli --output json master meter get --samples <n> --interval-ms <ms>"
-        ),
+        command=("ableton-cli --output json master meter get --samples <n> --interval-ms <ms>"),
         capability="Read the main output meter peak and mean over a sampling window.",
     ),
     StableActionMapping(
@@ -233,8 +234,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     StableActionMapping(
         action="set_set_tempo",
         command=(
-            "ableton-cli --output json set tempo set --path <als> --out <new-als> "
-            "--bpm <bpm>"
+            "ableton-cli --output json set tempo set --path <als> --out <new-als> --bpm <bpm>"
         ),
         capability=(
             "Write the manual tempo of an offline Live Set; refuses when the tempo is automated."
@@ -254,8 +254,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     StableActionMapping(
         action="audit_mixer",
         command=(
-            "ableton-cli --output json mixer audit "
-            "[--unity-volume <value>] [--tolerance <value>]"
+            "ableton-cli --output json mixer audit [--unity-volume <value>] [--tolerance <value>]"
         ),
         capability=(
             "Audit fader, send, solo and mute state against the unity reference; "
@@ -500,8 +499,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     StableActionMapping(
         action="find_synth_devices",
         command=(
-            "ableton-cli --output json synth find [--track <track>] [--type <wav"
-            "etable|drift|meld>]"
+            "ableton-cli --output json synth find [--track <track>] [--type <wavetable|drift|meld>]"
         ),
         capability="Find supported synth devices (Wavetable, Drift, Meld).",
     ),
@@ -524,8 +522,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     StableActionMapping(
         action="observe_synth_parameters",
         command=(
-            "ableton-cli --output json synth observe --track-index <track> "
-            "--device-index <device>"
+            "ableton-cli --output json synth observe --track-index <track> --device-index <device>"
         ),
         capability="Capture one-shot synth parameter snapshot.",
     ),
@@ -580,8 +577,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     StableActionMapping(
         action="observe_effect_parameters",
         command=(
-            "ableton-cli --output json effect observe --track-index <track> "
-            "--device-index <device>"
+            "ableton-cli --output json effect observe --track-index <track> --device-index <device>"
         ),
         capability="Capture one-shot effect parameter snapshot.",
     ),
@@ -612,9 +608,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     ),
     StableActionMapping(
         action="remix_mastering_plan",
-        command=(
-            "ableton-cli --output json remix mastering plan --project <remix_project.json>"
-        ),
+        command=("ableton-cli --output json remix mastering plan --project <remix_project.json>"),
         capability="Generate a non-destructive master chain plan in the remix manifest.",
     ),
     StableActionMapping(
