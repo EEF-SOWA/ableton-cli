@@ -120,6 +120,7 @@ Stable action names and CLI mappings for automation wrappers.
 - `ableton-cli config set <key> <value>`: Update one config key (`host`, `port`, `timeout_ms`, `protocol_version`).
 - `ableton-cli --protocol-version <n> ...`: Override config protocol version for one invocation.
 - `ableton-cli transport toggle`: Toggle play and stop state.
+- `ableton-cli transport continue`: Resume from where playback last stopped, without moving the playhead.
 - `ableton-cli transport tempo get`: Read current tempo only.
 - `ableton-cli track volume get --track-index <track>`: Read current track volume only.
 - `ableton-cli session snapshot`: Fetch song/session/tracks/scenes in one call.

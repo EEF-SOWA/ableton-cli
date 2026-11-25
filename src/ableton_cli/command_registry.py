@@ -407,6 +407,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("tracks create midi", "create_midi_track", _WRITE),
     _d("tracks delete", "tracks_delete", _DESTRUCTIVE),
     _d("tracks list", "tracks_list", _READ),
+    _d("transport continue", "transport_play", _WRITE),
     _d("transport metronome get", "metronome_get", _READ),
     _d("transport metronome set", "metronome_set", _WRITE),
     _d("transport play", "transport_play", _WRITE),

@@ -49807,6 +49807,7 @@
         "\u2502 play                                                                                             \u2502",
         "\u2502 stop                                                                                             \u2502",
         "\u2502 toggle                                                                                           \u2502",
+        "\u2502 continue   Resume from where playback last stopped, without moving the playhead.                 \u2502",
         "\u2502 tap-tempo                                                                                        \u2502",
         "\u2502 rewind                                                                                           \u2502",
         "\u2502 tempo      Tempo controls                                                                        \u2502",
@@ -49826,12 +49827,36 @@
         "play",
         "stop",
         "toggle",
+        "continue",
         "tap-tempo",
         "rewind",
         "tempo",
         "metronome",
         "position"
       ]
+    },
+    "transport continue": {
+      "deprecated": false,
+      "help": "Resume from where playback last stopped, without moving the playhead.",
+      "help_text": [
+        "",
+        " Usage: continue [OPTIONS]",
+        "",
+        " Resume from where playback last stopped, without moving the playhead.",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 --help          Show this message and exit.                                                      \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [],
+      "path": [
+        "transport",
+        "continue"
+      ],
+      "short_help": null
     },
     "transport metronome": {
       "deprecated": false,

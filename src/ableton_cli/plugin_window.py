@@ -15,7 +15,8 @@ from .screenshot import WindowInfo, list_onscreen_windows
 DEFAULT_APP = "Ableton Live 12 Suite"
 _KEY_P = 35  # kVK_ANSI_P
 _COMMAND_OPTION = (1 << 20) | (1 << 19)
-_SETTLE_SECONDS = 0.8
+_POLL_SECONDS = 0.25
+_POLL_ATTEMPTS = 16  # ~4 s: heavy plug-ins such as VocAlign take seconds to show their editor
 
 
 def _activate(app: str) -> None:
@@ -72,14 +73,20 @@ def toggle_plugin_window(
     activate(app)
     sleep(0.5)
     post()
-    sleep(_SETTLE_SECONDS)
-    open_after = _is_open(list_windows(), device)
+    open_after = open_before
+    for _ in range(_POLL_ATTEMPTS):
+        sleep(_POLL_SECONDS)
+        open_after = _is_open(list_windows(), device)
+        if open_after != open_before:
+            break
     if open_after == open_before:
         raise AppError(
             error_code=ErrorCode.INTERNAL_ERROR,
             message=f"plug-in window for {device!r} did not change state",
             hint=(
-                "Select the device in Live first. Allow the terminal app under System Settings > "
+                "If the window was never opened, open it once with the wrench icon in the device "
+                "title bar: Command+Option+P may only show or hide plug-in windows. Select the "
+                "device in Live first. Allow the terminal app under System Settings > "
                 "Privacy & Security > Accessibility, and grant Screen Recording."
             ),
             exit_code=ExitCode.EXECUTION_FAILED,

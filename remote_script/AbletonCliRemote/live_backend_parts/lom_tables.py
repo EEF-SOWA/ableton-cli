@@ -580,6 +580,7 @@ METHODS: dict[str, dict[str, Method]] = {
         "jump_to_next_cue": _NO_ARGS,
         "jump_to_prev_cue": _NO_ARGS,
         "play_selection": _NO_ARGS,
+        "continue_playing": _NO_ARGS,
         "trigger_session_record": _NO_ARGS,
         "force_link_beat_time": _NO_ARGS,
         "scrub_by": Method((_BEATS,)),

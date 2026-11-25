@@ -19,6 +19,7 @@ def test_transport_command_specs_validate_against_current_surfaces() -> None:
             transport.TRANSPORT_PLAY_SPEC,
             transport.TRANSPORT_STOP_SPEC,
             transport.TRANSPORT_TOGGLE_SPEC,
+            transport.TRANSPORT_CONTINUE_SPEC,
             transport.TRANSPORT_TEMPO_GET_SPEC,
             transport.TRANSPORT_TEMPO_SET_SPEC,
             transport.TRANSPORT_POSITION_GET_SPEC,

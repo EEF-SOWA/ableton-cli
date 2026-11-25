@@ -87,7 +87,7 @@ Method arguments are JSON values. Besides numbers, strings and enum names, some 
 
 | Kind | Methods |
 | --- | --- |
-| `song` | `force_link_beat_time`, `get_beats_loop_length` (q), `get_beats_loop_start` (q), `get_current_beats_song_time` (q), `get_current_smpte_song_time` (q), `get_data` (q), `is_cue_point_selected` (q), `jump_to_next_cue`, `jump_to_prev_cue`, `move_devices_on_track_to_new_drum_rack_pad` (†), `play_selection`, `scrub_by`, `set_data`, `trigger_session_record` |
+| `song` | `continue_playing`, `force_link_beat_time`, `get_beats_loop_length` (q), `get_beats_loop_start` (q), `get_current_beats_song_time` (q), `get_current_smpte_song_time` (q), `get_data` (q), `is_cue_point_selected` (q), `jump_to_next_cue`, `jump_to_prev_cue`, `move_devices_on_track_to_new_drum_rack_pad` (†), `play_selection`, `scrub_by`, `set_data`, `trigger_session_record` |
 | `track` | `create_take_lane`, `duplicate_clip_slot`, `get_data` (q), `jump_in_running_session_clip`, `select_instrument`, `set_data` |
 | `clip` | `audio_to_midi_clip` (†), `beat_to_sample_time` (q), `create_drum_rack_from_audio_clip` (†), `create_midi_track_with_simpler` (†), `deselect_all_notes`, `duplicate_notes_by_id`, `duplicate_region`, `get_all_notes_extended` (q), `get_notes_by_id` (q), `get_selected_notes_extended` (q), `hide_envelope`, `is_convertible_to_midi` (q†), `move_playing_pos`, `note_number_to_name` (q), `quantize`, `quantize_pitch`, `sample_to_beat_time` (q), `scrub`, `seconds_to_sample_time` (q), `select_all_notes`, `select_envelope_parameter`, `select_notes_by_id`, `set_fire_button_state`, `show_envelope`, `show_loop`, `stop_scrub` |
 | `scene` | `fire_as_selected`, `set_fire_button_state` |

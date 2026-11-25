@@ -35,6 +35,10 @@ TRANSPORT_TOGGLE_SPEC = TransportCommandSpec(
     command_name=_TRANSPORT_SPEC_BY_NAME["transport toggle"].command_name,
     client_method=_TRANSPORT_SPEC_BY_NAME["transport toggle"].client_method,
 )
+TRANSPORT_CONTINUE_SPEC = TransportCommandSpec(
+    command_name=_TRANSPORT_SPEC_BY_NAME["transport continue"].command_name,
+    client_method=_TRANSPORT_SPEC_BY_NAME["transport continue"].client_method,
+)
 TRANSPORT_TEMPO_GET_SPEC = TransportCommandSpec(
     command_name=_TRANSPORT_SPEC_BY_NAME["transport tempo get"].command_name,
     client_method=_TRANSPORT_SPEC_BY_NAME["transport tempo get"].client_method,
@@ -181,6 +185,16 @@ def transport_toggle(ctx: typer.Context) -> None:
         command_name=TRANSPORT_TOGGLE_SPEC.command_name,
         args={},
         fn=lambda client: _start_from_playhead(client, TRANSPORT_TOGGLE_SPEC.client_method),
+    )
+
+
+@transport_app.command("continue")
+def transport_continue(ctx: typer.Context) -> None:
+    """Resume from where playback last stopped, without moving the playhead."""
+    run_client_command_spec(
+        ctx,
+        spec=TRANSPORT_CONTINUE_SPEC,
+        args={},
     )
 
 

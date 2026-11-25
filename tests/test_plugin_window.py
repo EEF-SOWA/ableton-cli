@@ -57,6 +57,16 @@ def test_toggle_closes_an_open_plugin_window() -> None:
     assert result["changed"] is True
 
 
+def test_toggle_waits_for_a_slow_plugin_window() -> None:
+    recorder = _Recorder(MAIN, OPEN)
+    recorder.states = [MAIN, MAIN, MAIN, OPEN]
+
+    result = _toggle(recorder, device="silk")
+
+    assert recorder.posted == 1
+    assert result["open_after"] is True
+
+
 def test_toggle_reports_no_change_with_permission_hint() -> None:
     recorder = _Recorder(MAIN, MAIN)
 
@@ -67,6 +77,7 @@ def test_toggle_reports_no_change_with_permission_hint() -> None:
     hint = excinfo.value.hint or ""
     assert "Accessibility" in hint
     assert "Select the device" in hint
+    assert "wrench" in hint
 
 
 def test_toggle_matches_device_name_case_insensitively() -> None:

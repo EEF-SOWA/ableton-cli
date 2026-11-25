@@ -46,6 +46,11 @@ TRANSPORT_COMMAND_SPECS: tuple[TransportSurfaceSpec, ...] = (
         remote_command="transport_toggle",
     ),
     TransportSurfaceSpec(
+        command_name="transport continue",
+        client_method="transport_play",
+        remote_command="transport_play",
+    ),
+    TransportSurfaceSpec(
         command_name="transport tempo get",
         client_method="transport_tempo_get",
         remote_command="transport_tempo_get",

@@ -164,6 +164,19 @@ def test_starting_playback_moves_to_playhead_set_while_stopped(
     ]
 
 
+def test_continue_resumes_from_last_stop_without_moving_playhead(
+    runner, cli_app, monkeypatch
+) -> None:
+    client = _PlaybackClientStub(playhead=64.0, last_stop=9.0)
+
+    result, payload = _invoke(runner, cli_app, monkeypatch, client, "continue")
+
+    assert result.exit_code == 0
+    assert payload["result"] == {"is_playing": False}
+    assert client.playhead == 9.0
+    assert client.calls == ["transport_play"]
+
+
 def test_play_while_playing_does_not_move_playhead(runner, cli_app, monkeypatch) -> None:
     client = _PlaybackClientStub(playhead=12.0, last_stop=0.0, is_playing=True)
 

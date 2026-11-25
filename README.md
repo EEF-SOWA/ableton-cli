@@ -564,6 +564,9 @@ Live's `start_playing` restarts from the start marker and `continue_playing` fro
 last stopped, so the CLI re-applies a playhead moved while stopped in a follow-up request once
 playback runs (Live ignores the write before then) and verifies it by read-back. Run
 `transport position set <beats>` first to choose where playback and arrangement recording begin.
+`transport continue` sends the same `continue_playing` request without that follow-up playhead
+write, so playback resumes from the last stop point without a position jump (plug-ins such as
+VocAlign stop capturing when the transport relocates).
 Live applies playhead writes after the request returns, so `transport position set` and
 `transport rewind` read the position back in a second request and fail with `INVALID_ARGUMENT`
 and `error.details.mismatches` when a stopped playhead did not move.

@@ -181,6 +181,7 @@ ableton-cli tracks delete 2
 ableton-cli transport play
 ableton-cli transport stop
 ableton-cli transport toggle
+ableton-cli transport continue
 ableton-cli transport tempo get
 ableton-cli transport tempo set 128
 ableton-cli transport tap-tempo
