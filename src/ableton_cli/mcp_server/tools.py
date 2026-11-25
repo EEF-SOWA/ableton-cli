@@ -89,7 +89,8 @@ def _schema(params: tuple[click.Parameter, ...], destructive: bool) -> dict[str,
         properties[param.name] = prop
         if param.required:
             required.append(param.name)
-    properties.update(_GLOBAL_PROPERTIES)
+    for key, value in _GLOBAL_PROPERTIES.items():
+        properties.setdefault(key, value)
     if destructive:
         properties["confirm"] = {
             "type": "boolean",
@@ -148,6 +149,8 @@ def command_argv(spec: ToolSpec, arguments: dict[str, Any]) -> list[str]:
     options: list[str] = []
     positionals: list[str] = []
     for param in spec.params:
+        if param.name == "dry_run":
+            continue
         value = arguments.get(param.name)
         if value is None:
             continue

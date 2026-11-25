@@ -161,3 +161,8 @@ def test_real_subprocess_dry_run(tools) -> None:  # noqa: ANN001
     )
     assert ok, envelope
     assert envelope["result"]["remote_command"] == "lom_get"
+
+
+def test_command_dry_run_is_not_duplicated(tools) -> None:  # noqa: ANN001
+    argv = command_argv(tools["remix_apply"], {"project": "a.als", "dry_run": True})
+    assert "--dry-run" not in argv

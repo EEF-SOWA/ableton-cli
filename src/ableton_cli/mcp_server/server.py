@@ -68,6 +68,7 @@ def create_server(
     read_only: bool = False,
     run: Runner = _run,
 ) -> Any:
+    import anyio
     from mcp import types
     from mcp.server.lowlevel import Server
 
@@ -88,8 +89,14 @@ def create_server(
 
     @server.call_tool()
     async def handle(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-        ok, envelope = call_tool(
-            by_name[name], arguments, global_args=global_args or [], read_only=read_only, run=run
+        ok, envelope = await anyio.to_thread.run_sync(
+            lambda: call_tool(
+                by_name[name],
+                arguments,
+                global_args=global_args or [],
+                read_only=read_only,
+                run=run,
+            )
         )
         if ok:
             text = json.dumps(envelope.get("result"))
