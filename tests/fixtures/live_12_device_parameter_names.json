@@ -519,6 +519,53 @@
       "Output",
       "Mute",
       "DC Filter"
+    ],
+    "roar": [
+      "Device On",
+      "Drive",
+      "Shaper 1 Type",
+      "Shaper 1 Amt",
+      "Shaper 1 Bias",
+      "Flt 1 Freq",
+      "Comp Amt",
+      "Tone Amt",
+      "Tone Freq",
+      "Feedback",
+      "Output",
+      "Dry/Wet"
+    ],
+    "hybrid_reverb": [
+      "Device On",
+      "Send Gain",
+      "Routing",
+      "Blend",
+      "Algo Type",
+      "Decay",
+      "Size",
+      "Damping",
+      "Diffusion",
+      "Modulation",
+      "Predelay",
+      "Width",
+      "Vintage",
+      "Freeze",
+      "Dry/Wet"
+    ],
+    "shifter": [
+      "Device On",
+      "Mode",
+      "Pitch Coarse",
+      "Pitch Fine",
+      "FShift Coarse",
+      "RM Coarse",
+      "Wide",
+      "Tone",
+      "Lfo Waveform",
+      "Lfo Rate Hz",
+      "Lfo Amount St",
+      "Delay Time",
+      "Delay Feedback",
+      "Dry/Wet"
     ]
   }
 }

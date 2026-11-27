@@ -15,6 +15,9 @@ EFFECT_FAMILY = DeviceFamily(
         ("auto_filter", "auto-filter"),
         ("reverb", "reverb"),
         ("utility", "utility"),
+        ("roar", "roar"),
+        ("hybrid_reverb", "hybrid-reverb"),
+        ("shifter", "shifter"),
     ),
 )
 

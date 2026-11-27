@@ -8,18 +8,26 @@ from remote_script.AbletonCliRemote.live_backend import LiveBackend
 
 
 class _FakeEnvelope:
-    def __init__(self) -> None:
+    def __init__(self, *, supports_create_event: bool = True) -> None:
         self.steps: list[tuple[float, float, float]] = []
+        self.events: list[tuple[float, float]] = []
+        if supports_create_event:
+            self.create_event = self._create_event
 
     def insert_step(self, time: float, length: float, value: float) -> None:
         self.steps.append((float(time), float(length), float(value)))
 
+    def _create_event(self, time: float, value: float) -> None:
+        self.events.append((float(time), float(value)))
 
-def _attach_envelope_support(clip: object) -> dict[int, _FakeEnvelope]:
+
+def _attach_envelope_support(
+    clip: object, *, supports_create_event: bool = True
+) -> dict[int, _FakeEnvelope]:
     envelopes: dict[int, _FakeEnvelope] = {}
 
     def create_automation_envelope(parameter: object) -> _FakeEnvelope:
-        envelope = _FakeEnvelope()
+        envelope = _FakeEnvelope(supports_create_event=supports_create_event)
         envelopes[id(parameter)] = envelope
         return envelope
 
@@ -35,14 +43,16 @@ def _attach_envelope_support(clip: object) -> dict[int, _FakeEnvelope]:
     return envelopes
 
 
-def _backend_with_envelope_capable_clip() -> tuple[LiveBackend, dict[int, _FakeEnvelope]]:
+def _backend_with_envelope_capable_clip(
+    *, supports_create_event: bool = True
+) -> tuple[LiveBackend, dict[int, _FakeEnvelope]]:
     backend = LiveBackend(_SurfaceStub())
     backend.context._track_at(0).devices = [
         _Device("Filter", "AudioEffect", [_Parameter("Cutoff", 0.5, min=0.0, max=1.0)])
     ]
     backend.create_clip(0, 0, 4.0)
     clip_obj = backend.context._clip_slot_at(0, 0).clip
-    envelopes = _attach_envelope_support(clip_obj)
+    envelopes = _attach_envelope_support(clip_obj, supports_create_event=supports_create_event)
     return backend, envelopes
 
 
@@ -239,3 +249,50 @@ def test_dispatch_clip_envelope_clear_rejects_mixing_clear_all_and_refs() -> Non
         )
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_clip_envelope_set_events_mode_calls_create_event_and_clears_existing() -> None:
+    backend, envelopes = _backend_with_envelope_capable_clip()
+    backend.clip_envelope_set(0, 0, 0, 0, _POINTS, "replace")
+    first_envelope = next(iter(envelopes.values()))
+
+    result = backend.clip_envelope_set(0, 0, 0, 0, _POINTS, "events")
+
+    assert result["mode"] == "events"
+    assert result["point_count"] == 3
+    assert len(envelopes) == 1
+    envelope = next(iter(envelopes.values()))
+    assert envelope is not first_envelope
+    assert envelope.steps == []
+    assert envelope.events == [(0.0, 0.1), (1.0, 0.5), (2.0, 0.9)]
+
+
+def test_dispatch_clip_envelope_set_accepts_events_mode() -> None:
+    backend, envelopes = _backend_with_envelope_capable_clip()
+
+    result = dispatch_command(
+        backend,
+        "clip_envelope_set",
+        {
+            "track": 0,
+            "clip": 0,
+            "device_ref": {"mode": "index", "index": 0},
+            "parameter_ref": {"mode": "index", "index": 0},
+            "points": _POINTS,
+            "mode": "events",
+        },
+    )
+
+    assert result["mode"] == "events"
+    assert result["point_count"] == 3
+    assert next(iter(envelopes.values())).events == [(0.0, 0.1), (1.0, 0.5), (2.0, 0.9)]
+
+
+def test_clip_envelope_set_events_mode_raises_not_supported_when_create_event_missing() -> None:
+    backend, _envelopes = _backend_with_envelope_capable_clip(supports_create_event=False)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.clip_envelope_set(0, 0, 0, 0, _POINTS, "events")
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert exc_info.value.details == {"reason": "not_supported_by_live_api"}

@@ -678,10 +678,10 @@ def _envelope_mode(value: Any) -> str:
     if value is None:
         return "replace"
     mode = _non_empty_string("mode", value)
-    if mode != "replace":
+    if mode not in {"replace", "events"}:
         raise _invalid_argument(
-            message=f"mode must be 'replace', got {mode!r}",
-            hint="Only mode=replace is currently supported.",
+            message=f"mode must be 'replace' or 'events', got {mode!r}",
+            hint="Use mode='replace' (stepped) or mode='events' (interpolated breakpoints).",
         )
     return mode
 

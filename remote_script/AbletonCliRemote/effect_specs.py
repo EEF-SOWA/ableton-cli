@@ -9,6 +9,9 @@ SUPPORTED_EFFECT_TYPES: tuple[str, ...] = (
     "auto_filter",
     "reverb",
     "utility",
+    "roar",
+    "hybrid_reverb",
+    "shifter",
 )
 
 #: EQ Eight exposes the same three continuous controls on each of its eight
@@ -104,6 +107,50 @@ _STANDARD_EFFECT_PARAMETER_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
         "mute": ("Mute",),
         "dc_filter": ("DC Filter",),
     },
+    "roar": {
+        "drive": ("Drive",),
+        "shaper1_type": ("Shaper 1 Type",),
+        "shaper1_amount": ("Shaper 1 Amt",),
+        "shaper1_bias": ("Shaper 1 Bias",),
+        "filter1_freq": ("Flt 1 Freq",),
+        "comp_amount": ("Comp Amt",),
+        "tone_amount": ("Tone Amt",),
+        "tone_freq": ("Tone Freq",),
+        "feedback": ("Feedback",),
+        "output": ("Output",),
+        "dry_wet": ("Dry/Wet",),
+    },
+    "hybrid_reverb": {
+        "send_gain": ("Send Gain",),
+        "routing": ("Routing",),
+        "blend": ("Blend",),
+        "algo_type": ("Algo Type",),
+        "decay": ("Decay",),
+        "size": ("Size",),
+        "damping": ("Damping",),
+        "diffusion": ("Diffusion",),
+        "modulation": ("Modulation",),
+        "predelay": ("Predelay",),
+        "width": ("Width",),
+        "vintage": ("Vintage",),
+        "freeze": ("Freeze",),
+        "dry_wet": ("Dry/Wet",),
+    },
+    "shifter": {
+        "mode": ("Mode",),
+        "pitch_coarse": ("Pitch Coarse",),
+        "pitch_fine": ("Pitch Fine",),
+        "fshift_coarse": ("FShift Coarse",),
+        "rm_coarse": ("RM Coarse",),
+        "wide": ("Wide",),
+        "tone": ("Tone",),
+        "lfo_waveform": ("Lfo Waveform",),
+        "lfo_rate_hz": ("Lfo Rate Hz",),
+        "lfo_amount_st": ("Lfo Amount St",),
+        "delay_time": ("Delay Time",),
+        "delay_feedback": ("Delay Feedback",),
+        "dry_wet": ("Dry/Wet",),
+    },
 }
 
 _DETECTION_LABELS: dict[str, tuple[str, ...]] = {
@@ -113,6 +160,9 @@ _DETECTION_LABELS: dict[str, tuple[str, ...]] = {
     "auto_filter": ("auto filter", "autofilter"),
     "reverb": ("reverb",),
     "utility": ("utility",),
+    "roar": ("roar",),
+    "hybrid_reverb": ("hybrid reverb", "hybrid"),
+    "shifter": ("shifter",),
 }
 
 # Devices whose labels contain a supported signature but whose parameters do not
@@ -120,6 +170,8 @@ _DETECTION_LABELS: dict[str, tuple[str, ...]] = {
 # stepped values, so it must not be treated as Compressor even when renamed.
 _DETECTION_EXCLUSIONS: dict[str, tuple[str, ...]] = {
     "compressor": ("glue compressor", "gluecompressor"),
+    "reverb": ("hybrid reverb", "hybridreverb"),
+    "shifter": ("frequency shifter", "frequencyshifter"),
 }
 
 

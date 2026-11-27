@@ -1228,7 +1228,17 @@ for synth_type in ("wavetable", "drift", "meld"):
         "result": _standard_state_result_schema(type_field="synth_type"),
     }
 
-for effect_type in ("eq8", "limiter", "compressor", "auto-filter", "reverb", "utility"):
+for effect_type in (
+    "eq8",
+    "limiter",
+    "compressor",
+    "auto-filter",
+    "reverb",
+    "utility",
+    "roar",
+    "hybrid-reverb",
+    "shifter",
+):
     _DETAILED_CONTRACTS[f"effect {effect_type} set"] = {
         "args": _track_device_parameter_args_schema(include_value={"value": {"type": "number"}}),
         "result": {

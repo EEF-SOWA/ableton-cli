@@ -15,6 +15,11 @@ EnvelopeShape = Literal["ramp", "exp", "scurve", "lfo-sine", "lfo-square"]
 
 _PERIODIC_SHAPES = frozenset({"lfo-sine", "lfo-square"})
 _SHAPES = frozenset({"ramp", "exp", "scurve", "lfo-sine", "lfo-square"})
+_CURVED_HANDLES: dict[str, tuple[float, float, float, float]] = {
+    "ramp": (0.5, 0.5, 0.5, 0.5),
+    "exp": (0.75, 0.0, 1.0, 0.25),
+    "scurve": (0.5, 0.0, 0.5, 1.0),
+}
 
 
 def _normalized_positions(shape: str, resolution: int) -> list[float]:
@@ -78,3 +83,33 @@ def generate_shape_points(
             value = from_value + (to_value - from_value) * fraction
         points.append({"time": time, "value": value})
     return points
+
+
+def generate_curved_shape_points(
+    shape: str,
+    *,
+    from_value: float,
+    to_value: float,
+    start: float,
+    length: float,
+) -> list[dict[str, float]]:
+    """Generate a 2-endpoint native Live 12 Bezier curve segment."""
+    if shape not in _CURVED_HANDLES:
+        supported = ", ".join(sorted(_CURVED_HANDLES))
+        raise ValueError(
+            f"Curved mode does not support shape {shape!r} (supported: {supported})"
+        )
+    if length <= 0:
+        raise ValueError("length must be > 0")
+    c1x, c1y, c2x, c2y = _CURVED_HANDLES[shape]
+    return [
+        {
+            "time": start,
+            "value": from_value,
+            "curve_control_1_x": c1x,
+            "curve_control_1_y": c1y,
+            "curve_control_2_x": c2x,
+            "curve_control_2_y": c2y,
+        },
+        {"time": start + length, "value": to_value},
+    ]

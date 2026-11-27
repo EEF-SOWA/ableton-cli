@@ -67,7 +67,7 @@ class LiveBackendClipEnvelopesMixin:
                 hint="Use a Live version exposing clip.create_automation_envelope (Live 12+).",
             )
 
-        if mode == "replace":
+        if mode in {"replace", "events"}:
             clear_envelope = getattr(clip_obj, "clear_envelope", None)
             if callable(clear_envelope):
                 clear_envelope(target_param)
@@ -79,12 +79,22 @@ class LiveBackendClipEnvelopesMixin:
                 hint="Confirm the parameter is automatable and the clip is a session clip.",
             )
 
-        insert_step = envelope.insert_step
-        for index, point in enumerate(points):
-            start = point["time"]
-            end = points[index + 1]["time"] if index + 1 < len(points) else start
-            length = max(end - start, 0.0)
-            insert_step(start, length, point["value"])
+        if mode == "events":
+            create_event = getattr(envelope, "create_event", None)
+            if not callable(create_event):
+                raise _not_supported_by_live_api(
+                    message="Clip envelope create_event API is not available in Live API",
+                    hint="Use mode='replace' or a Live version exposing envelope.create_event.",
+                )
+            for point in points:
+                create_event(point["time"], point["value"])
+        else:
+            insert_step = envelope.insert_step
+            for index, point in enumerate(points):
+                start = point["time"]
+                end = points[index + 1]["time"] if index + 1 < len(points) else start
+                length = max(end - start, 0.0)
+                insert_step(start, length, point["value"])
 
         return {
             "track": track,

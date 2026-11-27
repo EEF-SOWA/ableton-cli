@@ -206,3 +206,93 @@ def test_accepts_curve_control_points(runner, cli_app, live_set_factory, tmp_pat
     events = list(read_live_set_xml(out).find("LiveSet").iter("FloatEvent"))
     assert events[1].get("CurveControl1X") == "0.5"
     assert events[1].get("CurveControl2Y") == "1"
+
+
+def test_shape_curved_writes_native_bezier_handles(
+    runner, cli_app, live_set_factory, tmp_path: Path
+) -> None:
+    path = live_set_factory(_spec())
+    out = tmp_path / "shaped_curved.als"
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "automation",
+            "shape",
+            "--path",
+            str(path),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--target",
+            "mixer.volume",
+            "--shape",
+            "exp",
+            "--from",
+            "0.2",
+            "--to",
+            "0.8",
+            "--start",
+            "0",
+            "--length",
+            "4",
+            "--curved",
+        ],
+    )
+
+    assert result.exit_code == 0, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["command"] == "set automation shape"
+    assert payload["result"]["point_count"] == 2
+    events = list(read_live_set_xml(out).find("LiveSet").iter("FloatEvent"))
+    assert len(events) == 3  # default event + 2 curve endpoints
+    assert events[1].get("Time") == "0"
+    assert events[1].get("Value") == "0.2"
+    assert events[1].get("CurveControl1X") == "0.75"
+    assert events[1].get("CurveControl1Y") == "0"
+    assert events[1].get("CurveControl2X") == "1"
+    assert events[1].get("CurveControl2Y") == "0.25"
+    assert events[2].get("Time") == "4"
+    assert events[2].get("Value") == "0.8"
+
+
+def test_shape_curved_rejects_lfo_shapes(
+    runner, cli_app, live_set_factory, tmp_path: Path
+) -> None:
+    path = live_set_factory(_spec())
+    out = tmp_path / "lfo_curved.als"
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "automation",
+            "shape",
+            "--path",
+            str(path),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--target",
+            "mixer.volume",
+            "--shape",
+            "lfo-sine",
+            "--from",
+            "0.2",
+            "--to",
+            "0.8",
+            "--curved",
+        ],
+    )
+
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "INVALID_ARGUMENT"
+    assert not out.exists()

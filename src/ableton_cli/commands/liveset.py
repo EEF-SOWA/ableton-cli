@@ -11,7 +11,7 @@ from typing import Annotated, Any
 
 import typer
 
-from ..envelope_shapes import generate_shape_points
+from ..envelope_shapes import generate_curved_shape_points, generate_shape_points
 from ..errors import read_only_violation
 from ..liveset.diff import diff_live_sets
 from ..liveset.document import load_live_set
@@ -169,15 +169,24 @@ def _run_automation_shape(
         raise read_only_violation("set automation shape")
     shape = str(shape_spec["shape"])
     try:
-        points = generate_shape_points(
-            shape,
-            from_value=float(shape_spec["from_value"]),
-            to_value=float(shape_spec["to_value"]),
-            start=float(shape_spec["start"]),
-            length=float(shape_spec["length"]),
-            resolution=int(shape_spec["resolution"]),
-            rate=float(shape_spec["rate"]),
-        )
+        if shape_spec.get("curved"):
+            points = generate_curved_shape_points(
+                shape,
+                from_value=float(shape_spec["from_value"]),
+                to_value=float(shape_spec["to_value"]),
+                start=float(shape_spec["start"]),
+                length=float(shape_spec["length"]),
+            )
+        else:
+            points = generate_shape_points(
+                shape,
+                from_value=float(shape_spec["from_value"]),
+                to_value=float(shape_spec["to_value"]),
+                start=float(shape_spec["start"]),
+                length=float(shape_spec["length"]),
+                resolution=int(shape_spec["resolution"]),
+                rate=float(shape_spec["rate"]),
+            )
     except ValueError as exc:
         raise invalid_argument(
             message=str(exc),
@@ -203,6 +212,10 @@ def set_automation_shape(
     length: Annotated[float, typer.Option("--length", help="Duration in beats")] = 4.0,
     resolution: Annotated[int, typer.Option("--resolution", help="Breakpoint count")] = 16,
     rate: Annotated[float, typer.Option("--rate", help="Cycles over length for LFO shapes")] = 1.0,
+    curved: Annotated[
+        bool,
+        typer.Option("--curved", help="Emit native Live 12 Bezier curve handles (2 breakpoints)"),
+    ] = False,
     track_index: Annotated[int | None, typer.Option("--track-index", min=0)] = None,
     track_name: Annotated[str | None, typer.Option("--track-name")] = None,
     return_track_index: Annotated[int | None, typer.Option("--return-track-index", min=0)] = None,
@@ -226,6 +239,7 @@ def set_automation_shape(
                 "length": length,
                 "resolution": resolution,
                 "rate": rate,
+                "curved": curved,
             },
         ),
     )

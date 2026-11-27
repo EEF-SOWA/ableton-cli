@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ableton_cli.envelope_shapes import generate_shape_points
+from ableton_cli.envelope_shapes import generate_curved_shape_points, generate_shape_points
 
 
 def test_ramp_endpoints_are_exact() -> None:
@@ -132,4 +132,48 @@ def test_rejects_unknown_shape() -> None:
     with pytest.raises(ValueError):
         generate_shape_points(
             "triangle", from_value=0.0, to_value=1.0, start=0.0, length=4.0, resolution=4
+        )
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected_handles"),
+    [
+        ("ramp", (0.5, 0.5, 0.5, 0.5)),
+        ("exp", (0.75, 0.0, 1.0, 0.25)),
+        ("scurve", (0.5, 0.0, 0.5, 1.0)),
+    ],
+)
+def test_generate_curved_shape_points_handles(
+    shape: str, expected_handles: tuple[float, float, float, float]
+) -> None:
+    points = generate_curved_shape_points(
+        shape, from_value=0.2, to_value=0.8, start=1.5, length=4.0
+    )
+
+    assert len(points) == 2
+    c1x, c1y, c2x, c2y = expected_handles
+    assert points[0] == {
+        "time": 1.5,
+        "value": 0.2,
+        "curve_control_1_x": c1x,
+        "curve_control_1_y": c1y,
+        "curve_control_2_x": c2x,
+        "curve_control_2_y": c2y,
+    }
+    assert points[1] == {"time": 5.5, "value": 0.8}
+
+
+@pytest.mark.parametrize("unsupported_shape", ["lfo-sine", "lfo-square", "triangle"])
+def test_generate_curved_shape_points_rejects_unsupported_shape(unsupported_shape: str) -> None:
+    with pytest.raises(ValueError):
+        generate_curved_shape_points(
+            unsupported_shape, from_value=0.0, to_value=1.0, start=0.0, length=4.0
+        )
+
+
+@pytest.mark.parametrize("bad_length", [0.0, -2.0])
+def test_generate_curved_shape_points_rejects_non_positive_length(bad_length: float) -> None:
+    with pytest.raises(ValueError):
+        generate_curved_shape_points(
+            "ramp", from_value=0.0, to_value=1.0, start=0.0, length=bad_length
         )

@@ -551,11 +551,11 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         action="find_effect_devices",
         command=(
             "ableton-cli --output json effect find [--track <track>] [--type <eq"
-            "8|limiter|compressor|auto_filter|reverb|utility>]"
+            "8|limiter|compressor|auto_filter|reverb|utility|roar|hybrid_reverb|shifter>]"
         ),
         capability=(
             "Find supported effect devices (EQ Eight, Limiter, Compressor, Auto Filter,"
-            " Reverb, Utility)."
+            " Reverb, Utility, Roar, Hybrid Reverb, Shifter)."
         ),
     ),
     StableActionMapping(
@@ -585,7 +585,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         action="list_standard_effect_keys",
         command=(
             "ableton-cli --output json effect <eq8|limiter|compressor|auto-filte"
-            "r|reverb|utility> keys"
+            "r|reverb|utility|roar|hybrid-reverb|shifter> keys"
         ),
         capability="List stable wrapper keys for a standard effect type.",
     ),
@@ -593,8 +593,8 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         action="set_standard_effect_parameter_safe",
         command=(
             "ableton-cli --output json effect <eq8|limiter|compressor|auto-filte"
-            "r|reverb|utility> set <value> --track-index <track> --device-index <device> "
-            "--parameter-key <key>"
+            "r|reverb|utility|roar|hybrid-reverb|shifter> set <value> --track-index <track> "
+            "--device-index <device> --parameter-key <key>"
         ),
         capability="Safely set a standard effect key resolved to native parameter index.",
     ),
@@ -602,7 +602,8 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         action="observe_standard_effect_state",
         command=(
             "ableton-cli --output json effect <eq8|limiter|compressor|auto-filte"
-            "r|reverb|utility> observe --track-index <track> --device-index <device>"
+            "r|reverb|utility|roar|hybrid-reverb|shifter> observe --track-index <track> "
+            "--device-index <device>"
         ),
         capability="Capture one-shot wrapper state snapshot keyed by stable effect keys.",
     ),

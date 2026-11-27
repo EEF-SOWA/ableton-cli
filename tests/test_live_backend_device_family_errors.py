@@ -41,7 +41,8 @@ def _error(call) -> tuple[str, str | None]:  # noqa: ANN001
         (
             "effect",
             "Device is not a supported effect "
-            "(supported: eq8, limiter, compressor, auto_filter, reverb, utility)",
+            "(supported: eq8, limiter, compressor, auto_filter, reverb, utility, "
+            "roar, hybrid_reverb, shifter)",
             "Choose one of the supported audio effects.",
         ),
     ),

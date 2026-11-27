@@ -303,6 +303,7 @@ ableton-cli set lint --path ./Song\ Project/Song.als
 ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
+ableton-cli set plugins list --format vst3
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-sends.als --track-name Keys --target send.0 --points-json '[{"time":0,"value":0.1},{"time":32,"value":0.6}]'
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-tempo.als --main --target mixer.tempo --points-json '[{"time":0,"value":120},{"time":128,"value":132}]'
 ableton-cli set automation shape --path ./Song\ Project/Song.als --out ./Song\ Project/Song-curve.als --main --target mixer.tempo --shape scurve --from 120 --to 132 --start 0 --length 32 --resolution 8
@@ -653,6 +654,15 @@ ableton-cli effect reverb observe 0 0
 ableton-cli effect utility keys
 ableton-cli effect utility set 0 0 width 0.75
 ableton-cli effect utility observe 0 0
+ableton-cli effect roar keys
+ableton-cli effect roar set 0.5 --track-index 0 --device-index 0 --parameter-key drive
+ableton-cli effect roar observe --track-index 0 --device-index 0
+ableton-cli effect hybrid-reverb keys
+ableton-cli effect hybrid-reverb set 0.4 --track-index 0 --device-index 0 --parameter-key decay
+ableton-cli effect hybrid-reverb observe --track-index 0 --device-index 0
+ableton-cli effect shifter keys
+ableton-cli effect shifter set 0.5 --track-index 0 --device-index 0 --parameter-key dry_wet
+ableton-cli effect shifter observe --track-index 0 --device-index 0
 ```
 
 ### Config / Completion
@@ -880,13 +890,13 @@ ableton-cli --output json ping
 - `list_standard_synth_keys` -> `ableton-cli --output json synth <wavetable|drift|meld> keys`
 - `set_standard_synth_parameter_safe` -> `ableton-cli --output json synth <wavetable|drift|meld> set <value> --track-index <track> --device-index <device> --parameter-key <key>`
 - `observe_standard_synth_state` -> `ableton-cli --output json synth <wavetable|drift|meld> observe --track-index <track> --device-index <device>`
-- `find_effect_devices` -> `ableton-cli --output json effect find [--track <track>] [--type <eq8|limiter|compressor|auto_filter|reverb|utility>]`
+- `find_effect_devices` -> `ableton-cli --output json effect find [--track <track>] [--type <eq8|limiter|compressor|auto_filter|reverb|utility|roar|hybrid_reverb|shifter>]`
 - `list_effect_parameters` -> `ableton-cli --output json effect parameters list --track-index <track> --device-index <device>`
 - `set_effect_parameter_safe` -> `ableton-cli --output json effect parameter set <value> --track-index <track> --device-index <device> --parameter-index <parameter>`
 - `observe_effect_parameters` -> `ableton-cli --output json effect observe --track-index <track> --device-index <device>`
-- `list_standard_effect_keys` -> `ableton-cli --output json effect <eq8|limiter|compressor|auto-filter|reverb|utility> keys`
-- `set_standard_effect_parameter_safe` -> `ableton-cli --output json effect <eq8|limiter|compressor|auto-filter|reverb|utility> set <value> --track-index <track> --device-index <device> --parameter-key <key>`
-- `observe_standard_effect_state` -> `ableton-cli --output json effect <eq8|limiter|compressor|auto-filter|reverb|utility> observe --track-index <track> --device-index <device>`
+- `list_standard_effect_keys` -> `ableton-cli --output json effect <eq8|limiter|compressor|auto-filter|reverb|utility|roar|hybrid-reverb|shifter> keys`
+- `set_standard_effect_parameter_safe` -> `ableton-cli --output json effect <eq8|limiter|compressor|auto-filter|reverb|utility|roar|hybrid-reverb|shifter> set <value> --track-index <track> --device-index <device> --parameter-key <key>`
+- `observe_standard_effect_state` -> `ableton-cli --output json effect <eq8|limiter|compressor|auto-filter|reverb|utility|roar|hybrid-reverb|shifter> observe --track-index <track> --device-index <device>`
 - `remix_mastering_plan` -> `ableton-cli --output json remix mastering plan --project <remix_project.json>`
 - `remix_mastering_qa` -> `ableton-cli --output json remix mastering qa --project <remix_project.json> --render <wav>`
 - `inspect_live_set` -> `ableton-cli --output json set inspect --path <set.als>`
