@@ -21,6 +21,7 @@ from ..liveset.ops.automation import AutomationScope, write_automation
 from ..liveset.ops.groups import create_group
 from ..liveset.ops.locators import replace_locators
 from ..liveset.ops.tempo import write_tempo
+from ..liveset.plugins_db import list_scanned_plugins
 from ..liveset.save import require_new_output, save_live_set
 from ..runtime import execute_command, get_runtime
 from ._validation import invalid_argument, parse_envelope_points_json
@@ -30,10 +31,12 @@ automation_app = typer.Typer(help="Arrangement automation lanes", no_args_is_hel
 locators_app = typer.Typer(help="Arrangement locators", no_args_is_help=True)
 group_app = typer.Typer(help="Track group commands", no_args_is_help=True)
 tempo_app = typer.Typer(help="Tempo commands", no_args_is_help=True)
+plugins_app = typer.Typer(help="Offline Live plug-in database", no_args_is_help=True)
 set_app.add_typer(automation_app, name="automation")
 set_app.add_typer(locators_app, name="locators")
 set_app.add_typer(group_app, name="group")
 set_app.add_typer(tempo_app, name="tempo")
+set_app.add_typer(plugins_app, name="plugins")
 
 SetPathOption = Annotated[Path, typer.Option("--path", help="Live Set (.als) path")]
 
@@ -321,6 +324,37 @@ def set_tempo_set(
         command=command,
         args={"path": str(path), "out": str(out), "bpm": bpm},
         action=_run,
+    )
+
+
+@plugins_app.command("list")
+def set_plugins_list(
+    ctx: typer.Context,
+    db: Annotated[
+        Path | None, typer.Option("--db", help="Explicit Live-plugins-*.db path")
+    ] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="Filter format: all | vst2 | vst3 | au")
+    ] = "all",
+    query: Annotated[
+        str | None, typer.Option("--query", help="Case-insensitive substring filter")
+    ] = None,
+    include_disabled: Annotated[
+        bool, typer.Option("--include-disabled", help="Include disabled plug-ins")
+    ] = False,
+) -> None:
+    execute_command(
+        ctx,
+        command="set plugins list",
+        args={
+            "db": str(db) if db is not None else None,
+            "format": fmt,
+            "query": query,
+            "include_disabled": include_disabled,
+        },
+        action=lambda: list_scanned_plugins(
+            db, fmt=fmt, query=query, include_disabled=include_disabled
+        ),
     )
 
 

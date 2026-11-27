@@ -358,6 +358,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("set inspect", None, _READ),
     _d("set lint", None, _READ),
     _d("set locators replace", None, _WRITE),
+    _d("set plugins list", None, _READ),
     _d("set tempo set", None, _WRITE),
     _d("shortcuts", None, _READ),
     _d("song build", None, _WRITE),
