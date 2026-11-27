@@ -110,7 +110,11 @@ def set_automation_write(
         ),
     ],
     points_json: Annotated[
-        str, typer.Option("--points-json", help='JSON array of {"time","value"} breakpoints')
+        str,
+        typer.Option(
+            "--points-json",
+            help='JSON array of {"time","value"} breakpoints (optional curve_control_1_x/y, 2_x/y)',
+        ),
     ],
     track_index: Annotated[
         int | None, typer.Option("--track-index", min=0, help="Regular track index")
@@ -127,7 +131,7 @@ def set_automation_write(
         if get_runtime(ctx).read_only:
             raise read_only_violation(command)
         scope = _automation_scope(track_index, track_name, return_track_index, main)
-        points = parse_envelope_points_json(points_json)
+        points = parse_envelope_points_json(points_json, allow_curve=True)
         require_new_output(path, out)
         document = load_live_set(path)
         summary = write_automation(document, scope, target, points)

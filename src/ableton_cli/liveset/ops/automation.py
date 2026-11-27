@@ -228,16 +228,32 @@ def _replace_lane(envelopes: ET.Element, target_id: str) -> int:
     return replaced
 
 
+_CURVE_ATTRS = (
+    ("curve_control_1_x", "CurveControl1X"),
+    ("curve_control_1_y", "CurveControl1Y"),
+    ("curve_control_2_x", "CurveControl2X"),
+    ("curve_control_2_y", "CurveControl2Y"),
+)
+
+
 def _append_lane(envelopes: ET.Element, target_id: str, points: list[dict[str, float]]) -> None:
     next_id = max((int(envelope.get("Id", "0")) for envelope in envelopes), default=-1) + 1
     envelope = ET.SubElement(envelopes, "AutomationEnvelope", Id=str(next_id))
     ET.SubElement(ET.SubElement(envelope, "EnvelopeTarget"), "PointeeId", Value=target_id)
     events = ET.SubElement(ET.SubElement(envelope, "Automation"), "Events")
-    timeline = [(DEFAULT_EVENT_TIME, points[0]["value"])] + [
-        (_format(point["time"]), point["value"]) for point in points
-    ]
-    for event_id, (time, value) in enumerate(timeline):
-        ET.SubElement(events, "FloatEvent", Id=str(event_id), Time=time, Value=_format(value))
+    ET.SubElement(
+        events, "FloatEvent", Id="0", Time=DEFAULT_EVENT_TIME, Value=_format(points[0]["value"])
+    )
+    for event_id, point in enumerate(points, start=1):
+        attrs = {
+            "Id": str(event_id),
+            "Time": _format(point["time"]),
+            "Value": _format(point["value"]),
+        }
+        for key, attr in _CURVE_ATTRS:
+            if key in point:
+                attrs[attr] = _format(point[key])
+        ET.SubElement(events, "FloatEvent", **attrs)
 
 
 def write_automation(

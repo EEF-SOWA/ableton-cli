@@ -188,3 +188,21 @@ def test_declares_a_write_contract() -> None:
         "point_count",
         "replaced_point_count",
     ]
+
+
+def test_accepts_curve_control_points(runner, cli_app, live_set_factory, tmp_path: Path) -> None:
+    out = tmp_path / "curved.als"
+    args = _base_args(live_set_factory(_spec()), out)
+    args[-1] = (
+        '[{"time": 0.0, "value": 0.2, "curve_control_1_x": 0.5, '
+        '"curve_control_1_y": 0.0, "curve_control_2_x": 0.5, "curve_control_2_y": 1.0}, '
+        '{"time": 4.0, "value": 0.8}]'
+    )
+
+    result, payload = _write(runner, cli_app, *args)
+
+    assert result.exit_code == 0, result.stdout
+    assert payload["result"]["point_count"] == 2
+    events = list(read_live_set_xml(out).find("LiveSet").iter("FloatEvent"))
+    assert events[1].get("CurveControl1X") == "0.5"
+    assert events[1].get("CurveControl2Y") == "1"

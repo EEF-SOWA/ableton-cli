@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -508,7 +509,17 @@ def require_mutually_exclusive_note_sources(
         )
 
 
-def parse_envelope_points_json(points_json: str) -> list[dict[str, float]]:
+_CURVE_KEYS = (
+    "curve_control_1_x",
+    "curve_control_1_y",
+    "curve_control_2_x",
+    "curve_control_2_y",
+)
+
+
+def parse_envelope_points_json(
+    points_json: str, *, allow_curve: bool = False
+) -> list[dict[str, float]]:
     try:
         payload = json.loads(points_json)
     except json.JSONDecodeError as exc:
@@ -523,18 +534,35 @@ def parse_envelope_points_json(points_json: str) -> list[dict[str, float]]:
             hint="Pass a JSON array of {time, value} objects.",
         )
 
+    allowed = {"time", "value"} | (set(_CURVE_KEYS) if allow_curve else set())
     parsed: list[dict[str, float]] = []
     for index, item in enumerate(payload):
-        if not isinstance(item, dict) or set(item.keys()) != {"time", "value"}:
+        if not isinstance(item, dict) or not {"time", "value"} <= set(item.keys()):
             raise invalid_argument(
-                message=f"points[{index}] must be an object with exactly 'time' and 'value'",
+                message=f"points[{index}] must be an object with 'time' and 'value'",
                 hint='Each point must be {"time": <number>, "value": <number>}.',
             )
-        try:
-            parsed.append({"time": float(item["time"]), "value": float(item["value"])})
-        except (TypeError, ValueError) as exc:
+        extra = set(item.keys()) - allowed
+        if extra:
             raise invalid_argument(
-                message=f"points[{index}] time/value must be numbers",
-                hint="Use numeric time and value fields.",
-            ) from exc
+                message=f"points[{index}] has unexpected keys: {', '.join(sorted(extra))}",
+                hint="Pass only 'time', 'value'"
+                + (" and optional curve_control_* keys." if allow_curve else "."),
+            )
+        point: dict[str, float] = {}
+        for key in ("time", "value", *(k for k in _CURVE_KEYS if k in item)):
+            raw = item[key]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise invalid_argument(
+                    message=f"points[{index}] {key} must be a number",
+                    hint="Use numeric fields.",
+                )
+            value = float(raw)
+            if not math.isfinite(value):
+                raise invalid_argument(
+                    message=f"points[{index}] {key} must be finite",
+                    hint="Use finite numeric fields.",
+                )
+            point[key] = value
+        parsed.append(point)
     return parsed

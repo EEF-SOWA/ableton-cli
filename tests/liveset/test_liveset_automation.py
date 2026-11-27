@@ -103,6 +103,31 @@ def test_replaces_existing_lane_and_keeps_other_envelopes(live_set_factory) -> N
     assert summary["replaced_point_count"] == 1
 
 
+def test_writes_bezier_curve_control_attributes_on_float_events(live_set_factory) -> None:
+    document = load_live_set(live_set_factory(_spec()))
+    curved = [
+        {
+            "time": 0.0,
+            "value": 0.2,
+            "curve_control_1_x": 0.5,
+            "curve_control_1_y": 0.0,
+            "curve_control_2_x": 0.5,
+            "curve_control_2_y": 1.0,
+        },
+        {"time": 8.0, "value": 0.9},
+    ]
+
+    write_automation(document, AutomationScope("track", index=0), "mixer.volume", curved)
+
+    events = list(_envelopes(_track(document))[0].find("Automation/Events"))
+    assert events[1].get("CurveControl1X") == "0.5"
+    assert events[1].get("CurveControl1Y") == "0"
+    assert events[1].get("CurveControl2X") == "0.5"
+    assert events[1].get("CurveControl2Y") == "1"
+    assert events[2].get("CurveControl1X") is None
+    assert check_integrity(document) == []
+
+
 @pytest.mark.parametrize(
     ("scope", "target", "value", "path", "owner"),
     [
