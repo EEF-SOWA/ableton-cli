@@ -202,6 +202,8 @@ PROPS: dict[str, dict[str, Prop]] = {
                 "selected_chain",
                 "detail_clip",
                 "highlighted_clip_slot",
+                "mod_mapping_device",
+                "mod_mapping_parameter",
             )
         },
     },
@@ -584,6 +586,7 @@ METHODS: dict[str, dict[str, Method]] = {
         "trigger_session_record": _NO_ARGS,
         "force_link_beat_time": _NO_ARGS,
         "scrub_by": Method((_BEATS,)),
+        "sync_parameter_changes": _NO_ARGS,
         "move_devices_on_track_to_new_drum_rack_pad": Method((_INDEX,), conversion=True),
     },
     "track": {
@@ -639,7 +642,10 @@ METHODS: dict[str, dict[str, Method]] = {
         "beat_to_sample_time": Method((_TIME,), read_only=True),
         "seconds_to_sample_time": Method((_TIME,), read_only=True),
     },
-    "chain": {"duplicate_device": Method((_INDEX,))},
+    "chain": {
+        "duplicate_device": Method((_INDEX,)),
+        "insert_device": Method((_STR, Prop("int", -1, None)), optional=1),
+    },
     "drum_pad": {
         "delete_all_chains": _NO_ARGS,
         "create_midi_track_from_drum_pad": _CONVERSION,
@@ -716,12 +722,14 @@ METHODS: dict[str, dict[str, Method]] = {
     "envelope": {
         "value_at_time": Method((_TIME,), read_only=True),
         "events_in_range": Method((_TIME, _TIME), read_only=True),
+        "create_event": Method((_TIME, Prop("float"))),
         "insert_step": Method((_TIME, Prop("float", 0.0, None), Prop("float"))),
         "delete_events_in_range": Method((_TIME, _TIME)),
     },
     "browser": {
         "preview_item": Method((Prop("browser_item"),)),
         "stop_preview": _NO_ARGS,
+        "full_refresh": _NO_ARGS,
         "relation_to_hotswap_target": Method((Prop("browser_item"),), read_only=True),
     },
     "cue_point": {"jump": _NO_ARGS},

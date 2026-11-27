@@ -525,3 +525,48 @@ def test_lom_notes_by_id_and_browser_preview(live) -> None:  # noqa: ANN001
     with pytest.raises(CommandError) as unknown:
         backend.lom_call({"kind": "browser"}, "preview_item", ["query:Synths#Nope"])
     assert "browser search" in unknown.value.hint
+
+
+def test_lom_live12_4_6_extended_members(live) -> None:  # noqa: ANN001
+    backend, surface, track = live
+    song = surface.song()
+    synced: list[bool] = []
+    song.sync_parameter_changes = lambda: synced.append(True)
+    song.view = NS(
+        mod_mapping_device=NS(name="LFO"),
+        mod_mapping_parameter=NS(name="Cutoff"),
+    )
+    song_vals = backend.lom_get({"kind": "song"})["values"]
+    assert song_vals["mod_mapping_device"] == {"class": "SimpleNamespace", "name": "LFO"}
+    assert song_vals["mod_mapping_parameter"] == {"class": "SimpleNamespace", "name": "Cutoff"}
+    backend.lom_call({"kind": "song"}, "sync_parameter_changes", [])
+    assert synced == [True]
+
+    inserted: list[tuple] = []
+    chain = track.devices[0].chains[0]
+    chain.insert_device = lambda *args: inserted.append(args)
+    backend.lom_call(
+        {"kind": "chain", "track": 2, "device": 0, "chain": 0}, "insert_device", ["EQ Eight"]
+    )
+    backend.lom_call(
+        {"kind": "chain", "track": 2, "device": 0, "chain": 0}, "insert_device", ["Compressor", 0]
+    )
+    assert inserted == [("EQ Eight",), ("Compressor", 0)]
+
+    created: list[tuple] = []
+    param = NS(name="Cutoff")
+    track.devices[0].parameters = [param]
+    track.clip_slots[0].clip.automation_envelope = lambda _p: NS(
+        create_event=lambda *args: created.append(args)
+    )
+    backend.lom_call(
+        {"kind": "envelope", "track": 2, "clip": 0, "device": 0, "parameter": 0},
+        "create_event",
+        [1.5, 0.75],
+    )
+    assert created == [(1.5, 0.75)]
+
+    refreshed: list[bool] = []
+    surface.application().browser = NS(full_refresh=lambda: refreshed.append(True))
+    backend.lom_call({"kind": "browser"}, "full_refresh", [])
+    assert refreshed == [True]
