@@ -1,18 +1,29 @@
 """Write the manual tempo of a Live Set.
 
-Only ``Manual`` is written. A set whose tempo is automated keeps playing the
-envelope, so writing the manual value there would be a silent no-op; the
-operation refuses instead and points at the automation command.
+``Manual`` and the tempo envelope's initial event are written; Live plays the
+event, so writing only ``Manual`` would be a silent no-op. A set whose tempo is
+automated (more than the initial event) is refused, pointing at the
+automation command.
+
+With ``keep_seconds`` every arrangement clip, locator and automation event is
+moved so it stays at the same time in seconds around an anchor beat.
 """
 
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from typing import Any
 
 from ...errors import AppError, ErrorCode, ExitCode
 from ..document import LiveSetDocument
-from ..model import envelope_events_by_target, parse_number, require, require_value
+from ..model import (
+    envelope_events_by_target,
+    parse_number,
+    require,
+    require_value,
+    track_name,
+)
 
 #: Live's tempo range; the Remote Script validates the same bounds.
 MIN_BPM = 20.0
@@ -30,8 +41,15 @@ def _invalid(message: str, hint: str) -> AppError:
     )
 
 
-def write_tempo(document: LiveSetDocument, bpm: float) -> dict[str, Any]:
-    """Set the set's manual tempo and report the previous effective value."""
+def write_tempo(
+    document: LiveSetDocument,
+    bpm: float,
+    *,
+    keep_seconds: bool = False,
+    anchor_beat: float = 0.0,
+    anchor_to: float | None = None,
+) -> dict[str, Any]:
+    """Set the set's tempo and report the previous effective value."""
     if not MIN_BPM <= bpm <= MAX_BPM:
         raise _invalid(
             f"bpm must be in [{MIN_BPM:g}, {MAX_BPM:g}], got {bpm:g}",
@@ -51,8 +69,14 @@ def write_tempo(document: LiveSetDocument, bpm: float) -> dict[str, Any]:
     previous = _effective_tempo(document, events, manual)
     manual_element = parameter.find("Manual")
     assert manual_element is not None  # require_value already asserted this
+    summary: dict[str, Any] = {"tempo": bpm, "previous_tempo": previous, "tempo_automated": False}
+    if keep_seconds:
+        target = anchor_beat if anchor_to is None else anchor_to
+        summary.update(_retime_arrangement(document, previous, bpm, anchor_beat, target))
     manual_element.set("Value", _format_bpm(bpm))
-    return {"tempo": bpm, "previous_tempo": previous, "tempo_automated": False}
+    for event in events:
+        event.set("Value", _format_bpm(bpm))
+    return summary
 
 
 def _effective_tempo(document: LiveSetDocument, events: list[ET.Element], manual: str) -> float:
@@ -70,8 +94,96 @@ def _tempo_events(document: LiveSetDocument, parameter: ET.Element) -> list[ET.E
 
 
 def _is_automated(events: list[ET.Element]) -> bool:
-    defaults = [event for event in events if float(event.get("Time", "0")) < 0]
-    return len(events) > len(defaults)
+    # Only the initial event is a plain default; any other event is real automation.
+    return len(events) > 1
+
+
+_CLIP_LANES = (
+    "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip",
+    "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events/MidiClip",
+    "TakeLanes/TakeLanes/TakeLane/ClipAutomation/Events/*",
+)
+
+
+def _retime_arrangement(
+    document: LiveSetDocument,
+    old_bpm: float,
+    new_bpm: float,
+    anchor_beat: float,
+    anchor_to: float,
+) -> dict[str, Any]:
+    """Move arrangement clips, locators and automation so they keep their time in seconds."""
+
+    def move(old: float) -> float:
+        return anchor_to + (old - anchor_beat) * new_bpm / old_bpm
+
+    # (element, attribute, old beat): computed in full first so a refusal writes nothing.
+    edits: list[tuple[ET.Element, str, float]] = []
+    counts = {"audio_clips": 0, "midi_clips": 0, "locators": 0, "automation_events": 0}
+    warped: list[dict[str, str]] = []
+    for track in document.live_set.findall("Tracks/*"):
+        for lane in _CLIP_LANES:
+            for clip in track.findall(lane):
+                where = f"{track.tag}/{clip.tag}"
+                edits.append((clip, "Time", _beat(document, clip.get("Time", ""), where)))
+                for tag in ("CurrentStart", "CurrentEnd"):
+                    element = require(document, clip, tag, where=where)
+                    raw = require_value(document, clip, tag, where=where)
+                    edits.append((element, "Value", _beat(document, raw, f"{where}/{tag}")))
+                if clip.tag == "MidiClip":
+                    counts["midi_clips"] += 1
+                    continue
+                counts["audio_clips"] += 1
+                if require_value(document, clip, "IsWarped", where=where) == "true":
+                    name = require_value(document, clip, "Name", where=where)
+                    warped.append({"track": track_name(document, track), "clip": name})
+    for locator in document.live_set.findall("Locators/Locators/Locator"):
+        element = require(document, locator, "Time", where="Locator")
+        raw = require_value(document, locator, "Time", where="Locator")
+        edits.append((element, "Value", _beat(document, raw, "Locator/Time")))
+        counts["locators"] += 1
+    for events in envelope_events_by_target(document.root).values():
+        for event in events:
+            time = _beat(document, event.get("Time", ""), f"{event.tag}@Time")
+            if time >= 0:  # the initial event (Time -63072000) is not on the timeline
+                edits.append((event, "Time", time))
+                counts["automation_events"] += 1
+    _apply_moves(edits, move)
+    warnings = []
+    if counts["midi_clips"]:
+        warnings.append("MIDI clip notes stay in beats, so they play at the new tempo.")
+    if warped:
+        warnings.append("Warped audio clips follow the new tempo; only their start was moved.")
+    return {
+        "keep_seconds": True,
+        "anchor_beat": anchor_beat,
+        "anchor_to": anchor_to,
+        **{f"moved_{key}": value for key, value in counts.items()},
+        "warped_clips": warped,
+        "warnings": warnings,
+    }
+
+
+def _apply_moves(
+    edits: list[tuple[ET.Element, str, float]], move: Callable[[float], float]
+) -> None:
+    moved = [(element, attribute, move(old)) for element, attribute, old in edits]
+    negative = [new for _, _, new in moved if new < 0]
+    if negative:
+        raise _invalid(
+            f"{len(negative)} times would land before beat 0 (lowest {min(negative):g})",
+            "Raise --anchor-to, or lower --anchor-beat, so everything stays at or after beat 0.",
+        )
+    for element, attribute, new in moved:
+        element.set(attribute, _format_beat(new))
+
+
+def _beat(document: LiveSetDocument, raw: str, where: str) -> float:
+    return parse_number(document, raw, element=where, kind=float)
+
+
+def _format_beat(beat: float) -> str:
+    return str(int(beat)) if beat.is_integer() else repr(beat)
 
 
 def _format_bpm(bpm: float) -> str:

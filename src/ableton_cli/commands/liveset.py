@@ -321,22 +321,55 @@ def set_tempo_set(
     path: SetPathOption,
     out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
     bpm: Annotated[float, typer.Option("--bpm", help="Manual tempo in BPM (20-999)")],
+    keep_seconds: Annotated[
+        bool,
+        typer.Option(
+            "--keep-seconds",
+            help="Move arrangement clips, locators and automation to keep their time in seconds",
+        ),
+    ] = False,
+    anchor_beat: Annotated[
+        float | None,
+        typer.Option("--anchor-beat", help="Old beat that stays the reference (default 0)"),
+    ] = None,
+    anchor_to: Annotated[
+        float | None,
+        typer.Option("--anchor-to", help="Beat the anchor moves to (default: --anchor-beat)"),
+    ] = None,
 ) -> None:
     command = "set tempo set"
 
     def _run() -> dict[str, Any]:
         if get_runtime(ctx).read_only:
             raise read_only_violation(command)
+        if not keep_seconds and (anchor_beat is not None or anchor_to is not None):
+            raise invalid_argument(
+                message="--anchor-beat and --anchor-to need --keep-seconds",
+                hint="Add --keep-seconds, or drop the anchor options.",
+            )
         require_new_output(path, out)
         document = load_live_set(path)
-        summary = write_tempo(document, bpm)
+        summary = write_tempo(
+            document,
+            bpm,
+            keep_seconds=keep_seconds,
+            anchor_beat=anchor_beat or 0.0,
+            anchor_to=anchor_to,
+        )
         save_live_set(document, out)
         return {"path": str(path), "out": str(out), **summary}
 
     execute_command(
         ctx,
         command=command,
-        args={"path": str(path), "out": str(out), "bpm": bpm},
+        args={
+            "path": str(path),
+            "out": str(out),
+            "bpm": bpm,
+            "keep_seconds": keep_seconds,
+            "anchor_beat": anchor_beat,
+            "anchor_to": anchor_to,
+        },
         action=_run,
     )
 
@@ -344,9 +377,7 @@ def set_tempo_set(
 @plugins_app.command("list")
 def set_plugins_list(
     ctx: typer.Context,
-    db: Annotated[
-        Path | None, typer.Option("--db", help="Explicit Live-plugins-*.db path")
-    ] = None,
+    db: Annotated[Path | None, typer.Option("--db", help="Explicit Live-plugins-*.db path")] = None,
     fmt: Annotated[
         str, typer.Option("--format", help="Filter format: all | vst2 | vst3 | au")
     ] = "all",

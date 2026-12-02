@@ -21,5 +21,5 @@
 새로 로드한 플러그인도 `plugin-window toggle` 한 번으로 열린다.
 
 ## 할 일
-- [ ] 단축키 대신 `TrackView.Device[N].TitleBar.PluginEdit` 접근성 요소를 누르는 경로를 검토한다. 디바이스 이름 대신 트랙·디바이스 인덱스 셀렉터를 받을 수 있다.
+- [x] 단축키 대신 `TrackView.Device[N].TitleBar.PluginEdit` 접근성 요소를 누르는 경로를 검토한다. → `plugin-window open --track-index T --device-index D` (실기 검증 전). 디바이스 이름 대신 트랙·디바이스 인덱스 셀렉터를 받을 수 있다.
 - [ ] 경로를 바꾸지 않으면 `docs/computer-use/cli-gaps.md`에 "첫 열기는 렌치 아이콘"을 명시한다.

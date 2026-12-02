@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from ..capture import capture_mix, capture_session, capture_tracks
+from ..capture import capture_direct, capture_mix, capture_session, capture_tracks
 from ..client.events import EventStream
 from ..errors import read_only_violation
 from ..runtime import execute_command, get_client, get_runtime
@@ -216,7 +216,10 @@ def session_capture_tracks(
     ],
     track_indexes: Annotated[
         list[int] | None,
-        typer.Option("--track-index", help="Track index (0-based) to solo and capture; repeatable"),
+        typer.Option(
+            "--track-index",
+            help="Track index (0-based) to solo; repeatable. Records the main output with returns",
+        ),
     ] = None,
     bars: Annotated[float, typer.Option("--bars", help="Number of bars to capture")] = 8.0,
     bypass_main_devices: Annotated[
@@ -227,6 +230,10 @@ def session_capture_tracks(
         ),
     ] = False,
 ) -> None:
+    """Solo each track and record the MAIN output, so returns and main devices are included.
+
+    For one track's own signal without returns, use session capture-direct.
+    """
     tracks = track_indexes or []
 
     def _run() -> dict[str, object]:
@@ -252,6 +259,49 @@ def session_capture_tracks(
             "start": start,
             "bypass_main_devices": bypass_main_devices,
         },
+        action=_run,
+    )
+
+
+@session_app.command("capture-direct")
+def session_capture_direct(
+    ctx: typer.Context,
+    track_index: Annotated[
+        int, typer.Option("--track-index", help="Source track index (0-based) to record")
+    ],
+    start: Annotated[
+        float,
+        typer.Option(
+            "--start",
+            help="Beat where recording begins; needs one bar of pre-roll (>= one bar)",
+        ),
+    ],
+    bars: Annotated[float, typer.Option("--bars", help="Number of bars to capture")],
+    tap: Annotated[
+        str,
+        typer.Option("--tap", help="Where to take the signal: pre-fx | post-fx | post-mixer"),
+    ] = "post-fx",
+) -> None:
+    """Record one track's own signal (no returns, no main output) via a temporary track."""
+
+    def _run() -> dict[str, object]:
+        if get_runtime(ctx).read_only:
+            # Checked up front: the first client call is a read, and the capture writes.
+            raise read_only_violation("session capture-direct")
+        return capture_direct(
+            get_client(ctx),
+            track=require_track_index(track_index),
+            tap=tap,
+            bars=require_positive_float("bars", bars, hint="Use a positive --bars value."),
+            start=require_non_negative_float(
+                "start", start, hint="Use a non-negative --start value in beats."
+            ),
+        )
+
+    execute_command(
+        ctx,
+        command="session capture-direct",
+        args={"track_index": track_index, "tap": tap, "start": start, "bars": bars},
         action=_run,
     )
 

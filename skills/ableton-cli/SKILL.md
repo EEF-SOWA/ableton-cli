@@ -67,7 +67,10 @@ Captures the screen with the macOS `screencapture` tool and prints the PNG path 
 ```bash
 ableton-cli plugin-window toggle --device Silk
 ableton-cli plugin-window toggle --device Silk --app "Ableton Live 12 Suite"
+ableton-cli plugin-window open --track-index 2 --device-index 1
 ```
+
+`plugin-window open` opens a window Live has not made yet in this session (toggle cannot): it shows Detail View, selects the device, and presses the wrench (`TrackView.Device[N].TitleBar.PluginEdit`) through the accessibility tree. If the button is not reachable it fails and names the manual step: click the wrench in the device title bar.
 
 Opens or closes the plug-in window of the device selected in Live, by sending Live's Command+Option+P shortcut. Select the device in Live first, because the shortcut acts on the selected device. The command brings Live to the front, checks the window list before and after, and fails with a hint if the state did not change. It needs Accessibility permission for the terminal app, and Screen Recording to read window titles.
 
@@ -162,6 +165,7 @@ ableton-cli session events --idle-timeout-ms 5000
 ableton-cli session capture --track-index 0 --slot 0 --bars 8 --start 32 --set-routing
 ableton-cli session capture-tracks --track-index 0 --track-index 3 --start 304 --bars 8 --bypass-main-devices
 ableton-cli session capture-mix --start 4 --bars 8
+ableton-cli session capture-direct --track-index 3 --tap post-fx --start 96 --bars 8
 ableton-cli session stop-all-clips
 ```
 
@@ -283,6 +287,10 @@ Mastering workflow is measurement-first:
   `report add` rejects a report missing a field QA reads.
 - Do not chase LUFS by increasing limiter pressure when true peak is close to ceiling.
 - Treat large spectrum deltas as mix/stem issues before using master EQ compensation.
+- `session capture-tracks` records the MAIN output with each track soloed, so returns
+  (reverb, delay), the main fader and main devices are in each file. For a track's own
+  signal use `session capture-direct --track-index N --tap pre-fx|post-fx|post-mixer`; its
+  `start_beat` is the bar the recording actually began on.
 - To find which track owns a band, run `session capture-tracks` per section (it solos each
   track into a temporary capture track and restores solos, the temporary track, and any
   bypassed main devices even on failure), then pass each `captures[].label` and
@@ -304,6 +312,7 @@ ableton-cli set lint --path ./Song\ Project/Song.als
 ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
+ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-124.als --bpm 124 --keep-seconds --anchor-beat 64
 ableton-cli set plugins list --format vst3
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-sends.als --track-name Keys --target send.0 --points-json '[{"time":0,"value":0.1},{"time":32,"value":0.6}]'
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-tempo.als --main --target mixer.tempo --points-json '[{"time":0,"value":120},{"time":128,"value":132}]'

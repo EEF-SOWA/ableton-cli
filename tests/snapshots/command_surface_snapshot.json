@@ -35905,18 +35905,19 @@
     },
     "plugin-window": {
       "deprecated": false,
-      "help": "Plug-in window commands (Live's Command+Option+P shortcut)",
+      "help": "Plug-in window commands (wrench button and Live's Command+Option+P shortcut)",
       "help_text": [
         "",
         " Usage: plugin-window [OPTIONS] COMMAND [ARGS]...",
         "",
-        " Plug-in window commands (Live's Command+Option+P shortcut)",
+        " Plug-in window commands (wrench button and Live's Command+Option+P shortcut)",
         "",
         "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
         "\u2502 --help          Show this message and exit.                                                      \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
         "\u256d\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
         "\u2502 toggle  Open or close the plug-in window of the device selected in Live.                         \u2502",
+        "\u2502 open    Open a device's plug-in window with its wrench button, also the first time.              \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
       "hidden": false,
@@ -35928,8 +35929,115 @@
       ],
       "short_help": null,
       "subcommands": [
-        "toggle"
+        "toggle",
+        "open"
       ]
+    },
+    "plugin-window open": {
+      "deprecated": false,
+      "help": "Open a device's plug-in window with its wrench button, also the first time.",
+      "help_text": [
+        "",
+        " Usage: open [OPTIONS]",
+        "",
+        " Open a device's plug-in window with its wrench button, also the first time.",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 *  --track-index         INTEGER  Track index (0-based) [required]                               \u2502",
+        "\u2502 *  --device-index        INTEGER  Device index (0-based) in the track chain [required]           \u2502",
+        "\u2502    --app                 TEXT     Live application name to bring to the front                    \u2502",
+        "\u2502                                   [default: Ableton Live 12 Suite]                               \u2502",
+        "\u2502    --help                         Show this message and exit.                                    \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Track index (0-based)",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "track_index",
+          "nargs": 1,
+          "opts": [
+            "--track-index"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "IntParamType",
+            "name": "integer"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Device index (0-based) in the track chain",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "device_index",
+          "nargs": 1,
+          "opts": [
+            "--device-index"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "IntParamType",
+            "name": "integer"
+          }
+        },
+        {
+          "count": false,
+          "default": "Ableton Live 12 Suite",
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Live application name to bring to the front",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "app",
+          "nargs": 1,
+          "opts": [
+            "--app"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        }
+      ],
+      "path": [
+        "plugin-window",
+        "open"
+      ],
+      "short_help": null
     },
     "plugin-window toggle": {
       "deprecated": false,
@@ -41942,7 +42050,10 @@
         "\u2502 snapshot                                                                                         \u2502",
         "\u2502 diff                                                                                             \u2502",
         "\u2502 capture                                                                                          \u2502",
-        "\u2502 capture-tracks                                                                                   \u2502",
+        "\u2502 capture-tracks  Solo each track and record the MAIN output, so returns and main devices are      \u2502",
+        "\u2502                 included.                                                                        \u2502",
+        "\u2502 capture-direct  Record one track's own signal (no returns, no main output) via a temporary       \u2502",
+        "\u2502                 track.                                                                           \u2502",
         "\u2502 capture-mix                                                                                      \u2502",
         "\u2502 watch                                                                                            \u2502",
         "\u2502 events          Stream events pushed by Live instead of polling for diffs.                       \u2502",
@@ -41963,6 +42074,7 @@
         "diff",
         "capture",
         "capture-tracks",
+        "capture-direct",
         "capture-mix",
         "watch",
         "events",
@@ -42156,6 +42268,141 @@
       ],
       "short_help": null
     },
+    "session capture-direct": {
+      "deprecated": false,
+      "help": "Record one track's own signal (no returns, no main output) via a temporary track.",
+      "help_text": [
+        "",
+        " Usage: capture-direct [OPTIONS]",
+        "",
+        " Record one track's own signal (no returns, no main output) via a temporary track.",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 *  --track-index        INTEGER  Source track index (0-based) to record [required]               \u2502",
+        "\u2502 *  --start              FLOAT    Beat where recording begins; needs one bar of pre-roll (>= one  \u2502",
+        "\u2502                                  bar)                                                            \u2502",
+        "\u2502                                  [required]                                                      \u2502",
+        "\u2502 *  --bars               FLOAT    Number of bars to capture [required]                            \u2502",
+        "\u2502    --tap                TEXT     Where to take the signal: pre-fx | post-fx | post-mixer         \u2502",
+        "\u2502                                  [default: post-fx]                                              \u2502",
+        "\u2502    --help                        Show this message and exit.                                     \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Source track index (0-based) to record",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "track_index",
+          "nargs": 1,
+          "opts": [
+            "--track-index"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "IntParamType",
+            "name": "integer"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Beat where recording begins; needs one bar of pre-roll (>= one bar)",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "start",
+          "nargs": 1,
+          "opts": [
+            "--start"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatParamType",
+            "name": "float"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Number of bars to capture",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "bars",
+          "nargs": 1,
+          "opts": [
+            "--bars"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatParamType",
+            "name": "float"
+          }
+        },
+        {
+          "count": false,
+          "default": "post-fx",
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Where to take the signal: pre-fx | post-fx | post-mixer",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "tap",
+          "nargs": 1,
+          "opts": [
+            "--tap"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        }
+      ],
+      "path": [
+        "session",
+        "capture-direct"
+      ],
+      "short_help": null
+    },
     "session capture-mix": {
       "deprecated": false,
       "help": null,
@@ -42264,16 +42511,21 @@
     },
     "session capture-tracks": {
       "deprecated": false,
-      "help": null,
+      "help": "Solo each track and record the MAIN output, so returns and main devices are included.\n\nFor one track's own signal without returns, use session capture-direct.",
       "help_text": [
         "",
         " Usage: capture-tracks [OPTIONS]",
+        "",
+        " Solo each track and record the MAIN output, so returns and main devices are included.",
+        "",
+        " For one track's own signal without returns, use session capture-direct.",
         "",
         "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
         "\u2502 *  --start                      FLOAT    Beat where recording begins; needs one bar of pre-roll  \u2502",
         "\u2502                                          (>= one bar)                                            \u2502",
         "\u2502                                          [required]                                              \u2502",
-        "\u2502    --track-index                INTEGER  Track index (0-based) to solo and capture; repeatable   \u2502",
+        "\u2502    --track-index                INTEGER  Track index (0-based) to solo; repeatable. Records the  \u2502",
+        "\u2502                                          main output with returns                                \u2502",
         "\u2502    --bars                       FLOAT    Number of bars to capture [default: 8.0]                \u2502",
         "\u2502    --bypass-main-devices                 Turn off active main-track devices while capturing,     \u2502",
         "\u2502                                          then restore them                                       \u2502",
@@ -42316,7 +42568,7 @@
           "envvar": null,
           "expose_value": true,
           "flag_value": null,
-          "help": "Track index (0-based) to solo and capture; repeatable",
+          "help": "Track index (0-based) to solo; repeatable. Records the main output with returns",
           "hidden": false,
           "is_flag": false,
           "kind": "option",
@@ -44221,10 +44473,14 @@
         " Usage: set [OPTIONS]",
         "",
         "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-        "\u2502 *  --path        PATH   Live Set (.als) path [required]                                          \u2502",
-        "\u2502 *  --out         PATH   New Live Set (.als) path to write [required]                             \u2502",
-        "\u2502 *  --bpm         FLOAT  Manual tempo in BPM (20-999) [required]                                  \u2502",
-        "\u2502    --help               Show this message and exit.                                              \u2502",
+        "\u2502 *  --path                PATH   Live Set (.als) path [required]                                  \u2502",
+        "\u2502 *  --out                 PATH   New Live Set (.als) path to write [required]                     \u2502",
+        "\u2502 *  --bpm                 FLOAT  Manual tempo in BPM (20-999) [required]                          \u2502",
+        "\u2502    --keep-seconds               Move arrangement clips, locators and automation to keep their    \u2502",
+        "\u2502                                 time in seconds                                                  \u2502",
+        "\u2502    --anchor-beat         FLOAT  Old beat that stays the reference (default 0)                    \u2502",
+        "\u2502    --anchor-to           FLOAT  Beat the anchor moves to (default: --anchor-beat)                \u2502",
+        "\u2502    --help                       Show this message and exit.                                      \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
       "hidden": false,
@@ -44302,6 +44558,84 @@
           ],
           "prompt": null,
           "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatParamType",
+            "name": "float"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Move arrangement clips, locators and automation to keep their time in seconds",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "keep_seconds",
+          "nargs": 1,
+          "opts": [
+            "--keep-seconds"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Old beat that stays the reference (default 0)",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "anchor_beat",
+          "nargs": 1,
+          "opts": [
+            "--anchor-beat"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatParamType",
+            "name": "float"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Beat the anchor moves to (default: --anchor-beat)",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "anchor_to",
+          "nargs": 1,
+          "opts": [
+            "--anchor-to"
+          ],
+          "prompt": null,
+          "required": false,
           "secondary_opts": [],
           "show_default": true,
           "type": {
@@ -53126,7 +53460,8 @@
       "\u2502 synth                  Synth control commands                                                    \u2502",
       "\u2502 effect                 Effect control commands                                                   \u2502",
       "\u2502 plugins                Plugin management commands                                                \u2502",
-      "\u2502 plugin-window          Plug-in window commands (Live's Command+Option+P shortcut)                \u2502",
+      "\u2502 plugin-window          Plug-in window commands (wrench button and Live's Command+Option+P        \u2502",
+      "\u2502                        shortcut)                                                                 \u2502",
       "\u2502 live-dialog            Live blocking-dialog commands                                             \u2502",
       "\u2502 live-menu              Group, freeze, bounce and convert tracks via Live's menus (macOS; brings  \u2502",
       "\u2502                        Live to the front)                                                        \u2502",

@@ -1,4 +1,9 @@
-"""Open or close a device's plug-in window with Live's Command+Option+P shortcut."""
+"""Open or close a device's plug-in window.
+
+``toggle`` uses Live's Command+Option+P shortcut, which only shows or hides a window
+Live already made. ``open`` makes it the first time: it shows the device in Detail
+View and presses the device title bar's wrench through the accessibility tree.
+"""
 
 from __future__ import annotations
 
@@ -84,12 +89,103 @@ def toggle_plugin_window(
             error_code=ErrorCode.INTERNAL_ERROR,
             message=f"plug-in window for {device!r} did not change state",
             hint=(
-                "If the window was never opened, open it once with the wrench icon in the device "
-                "title bar: Command+Option+P may only show or hide plug-in windows. Select the "
-                "device in Live first. Allow the terminal app under System Settings > "
-                "Privacy & Security > Accessibility, and grant Screen Recording."
+                "If the window was never opened in this Live session, run 'plugin-window open "
+                "--track-index T --device-index D' first: Command+Option+P only shows or hides "
+                "plug-in windows Live already made. Select the device in Live first. Allow the "
+                "terminal app under System Settings > Privacy & Security > Accessibility, and "
+                "grant Screen Recording."
             ),
             exit_code=ExitCode.EXECUTION_FAILED,
             details={"open": open_before},
         )
     return {"device": device, "open_before": open_before, "open_after": open_after, "changed": True}
+
+
+_PLUGIN_EDIT_ID = "TrackView.Device[{device}].TitleBar.PluginEdit"
+_PRESS_SCRIPT = """
+tell application "System Events" to tell process "Live"
+  repeat with w in windows
+    repeat with e in (entire contents of w)
+      try
+        if (value of attribute "AXIdentifier" of e) is "{identifier}" then
+          if (value of e as integer) is 1 then return "open"
+          perform action "AXPress" of e
+          return "pressed"
+        end if
+      end try
+    end repeat
+  end repeat
+  return ""
+end tell
+"""
+
+
+def _press_plugin_edit(identifier: str) -> str:
+    """Press the wrench checkbox: "pressed", "open" if already on, "" if not found."""
+    # Walking Live's whole accessibility tree takes seconds, so allow longer than a dialog read.
+    result = subprocess.run(
+        ["osascript", "-e", _PRESS_SCRIPT.format(identifier=identifier)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise OSError(result.stderr.strip() or "osascript failed")
+    return result.stdout.strip()
+
+
+def open_plugin_window(
+    client: Any,
+    track: int,
+    device: int,
+    *,
+    app: str = DEFAULT_APP,
+    activate: Callable[[str], None] = _activate,
+    press: Callable[[str], str] = _press_plugin_edit,
+    sleep: Callable[[float], None] = time.sleep,
+    platform: str = sys.platform,
+) -> dict[str, Any]:
+    """Open a device's plug-in window, also one never opened in this Live session."""
+    if platform != "darwin":
+        raise AppError(
+            error_code=ErrorCode.UNSUPPORTED_OS,
+            message=f"plug-in window opening is not implemented on {platform}",
+            hint="Run the command on macOS.",
+            exit_code=ExitCode.EXECUTION_FAILED,
+        )
+    client.view_show("detail_device")
+    client.view_select(
+        track_ref={"mode": "index", "index": track},
+        device_ref={"mode": "index", "index": device},
+    )
+    activate(app)
+    sleep(0.5)
+    identifier = _PLUGIN_EDIT_ID.format(device=device)
+    try:
+        outcome = press(identifier)
+    except (OSError, subprocess.SubprocessError) as exc:
+        outcome, cause = "", str(exc)
+    else:
+        cause = "no accessibility element with that identifier"
+    if outcome not in {"pressed", "open"}:
+        raise AppError(
+            error_code=ErrorCode.INTERNAL_ERROR,
+            message=(
+                f"could not press the plug-in window button of device {device} on track {track}"
+            ),
+            hint=(
+                "Live now shows the device selected in Detail View. Remaining manual step: "
+                "click the wrench (Show/Hide Plug-In Window) in the device title bar. To automate "
+                "it, allow the terminal app under System Settings > Privacy & Security > "
+                "Accessibility."
+            ),
+            exit_code=ExitCode.EXECUTION_FAILED,
+            details={"ax_identifier": identifier, "cause": cause},
+        )
+    return {
+        "track_index": track,
+        "device_index": device,
+        "pressed": outcome == "pressed",
+        "already_open": outcome == "open",
+    }

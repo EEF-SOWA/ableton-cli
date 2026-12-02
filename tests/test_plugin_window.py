@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from ableton_cli.errors import AppError
-from ableton_cli.plugin_window import toggle_plugin_window
+from ableton_cli.plugin_window import open_plugin_window, toggle_plugin_window
 from ableton_cli.screenshot import WindowInfo
 
 OPEN = [WindowInfo(number=1, owner="Live", title="Silk/5-Audio", x=0, y=0, width=600, height=400)]
@@ -77,7 +77,7 @@ def test_toggle_reports_no_change_with_permission_hint() -> None:
     hint = excinfo.value.hint or ""
     assert "Accessibility" in hint
     assert "Select the device" in hint
-    assert "wrench" in hint
+    assert "plugin-window open" in hint
 
 
 def test_toggle_matches_device_name_case_insensitively() -> None:
@@ -98,5 +98,66 @@ def test_toggle_rejects_other_platforms() -> None:
             sleep=lambda _seconds: None,
             platform="linux",
         )
+
+    assert excinfo.value.error_code == "UNSUPPORTED_OS"
+
+
+class _ViewClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def view_show(self, view: str) -> dict:
+        self.calls.append(("view_show", view))
+        return {"view": view}
+
+    def view_select(self, track_ref=None, device_ref=None) -> dict:  # noqa: ANN001
+        self.calls.append(("view_select", track_ref["index"], device_ref["index"]))
+        return {}
+
+
+def _open(press, client: _ViewClient | None = None) -> dict:  # noqa: ANN001
+    return open_plugin_window(
+        client or _ViewClient(),
+        2,
+        1,
+        activate=lambda _app: None,
+        press=press,
+        sleep=lambda _seconds: None,
+        platform="darwin",
+    )
+
+
+def test_open_shows_the_device_then_presses_its_wrench() -> None:
+    client = _ViewClient()
+    pressed: list[str] = []
+
+    result = _open(lambda identifier: pressed.append(identifier) or "pressed", client)
+
+    assert client.calls == [("view_show", "detail_device"), ("view_select", 2, 1)]
+    assert pressed == ["TrackView.Device[1].TitleBar.PluginEdit"]
+    assert result == {"track_index": 2, "device_index": 1, "pressed": True, "already_open": False}
+
+
+def test_open_leaves_an_already_open_window_alone() -> None:
+    result = _open(lambda _identifier: "open")
+
+    assert result["pressed"] is False
+    assert result["already_open"] is True
+
+
+@pytest.mark.parametrize(
+    "press", [lambda _i: "", lambda _i: (_ for _ in ()).throw(OSError("denied"))]
+)
+def test_open_names_the_manual_step_when_the_wrench_is_not_reachable(press) -> None:  # noqa: ANN001
+    with pytest.raises(AppError) as excinfo:
+        _open(press)
+
+    assert "click the wrench" in excinfo.value.hint
+    assert excinfo.value.details["ax_identifier"] == "TrackView.Device[1].TitleBar.PluginEdit"
+
+
+def test_open_is_macos_only() -> None:
+    with pytest.raises(AppError) as excinfo:
+        open_plugin_window(_ViewClient(), 0, 0, platform="linux")
 
     assert excinfo.value.error_code == "UNSUPPORTED_OS"

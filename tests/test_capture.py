@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from ableton_cli.capture import capture_session
+from ableton_cli.capture import capture_direct, capture_session
 from ableton_cli.errors import AppError
 
 
@@ -303,3 +303,139 @@ def test_capture_session_qa_project_invokes_mastering_qa(monkeypatch) -> None:
 
     assert qa_calls == [("./proj/x.json", "/tmp/capture/Track 1.wav")]
     assert result["qa"] == {"ok": True}
+
+
+class _FakeDirectClient(_FakeCaptureClient):
+    """A set with tracks Vox and Keys; capture_direct adds and deletes track 2."""
+
+    def __init__(self, *, input_types: list[str] | None = None, **kwargs) -> None:  # noqa: ANN003
+        super().__init__(
+            available_routing_types=input_types or ["Ext. In", "Resampling", "Vox", "Keys"],
+            **kwargs,
+        )
+
+    def tracks_list(self):  # noqa: ANN201
+        return {"tracks": [{"index": 0, "name": "Vox"}, {"index": 1, "name": "Keys"}]}
+
+    def create_audio_track(self, index=-1):  # noqa: ANN001, ANN201
+        self.calls.append(("create_audio_track", index))
+        return {"index": 2, "name": "Audio", "kind": "audio"}
+
+    def track_volume_set(self, track_ref, value):  # noqa: ANN001, ANN201
+        self.calls.append(("track_volume_set", track_ref, value))
+        return {"track": track_ref, "volume": value}
+
+    def tracks_delete(self, track):  # noqa: ANN001, ANN201
+        self.calls.append(("tracks_delete", track))
+        return {"deleted": track}
+
+
+def _direct(client: _FakeDirectClient, recorded_seconds=None, **kwargs):  # noqa: ANN001, ANN003, ANN202
+    options = {"track": 0, "tap": "post-fx", "bars": 4, "start": 96.0, **kwargs}
+    return capture_direct(
+        client,
+        wait_fn=lambda _seconds: None,
+        recorded_seconds_fn=recorded_seconds or _recorded_from(96.0, stop_beat=112.0),
+        **options,
+    )
+
+
+def test_capture_direct_routes_the_source_track_at_the_tap_and_deletes_the_track() -> None:
+    client = _FakeDirectClient(stop_beat=112.0)
+
+    result = _direct(client, tap="pre-fx")
+
+    temporary = {"mode": "index", "index": 2}
+    assert ("track_routing_input_set", temporary, "Vox", "Pre FX") in client.calls
+    assert ("fire_clip", 2, 0) in client.calls
+    assert ("transport_position_set", 92.0) in client.calls
+    assert client.calls[-2:] == [("track_arm_set", temporary, False), ("tracks_delete", 2)]
+    assert result == {
+        "file_path": "/tmp/capture/Track 1.wav",
+        "source_track": {"index": 0, "name": "Vox"},
+        "tap": "pre-fx",
+        "start_beat": 96.0,
+    }
+
+
+def test_capture_direct_reports_the_bar_the_recording_actually_began_on() -> None:
+    # Launch quantization held the recording a bar: it began at 100, not 96.
+    client = _FakeDirectClient(stop_beat=116.0)
+
+    result = _direct(client, recorded_seconds=_recorded_from(100.02, stop_beat=116.0))
+
+    assert result["start_beat"] == 100.0
+
+
+def test_capture_direct_accepts_a_numbered_input_type_label() -> None:
+    client = _FakeDirectClient(stop_beat=112.0, input_types=["Ext. In", "1-Vox", "2-Keys"])
+
+    _direct(client, tap="post-mixer")
+
+    assert ("track_routing_input_set", {"mode": "index", "index": 2}, "1-Vox", "Post Mixer") in (
+        client.calls
+    )
+
+
+def test_capture_direct_disarms_and_deletes_the_temporary_track_when_recording_fails() -> None:
+    client = _FakeDirectClient(file_path=None)
+
+    with pytest.raises(AppError) as excinfo:
+        _direct(client)
+
+    assert excinfo.value.details["step"] == "read_file_path"
+    assert client.calls[-2:] == [
+        ("track_arm_set", {"mode": "index", "index": 2}, False),
+        ("tracks_delete", 2),
+    ]
+
+
+def test_capture_direct_deletes_the_temporary_track_when_the_source_is_not_an_input() -> None:
+    client = _FakeDirectClient(input_types=["Ext. In", "Keys"])
+
+    with pytest.raises(AppError) as excinfo:
+        _direct(client)
+
+    assert excinfo.value.details["step"] == "set_routing"
+    assert ("tracks_delete", 2) in client.calls
+    assert "fire_clip" not in [call[0] for call in client.calls]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "step"),
+    [
+        ({"tap": "post-fader"}, "validate_tap"),
+        ({"bars": 0}, "validate_bars"),
+        ({"track": 5}, "validate_tracks"),
+    ],
+)
+def test_capture_direct_validates_before_creating_a_track(kwargs, step: str) -> None:  # noqa: ANN001
+    client = _FakeDirectClient()
+
+    with pytest.raises(AppError) as excinfo:
+        _direct(client, **kwargs)
+
+    assert excinfo.value.details["step"] == step
+    assert "create_audio_track" not in [call[0] for call in client.calls]
+
+
+def test_session_capture_direct_is_blocked_in_read_only_mode(runner, cli_app) -> None:  # noqa: ANN001
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "--read-only",
+            "session",
+            "capture-direct",
+            "--track-index",
+            "0",
+            "--bars",
+            "4",
+            "--start",
+            "8",
+        ],
+    )
+
+    assert result.exit_code == 20, result.stdout
+    assert '"code": "READ_ONLY_VIOLATION"' in result.stdout

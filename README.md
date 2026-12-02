@@ -105,6 +105,7 @@ ableton-cli device insert Utility --main
 ableton-cli device parameter set-display --main --device-name "Glue Compressor" --parameter-name Threshold -- -10
 ableton-cli session capture-tracks --track-index 0 --track-index 9 --start 304 --bars 8 --bypass-main-devices
 ableton-cli session capture-mix --start 4 --bars 8 --bypass-main-devices
+ableton-cli session capture-direct --track-index 3 --tap post-fx --start 96 --bars 8
 ableton-cli audio transient analyze --path ./loops/drum-break.wav --bpm 174 --max-slices 16
 ableton-cli remix mastering target set --project ./proj/remix_project.json --profile anime-club-demo
 ableton-cli remix mastering report add --project ./proj/remix_project.json --kind loudness --report ./proj/reports/remix_loudness.json
@@ -161,6 +162,7 @@ ableton-cli set lint --path ./Song\ Project/Song.als
 ableton-cli set diff --from ./Song\ Project/Song.als --to ./Song\ Project/Song-v2.als
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-auto.als --track-index 0 --target device.1.Frequency --points-json '[{"time":0,"value":500},{"time":64,"value":8000}]'
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
+ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-124.als --bpm 124 --keep-seconds --anchor-beat 64
 ```
 
 The remote command set includes `return_track_rename`, `lom_call`, `lom_query` and `lom_describe`. When upgrading from an earlier command set, run `ableton-cli install-remote-script --yes` and reload the control surface in Live.
@@ -181,7 +183,13 @@ shares` and `analysis reference compare`. Write their reports with `--report-out
 register them with `remix mastering report add --kind loudness|spectrum|reference_compare`
 so `remix mastering qa` can read them; `report add` fails with `INVALID_ARGUMENT` when a
 report lacks a field QA reads. `session capture` and `session capture-tracks` return the
-captured `file_path`s for the plugin to measure.
+captured `file_path`s for the plugin to measure. `session capture-tracks` records the main
+output with each track soloed, so return tracks (reverb, delay), the main fader and the main
+devices are in each file. `session capture-direct --track-index N [--tap pre-fx|post-fx|post-mixer]
+--start BEAT --bars B` records only that track's own signal: a temporary audio track takes the
+track as its input at the tap (default `post-fx`), records one session clip, and is disarmed and
+deleted even on failure. It returns `file_path`, `source_track`, `tap` and `start_beat`, the
+bar the recording actually began on.
 
 `arrangement clip create --audio-path` sizes the new clip to `--length` by moving its loop end:
 Live first sizes an audio clip to the file's warped length, and a clip's `length` is read-only.
@@ -611,8 +619,15 @@ the Remote Script and file access on its own.
   BPM must be inside Live's 20-999 range. A set whose tempo is automated keeps playing
   the envelope, so the command refuses with `INVALID_ARGUMENT` instead of writing a value
   that would never be heard; shape the envelope with `set automation write --main
-  --target mixer.tempo` instead. `result` reports `tempo`, the previous effective value
+  --target mixer.tempo` instead. The tempo envelope's initial event, which Live plays, is
+  written too. `result` reports `tempo`, the previous effective value
   (`previous_tempo`, including an envelope default), and `tempo_automated`.
+  `--keep-seconds` also moves every arrangement clip (`Time`, `CurrentStart`, `CurrentEnd`,
+  take lanes included), locator and arrangement automation event so it keeps its time in
+  seconds: `new = anchor_to + (old - anchor_beat) * new_bpm / old_bpm`, with `--anchor-beat`
+  (default 0) and `--anchor-to` (default `--anchor-beat`). Unwarped audio then lines up as
+  before. MIDI notes stay in beats and warped audio follows the new tempo; warped clips are
+  listed in `warped_clips`. A move before beat 0 fails with `INVALID_ARGUMENT`.
 - `set automation write --path <set.als> --out <new.als> <selector> --target <target>
   --points-json <json>`: write one arrangement automation lane, replacing any lane for
   the same parameter. This is the path for arrangement automation, which the Remote

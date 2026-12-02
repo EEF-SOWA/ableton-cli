@@ -115,3 +115,37 @@ def test_set_tempo_set_is_blocked_by_read_only(
     assert result.exit_code == 20, result.stdout
     assert payload["error"]["code"] == "READ_ONLY_VIOLATION"
     assert not out.exists()
+
+
+def test_set_tempo_set_keep_seconds_reports_moved_clips(
+    runner, cli_app, live_set_factory, tmp_path: Path
+) -> None:
+    path = live_set_factory(SetSpec(tempo=120.0, locators=[(8.0, "Verse")]))
+    out = tmp_path / "Retempo.als"
+
+    result, payload = _invoke(
+        runner, cli_app, "--path", str(path), "--out", str(out), "--bpm", "90", "--keep-seconds"
+    )
+
+    assert result.exit_code == 0, result.stdout
+    assert payload["result"]["moved_locators"] == 1
+    assert payload["result"]["anchor_beat"] == 0.0
+    assert payload["result"]["anchor_to"] == 0.0
+    locator = read_live_set_xml(out).find("LiveSet/Locators/Locators/Locator/Time")
+    assert locator is not None
+    assert locator.get("Value") == "6"
+
+
+def test_set_tempo_set_rejects_anchors_without_keep_seconds(
+    runner, cli_app, live_set_factory, tmp_path: Path
+) -> None:
+    path = live_set_factory(SetSpec(tempo=120.0))
+    out = tmp_path / "Retempo.als"
+
+    result, payload = _invoke(
+        runner, cli_app, "--path", str(path), "--out", str(out), "--bpm", "90", "--anchor-beat", "4"
+    )
+
+    assert result.exit_code == 2, result.stdout
+    assert payload["error"]["code"] == "INVALID_ARGUMENT"
+    assert not out.exists()

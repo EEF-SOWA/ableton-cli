@@ -2,10 +2,14 @@
 record, transport) into one "hear what you composed" command.
 
 ``capture_tracks`` repeats that capture once per track with the track soloed,
-into a temporary audio track, so each track's contribution to a section can be
-measured on its own (for example with the analysis plugin's
-``analysis spectrum shares``). Every solo, temporary track, and bypassed main
-device it touches is restored even when a capture fails.
+into a temporary audio track. It records the MAIN output, so each file also
+holds the track's sends through return tracks (reverb, delay), the main fader
+and the main devices. Every solo, temporary track, and bypassed main device it
+touches is restored even when a capture fails.
+
+``capture_direct`` records one track's own signal instead: a temporary audio
+track takes its input from the source track at a tap point (Pre FX, Post FX,
+Post Mixer), so returns and the main output are not in the file.
 
 ``capture_session`` takes an injected ``client`` so it is unit-testable
 with fakes (see ``tests/test_capture.py``), per the dependency-injection
@@ -98,6 +102,57 @@ def capture_session(
         # let Live auto-select its default for Resampling.
         client.track_routing_input_set(track_ref, "Resampling", None)
 
+    recording = _record_into_slot(
+        client,
+        track=track,
+        slot=slot,
+        bars=bars,
+        start=start,
+        wait_fn=wait_fn,
+        recorded_seconds_fn=recorded_seconds_fn,
+    )
+    tempo = recording["tempo"]
+    wait_seconds = recording["wait_seconds"]
+    recorded_start = recording["recorded_start_beat"]
+    file_path = recording["file_path"]
+    if abs(recorded_start - start) > _RECORDED_START_TOLERANCE_BEATS:
+        raise _invalid_argument(
+            message=f"recording began at beat {recorded_start}, not at start beat {start}",
+            hint="Set Live's global launch quantization to 1 Bar, then capture again.",
+            step="verify_recorded_start",
+            recorded_start_beat=recorded_start,
+            requested_start_beat=start,
+            file_path=file_path,
+        )
+
+    result: dict[str, Any] = {
+        "track": track,
+        "slot": slot,
+        "bars": bars,
+        "tempo": tempo,
+        "wait_seconds": wait_seconds,
+        "recorded_start_beat": recorded_start,
+        "file_path": file_path,
+    }
+
+    if qa_project is not None:
+        result["qa"] = run_mastering_qa(qa_project, render=file_path)
+
+    return result
+
+
+def _record_into_slot(
+    client: Any,
+    *,
+    track: int,
+    slot: int,
+    bars: float,
+    start: float,
+    wait_fn: Callable[[float], None],
+    recorded_seconds_fn: Callable[[str], float],
+) -> dict[str, Any]:
+    """Arm ``track``, record ``bars`` into ``slot`` from ``start``, and measure where it began."""
+    track_ref = {"mode": "index", "index": track}
     song = client.song_info()
     tempo = float(song.get("tempo", 0.0))
     if tempo <= 0:
@@ -138,35 +193,18 @@ def capture_session(
     if not file_path:
         raise _invalid_argument(
             message="Recording produced no file path",
-            hint="Confirm the track was armed, routed to Resampling, and recording started.",
+            hint="Confirm the track was armed, its input routed, and recording started.",
             step="read_file_path",
         )
 
     recorded_start = round(stop_beat - recorded_seconds_fn(file_path) * tempo / 60.0, 3)
-    if abs(recorded_start - start) > _RECORDED_START_TOLERANCE_BEATS:
-        raise _invalid_argument(
-            message=f"recording began at beat {recorded_start}, not at start beat {start}",
-            hint="Set Live's global launch quantization to 1 Bar, then capture again.",
-            step="verify_recorded_start",
-            recorded_start_beat=recorded_start,
-            requested_start_beat=start,
-            file_path=file_path,
-        )
-
-    result: dict[str, Any] = {
-        "track": track,
-        "slot": slot,
-        "bars": bars,
+    return {
         "tempo": tempo,
+        "beats_per_bar": beats_per_bar,
         "wait_seconds": wait_seconds,
         "recorded_start_beat": recorded_start,
         "file_path": file_path,
     }
-
-    if qa_project is not None:
-        result["qa"] = run_mastering_qa(qa_project, render=file_path)
-
-    return result
 
 
 _MAIN_TRACK = {"mode": "main"}
@@ -181,6 +219,7 @@ def capture_tracks(
     bypass_main_devices: bool = False,
     wait_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
+    """Solo each track and record the MAIN output: returns and main devices are included."""
     names = _validate_capture_tracks(client, tracks)
     labels = _track_labels(tracks, names)
 
@@ -230,6 +269,86 @@ def capture_mix(
         "bypassed_main_devices": bypassed,
         "file_path": file_path,
     }
+
+
+#: ``--tap`` value -> Live's input channel label when a track is the input type.
+CAPTURE_TAPS = {"pre-fx": "Pre FX", "post-fx": "Post FX", "post-mixer": "Post Mixer"}
+
+
+def capture_direct(
+    client: Any,
+    *,
+    track: int,
+    tap: str,
+    bars: float,
+    start: float,
+    wait_fn: Callable[[float], None] | None = None,
+    recorded_seconds_fn: Callable[[str], float] | None = None,
+) -> dict[str, Any]:
+    """Record one track's own signal at ``tap`` into a temporary audio track, then delete it."""
+    if tap not in CAPTURE_TAPS:
+        raise _invalid_argument(
+            message=f"tap must be one of {', '.join(CAPTURE_TAPS)}, got {tap!r}",
+            hint="Use --tap pre-fx, post-fx or post-mixer.",
+            step="validate_tap",
+        )
+    if bars <= 0:
+        raise _invalid_argument(
+            message=f"bars must be > 0, got {bars}",
+            hint="Use --bars > 0.",
+            step="validate_bars",
+        )
+    names = {int(item["index"]): str(item["name"]) for item in client.tracks_list()["tracks"]}
+    if track not in names:
+        raise _invalid_argument(
+            message=f"track index {track} does not exist",
+            hint="Use 'tracks list' to find track indexes.",
+            step="validate_tracks",
+        )
+    temporary = int(client.create_audio_track(-1)["index"])
+    temporary_ref = {"mode": "index", "index": temporary}
+    try:
+        # Keeps the copy out of the main output while the source is monitored.
+        client.track_volume_set(temporary_ref, 0.0)
+        source = _input_type_for(client, temporary_ref, track, names[track])
+        client.track_routing_input_set(temporary_ref, source, CAPTURE_TAPS[tap])
+        recording = _record_into_slot(
+            client,
+            track=temporary,
+            slot=0,
+            bars=bars,
+            start=start,
+            wait_fn=wait_fn or time.sleep,
+            recorded_seconds_fn=recorded_seconds_fn or wav_duration_sec,
+        )
+    finally:
+        try:
+            client.track_arm_set(temporary_ref, False)
+        finally:
+            client.tracks_delete(temporary)
+    beats_per_bar = recording["beats_per_bar"]
+    return {
+        "file_path": recording["file_path"],
+        "source_track": {"index": track, "name": names[track]},
+        "tap": tap,
+        # Launch quantization starts the recording on a bar line.
+        "start_beat": round(recording["recorded_start_beat"] / beats_per_bar) * beats_per_bar,
+    }
+
+
+def _input_type_for(client: Any, temporary_ref: dict[str, Any], track: int, name: str) -> str:
+    """The source track's entry in the temporary track's input types."""
+    available = client.track_routing_input_get(temporary_ref).get("available", {}).get("types", [])
+    # shortcut: matches the plain or "N-Name" label only, extend if Live labels tracks otherwise.
+    for candidate in (name, f"{track + 1}-{name}"):
+        if available.count(candidate) == 1:
+            return candidate
+    raise _invalid_argument(
+        message=f"track {track} ({name!r}) is not a unique input routing type",
+        hint="Give the source track a unique name, then capture again.",
+        step="set_routing",
+        available_types=available,
+    )
 
 
 @contextmanager

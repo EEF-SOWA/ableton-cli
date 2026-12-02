@@ -4,11 +4,12 @@ from typing import Annotated
 
 import typer
 
-from ..plugin_window import DEFAULT_APP, toggle_plugin_window
-from ..runtime import execute_command
+from ..plugin_window import DEFAULT_APP, open_plugin_window, toggle_plugin_window
+from ..runtime import execute_command, get_client
+from ._validation import require_device_index, require_track_index
 
 plugin_window_app = typer.Typer(
-    help="Plug-in window commands (Live's Command+Option+P shortcut)",
+    help="Plug-in window commands (wrench button and Live's Command+Option+P shortcut)",
     no_args_is_help=True,
 )
 
@@ -31,6 +32,32 @@ def plugin_window_toggle(
         command="plugin-window toggle",
         args={"device": device, "app": app},
         action=lambda: toggle_plugin_window(device, app=app),
+    )
+
+
+@plugin_window_app.command("open")
+def plugin_window_open(
+    ctx: typer.Context,
+    track_index: Annotated[int, typer.Option("--track-index", help="Track index (0-based)")],
+    device_index: Annotated[
+        int, typer.Option("--device-index", help="Device index (0-based) in the track chain")
+    ],
+    app: Annotated[
+        str,
+        typer.Option("--app", help="Live application name to bring to the front"),
+    ] = DEFAULT_APP,
+) -> None:
+    """Open a device's plug-in window with its wrench button, also the first time."""
+    execute_command(
+        ctx,
+        command="plugin-window open",
+        args={"track_index": track_index, "device_index": device_index, "app": app},
+        action=lambda: open_plugin_window(
+            get_client(ctx),
+            require_track_index(track_index),
+            require_device_index(device_index),
+            app=app,
+        ),
     )
 
 
