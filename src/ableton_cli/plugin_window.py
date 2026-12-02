@@ -105,10 +105,13 @@ _PLUGIN_EDIT_ID = "TrackView.Device[{device}].TitleBar.PluginEdit"
 _PRESS_SCRIPT = """
 tell application "System Events" to tell process "Live"
   repeat with w in windows
-    repeat with e in (entire contents of w)
+    -- fetch the list once: looping over the expression itself hands out unusable references
+    set els to entire contents of w
+    repeat with r in els
+      set e to contents of r
       try
         if (value of attribute "AXIdentifier" of e) is "{identifier}" then
-          if (value of e as integer) is 1 then return "open"
+          if ((value of e) as text) is "1" then return "open"
           perform action "AXPress" of e
           return "pressed"
         end if
