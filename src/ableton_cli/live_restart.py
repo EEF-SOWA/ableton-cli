@@ -57,6 +57,7 @@ def restart_live(
     sleep: Callable[[float], None] = time.sleep,
     launch: Callable[[str], None] | None = None,
     recover_dialog: Callable[[], bool] | None = None,
+    quit_dialogs: Callable[[], object] | None = None,
 ) -> dict[str, Any]:
     """Quit Live, wait up to the grace period, force-kill stragglers, and relaunch."""
     if pgrep is None:
@@ -78,6 +79,9 @@ def restart_live(
     _quit(app, pgrep, run)
     deadline = time.monotonic() + grace_seconds
     while pgrep(app) and time.monotonic() < deadline:
+        if quit_dialogs is not None:
+            # A dialog answered here (save changes?) lets Live quit instead of being force-killed.
+            quit_dialogs()
         sleep(0.5)
     pids = pgrep(app)
     forced = bool(pids)

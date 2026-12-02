@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import pytest
 
+from ableton_cli.errors import AppError
 from ableton_cli.live_dialog import (
     LiveDialog,
+    choose_button,
     click_recover,
+    handle_dialogs,
     parse_dialog,
     read_live_dialog,
     wait_and_recover,
@@ -128,3 +131,129 @@ def test_wait_and_recover_stops_clicking_after_max_clicks() -> None:
 
     assert wait_and_recover(0, click=click, sleep=lambda _s: None, follow_up=2) is True
     assert len(clicks) == 3
+
+
+@pytest.mark.parametrize(
+    ("dialog", "recover", "unsaved", "expected"),
+    [
+        (LiveDialog("Audio is disabled.", ("OK",)), False, "fail", "OK"),
+        (LiveDialog("Something new happened.", ("Close",)), False, "fail", "Close"),
+        (
+            LiveDialog("LIVE UNEXPECTEDLY QUIT. Recover your work?", ("No", "Yes")),
+            False,
+            "fail",
+            "No",
+        ),
+        (
+            LiveDialog("Live unexpectedly quit. Recover your work?", ("No", "Yes")),
+            True,
+            "fail",
+            "Yes",
+        ),
+        (LiveDialog("작업을 복구하시겠습니까?", ("아니요", "예")), False, "fail", "아니요"),
+        (
+            LiveDialog("Save changes to 'Idea' before closing?", ("Yes", "No", "Cancel")),
+            False,
+            "fail",
+            None,
+        ),
+        (LiveDialog("Save changes to 'Idea'?", ("Yes", "No", "Cancel")), False, "save", "Yes"),
+        (LiveDialog("Save changes to 'Idea'?", ("Yes", "No", "Cancel")), False, "discard", "No"),
+        (
+            LiveDialog("변경 사항을 저장하시겠습니까?", ("예", "아니요", "취소")),
+            False,
+            "discard",
+            "아니요",
+        ),
+        (
+            LiveDialog("The plug-in 'Serum' could not be loaded.", ("Skip", "Retry")),
+            False,
+            "fail",
+            "Skip",
+        ),
+        (LiveDialog("Some media files are missing.", ("Locate", "OK")), False, "fail", "OK"),
+        (
+            LiveDialog("The audio device sample rate changed.", ("Retry", "Quit")),
+            False,
+            "fail",
+            None,
+        ),
+        (LiveDialog("Replace the existing file?", ("Replace", "Cancel")), False, "fail", None),
+    ],
+)
+def test_choose_button_follows_the_policy_table(
+    dialog: LiveDialog, recover: bool, unsaved: str, expected: str | None
+) -> None:
+    assert choose_button(dialog, recover=recover, unsaved=unsaved) == expected
+
+
+def test_handle_dialogs_clicks_until_none_remains_and_records_them() -> None:
+    shown = [
+        LiveDialog("Audio is disabled.", ("OK",)),
+        None,
+        LiveDialog("The plug-in 'Serum' could not be loaded.", ("Skip",)),
+        None,
+    ]
+    clicks: list[str] = []
+    ready = iter([False, True])
+
+    done, handled = handle_dialogs(
+        lambda: next(ready),
+        timeout=10,
+        read=lambda: shown.pop(0),
+        click=clicks.append,
+        sleep=lambda _s: None,
+    )
+
+    assert done is True
+    assert clicks == ["OK", "Skip"]
+    assert handled == [
+        {"text": "Audio is disabled.", "buttons": ["OK"], "clicked": "OK"},
+        {
+            "text": "The plug-in 'Serum' could not be loaded.",
+            "buttons": ["Skip"],
+            "clicked": "Skip",
+        },
+    ]
+
+
+def test_handle_dialogs_times_out_without_reaching_done() -> None:
+    done, handled = handle_dialogs(
+        lambda: False, timeout=1, read=lambda: None, click=lambda _l: None, sleep=lambda _s: None
+    )
+    assert (done, handled) == (False, [])
+
+
+def test_handle_dialogs_raises_on_an_unknown_dialog_without_clicking() -> None:
+    shown = [
+        LiveDialog("Audio is disabled.", ("OK",)),
+        LiveDialog("Replace?", ("Replace", "Cancel")),
+    ]
+    clicks: list[str] = []
+
+    with pytest.raises(AppError) as exc:
+        handle_dialogs(
+            lambda: True,
+            timeout=10,
+            read=lambda: shown.pop(0),
+            click=clicks.append,
+            sleep=lambda _s: None,
+        )
+
+    assert clicks == ["OK"]
+    assert "Replace?" in exc.value.message
+    assert exc.value.details["dialog"] == {"text": "Replace?", "buttons": ["Replace", "Cancel"]}
+    assert [d["clicked"] for d in exc.value.details["handled"]] == ["OK"]
+
+
+def test_handle_dialogs_names_the_unsaved_option_when_it_must_fail() -> None:
+    with pytest.raises(AppError) as exc:
+        handle_dialogs(
+            lambda: True,
+            timeout=10,
+            read=lambda: LiveDialog("Save changes?", ("Yes", "No")),
+            click=lambda _l: None,
+            sleep=lambda _s: None,
+        )
+    assert exc.value.error_code == "CONFIRMATION_REQUIRED"
+    assert "--unsaved" in exc.value.hint

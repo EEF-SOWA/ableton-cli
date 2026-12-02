@@ -15,11 +15,18 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from .errors import AppError, ErrorCode, ExitCode
-from .live_dialog import PROCESS_NAME, _osascript, click_button, read_live_dialog
-from .live_restart import DEFAULT_APP
+from .live_dialog import (
+    PROCESS_NAME,
+    _osascript,
+    answer_dialog,
+    click_button,
+    handle_dialogs,
+    read_live_dialog,
+)
+from .live_restart import DEFAULT_APP, restart_live
 
-# Buttons that close Live's "save changes?" dialog without saving.
-_DISCARD_LABELS = ("no", "don't save", "아니요", "아니오", "저장 안 함")
+SAVE_WAIT_SECONDS = 10.0
+RESTART_WAIT_SECONDS = 120.0
 
 _DOCUMENTS_SCRIPT = f"""
 tell application "System Events"
@@ -54,6 +61,10 @@ def _require_macos() -> None:
         raise _fail("live-set needs macOS", "Save or open the Set in Live itself.")
 
 
+def _is_set_file(path: Path) -> bool:
+    return path.suffix.lower() == ".als" and path.is_file()
+
+
 def document_path(osascript: Callable[[str], str] = _osascript) -> str | None:
     """The .als file of Live's main window, or None for a Set that was never saved."""
     for line in osascript(_DOCUMENTS_SCRIPT).splitlines():
@@ -77,25 +88,36 @@ def save_set(
         )
     osascript(_SAVE_SCRIPT)
     sleep(1.0)
-    dialog = read_live_dialog(osascript)
-    return {"saved": True, "path": path, "dialog": dialog.to_dict() if dialog else None}
+    _, dialogs = handle_dialogs(
+        lambda: True, timeout=SAVE_WAIT_SECONDS, sleep=sleep, **_ui(osascript)
+    )
+    return {"saved": True, "path": path, "dialogs": dialogs}
+
+
+def _ui(osascript: Callable[[str], str]) -> dict[str, Any]:
+    return {
+        "read": lambda: read_live_dialog(osascript),
+        "click": lambda label: click_button(label, osascript),
+    }
 
 
 def open_set(
     path: str,
     *,
-    discard_changes: bool,
+    unsaved: str = "fail",
+    recover: bool = False,
     app: str = DEFAULT_APP,
     run: Callable[[list[str]], None] | None = None,
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 10.0,
+    handled: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Open an .als in Live. Live asks first when the open Set has unsaved changes: that
-    dialog is answered "No" only with discard_changes, otherwise it is left for the user."""
+    """Open an .als in Live. Live's "save changes?" dialog is answered per unsaved
+    (save, discard, or fail with an error); other dialogs follow DIALOG_POLICY."""
     _require_macos()
     target = Path(path).expanduser().resolve()
-    if target.suffix.lower() != ".als" or not target.is_file():
+    if not _is_set_file(target):
         raise _fail(f"Not a Live Set file: {target}", "Pass an existing .als file.")
     if run is None:
 
@@ -103,28 +125,80 @@ def open_set(
             subprocess.run(cmd, check=True, capture_output=True, timeout=15)
 
     run(["open", "-a", app, str(target)])
-    waited = 0.0
-    discarded = False
-    while waited < wait_seconds:
-        if document_path(osascript) == str(target):
-            return {
-                "opened": True,
-                "path": str(target),
-                "discarded_changes": discarded,
-                "dialog": None,
-            }
-        dialog = read_live_dialog(osascript)
-        if dialog is not None and not dialog.is_recovery:
-            label = next((b for b in dialog.buttons if b.lower() in _DISCARD_LABELS), None)
-            if not discard_changes or label is None or discarded:
-                return {
-                    "opened": False,
-                    "path": str(target),
-                    "discarded_changes": discarded,
-                    "dialog": dialog.to_dict(),
-                }
-            click_button(label, osascript)
-            discarded = True
-        sleep(0.5)
-        waited += 0.5
-    return {"opened": False, "path": str(target), "discarded_changes": discarded, "dialog": None}
+    opened, dialogs = handle_dialogs(
+        lambda: document_path(osascript) == str(target),
+        timeout=wait_seconds,
+        recover=recover,
+        unsaved=unsaved,
+        sleep=sleep,
+        handled=handled,
+        **_ui(osascript),
+    )
+    return {"opened": opened, "path": str(target), "dialogs": dialogs}
+
+
+def restart_set(
+    *,
+    ping: Callable[[], bool],
+    save: bool = False,
+    path: str | None = None,
+    unsaved: str = "fail",
+    recover: bool = False,
+    app: str = DEFAULT_APP,
+    osascript: Callable[[str], str] = _osascript,
+    sleep: Callable[[float], None] = time.sleep,
+    restart: Callable[..., dict[str, Any]] = restart_live,
+    open_file: Callable[..., dict[str, Any]] = open_set,
+    wait_seconds: float = RESTART_WAIT_SECONDS,
+) -> dict[str, Any]:
+    """Optionally save, quit and relaunch Live answering its dialogs, reopen the Set, and
+    wait until the Remote Script answers ping."""
+    _require_macos()
+    if path is not None and not _is_set_file(Path(path).expanduser()):
+        raise _fail(f"Not a Live Set file: {path}", "Pass an existing .als file to --path.")
+    handled: list[dict[str, Any]] = []
+    if save:
+        saved = save_set(osascript, sleep)
+        handled.extend(saved["dialogs"])
+        target = path or saved["path"]
+    else:
+        target = path or document_path(osascript)
+    policy: dict[str, Any] = {"recover": recover, "unsaved": unsaved, **_ui(osascript)}
+    restarted = restart(app=app, quit_dialogs=lambda: answer_dialog(handled, **policy))
+
+    def wait_ready() -> None:
+        ready, _ = handle_dialogs(
+            ping, timeout=wait_seconds, sleep=sleep, handled=handled, **policy
+        )
+        if not ready:
+            raise AppError(
+                error_code=ErrorCode.TIMEOUT,
+                message=f"Live did not answer ping within {wait_seconds:.0f}s after the restart",
+                hint="Check Live's window for a dialog, then run 'ableton-cli wait-ready'.",
+                exit_code=ExitCode.TIMEOUT,
+                details={"handled": handled},
+            )
+
+    wait_ready()
+    opened = None
+    if target is not None:
+        opened = open_file(
+            target,
+            unsaved=unsaved,
+            recover=recover,
+            app=app,
+            osascript=osascript,
+            sleep=sleep,
+            handled=handled,
+        )["opened"]
+        # The Remote Script can drop its connection while a Set loads, so wait for it again.
+        wait_ready()
+    return {
+        "app": app,
+        "force_killed": restarted["force_killed"],
+        "saved": save,
+        "path": target,
+        "opened": opened,
+        "ready": True,
+        "dialogs": handled,
+    }

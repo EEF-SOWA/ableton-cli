@@ -4,7 +4,8 @@ A force-killed Live asks "recover your work?" on the next launch and loads nothi
 (no Remote Script, no port) until the dialog is answered. The dialog is read and
 clicked through System Events, so the terminal needs Accessibility permission.
 Only the recovery dialog is answered automatically, plus a single-button dialog when
-dismissing is explicitly allowed; any other dialog is just reported.
+dismissing is explicitly allowed; any other dialog is just reported. live-set open/save/restart
+answer dialogs through DIALOG_POLICY instead.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from .errors import AppError, ErrorCode, ExitCode
 
 PROCESS_NAME = "Live"
 _RECOVER_MESSAGE_WORDS = ("recover", "복구")
@@ -133,6 +136,132 @@ def click_button(label: str, osascript: Callable[[str], str] = _osascript) -> No
         f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
         f'(first button of group 1 of window 1 whose description is "{label}")'
     )
+
+
+# Dialog policy for open/save/restart. Matched case-insensitively on the dialog text; the first
+# rule with a matching word wins. A dialog no rule matches is clicked only when it has one button.
+DIALOG_POLICY: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("recovery", _RECOVER_MESSAGE_WORDS),
+    ("unsaved", ("save changes", "변경 사항을 저장", "변경사항을 저장")),
+    (
+        "dismiss",
+        (
+            "could not be found",
+            "could not be loaded",
+            "missing",
+            "audio device",
+            "audio is disabled",
+            "sample rate",
+            "찾을 수 없",
+            "불러올 수 없",
+            "로드할 수 없",
+            "오디오 장치",
+            "샘플 레이트",
+            "샘플레이트",
+        ),
+    ),
+)
+# Buttons per answer; matched case-insensitively against the full button label.
+DIALOG_BUTTONS: dict[str, tuple[str, ...]] = {
+    "recover": _RECOVER_BUTTON_LABELS,
+    "save": ("yes", "save", "예", "저장"),
+    "discard": ("no", "don't save", "아니요", "아니오", "저장 안 함"),
+    "dismiss": ("ok", "close", "skip", "확인", "닫기", "건너뛰기"),
+}
+UNSAVED_CHOICES = ("save", "discard", "fail")
+
+
+def dialog_kind(dialog: LiveDialog) -> str | None:
+    text = dialog.message.lower()
+    return next((kind for kind, words in DIALOG_POLICY if any(w in text for w in words)), None)
+
+
+def choose_button(dialog: LiveDialog, *, recover: bool, unsaved: str) -> str | None:
+    """The button the policy presses, or None when the dialog needs a human."""
+    kind = dialog_kind(dialog)
+    if kind == "recovery":
+        wanted = [b for b in dialog.buttons if (b.lower() in DIALOG_BUTTONS["recover"]) == recover]
+    elif kind == "unsaved":
+        wanted = (
+            []
+            if unsaved == "fail"
+            else [b for b in dialog.buttons if b.lower() in DIALOG_BUTTONS[unsaved]]
+        )
+    elif kind == "dismiss":
+        wanted = [b for b in dialog.buttons if b.lower() in DIALOG_BUTTONS["dismiss"]]
+    else:
+        wanted = list(dialog.buttons) if len(dialog.buttons) == 1 else []
+    return wanted[0] if wanted else None
+
+
+def answer_dialog(
+    handled: list[dict[str, Any]],
+    *,
+    recover: bool = False,
+    unsaved: str = "fail",
+    read: Callable[[], LiveDialog | None] = read_live_dialog,
+    click: Callable[[str], None] = click_button,
+) -> bool:
+    """Press the policy's button on the showing dialog and record it in handled.
+
+    False when no dialog shows. A dialog the policy leaves to a human raises, naming it.
+    """
+    dialog = read()
+    if dialog is None:
+        return False
+    label = choose_button(dialog, recover=recover, unsaved=unsaved)
+    if label is None:
+        unsaved_prompt = dialog_kind(dialog) == "unsaved"
+        raise AppError(
+            error_code=ErrorCode.CONFIRMATION_REQUIRED,
+            message=(
+                f"Live asks to save changes: {dialog.message!r} {list(dialog.buttons)}"
+                if unsaved_prompt
+                else f"Live shows a dialog with no automatic answer: "
+                f"{dialog.message!r} {list(dialog.buttons)}"
+            ),
+            hint=(
+                "Pass --unsaved save or --unsaved discard, or answer it in Live."
+                if unsaved_prompt
+                else "Answer the dialog in Live, then retry."
+            ),
+            exit_code=ExitCode.EXECUTION_FAILED,
+            details={
+                "dialog": {"text": dialog.message, "buttons": list(dialog.buttons)},
+                "handled": handled,
+            },
+        )
+    click(label)
+    handled.append({"text": dialog.message, "buttons": list(dialog.buttons), "clicked": label})
+    return True
+
+
+def handle_dialogs(
+    done: Callable[[], bool],
+    *,
+    timeout: float,
+    recover: bool = False,
+    unsaved: str = "fail",
+    read: Callable[[], LiveDialog | None] = read_live_dialog,
+    click: Callable[[str], None] = click_button,
+    sleep: Callable[[float], None] = time.sleep,
+    interval: float = 0.5,
+    handled: list[dict[str, Any]] | None = None,
+) -> tuple[bool, list[dict[str, Any]]]:
+    """Answer dialogs until none shows and done() holds, or until timeout seconds pass.
+
+    Returns whether done() was reached and every dialog handled so far.
+    """
+    handled = [] if handled is None else handled
+    waited = 0.0
+    while True:
+        answered = answer_dialog(handled, recover=recover, unsaved=unsaved, read=read, click=click)
+        if not answered and done():
+            return True, handled
+        if waited >= timeout:
+            return False, handled
+        sleep(interval)
+        waited += interval
 
 
 def wait_and_recover(

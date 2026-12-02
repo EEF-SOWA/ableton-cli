@@ -120,3 +120,24 @@ def test_restart_live_force_kills_when_the_quit_request_times_out() -> None:
         ["open", "-a", "Live"],
     ]
     assert result["force_killed"] is True
+
+
+def test_restart_live_answers_quit_dialogs_during_the_grace_period() -> None:
+    running = {"live": True}
+    calls: list[str] = []
+
+    def quit_dialogs() -> None:
+        calls.append("dialog")
+        running["live"] = False  # "save changes?" answered, Live quits
+
+    result = restart_live(
+        app="Live",
+        pgrep=lambda _name: [123] if running["live"] else [],
+        run=lambda cmd: None,
+        sleep=lambda _s: None,
+        launch=lambda name: calls.append("launch"),
+        quit_dialogs=quit_dialogs,
+    )
+
+    assert calls == ["dialog", "launch"]
+    assert result["force_killed"] is False

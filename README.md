@@ -33,6 +33,8 @@ ableton-cli doctor
 
 `--restart-live` asks Live to quit, waits `--restart-grace-seconds`, then force-kills Live and relaunches it. A quit request that fails or times out (Live is stuck on a dialog or an unsaved Set) counts as ignored, so the force-kill still happens. A force-kill discards unsaved changes, and the result then carries a `note` that Live may show a crash-recovery dialog (answered automatically, see `live-dialog recover`). `--no-recover` declines it instead, so Live opens a clean set and the crashed session's unsaved work is discarded. Startup dialogs with a single button (for example "Audio is disabled") are clicked away either way.
 
+`live-set open`, `live-set save` and `live-set restart --yes` answer Live's blocking dialogs with one policy table (`DIALOG_POLICY` in `src/ableton_cli/live_dialog.py`) and list each one in `result.dialogs` as `{text, buttons, clicked}`. Single-button notices and missing-media, plug-in-load and audio-device notices are dismissed (OK, Close, Skip). The crash-recovery dialog is answered No unless `--recover` is passed. The "save changes?" dialog follows `--unsaved save|discard|fail` (default `fail`: the dialog is left and the command exits with `CONFIRMATION_REQUIRED`; `discard` needs `--yes`). Any other dialog is left alone and reported as an error with its text and buttons. `live-set restart` takes `--save` (save first), `--path` (Set to reopen, default the open one) and `--live-app`, then waits until the Remote Script answers `ping`.
+
 Release tags and prebuilt artifacts are published on this repository's GitHub
 Releases page. To work from source instead, follow Quick Setup below.
 

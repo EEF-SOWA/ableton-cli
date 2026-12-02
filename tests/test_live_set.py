@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ableton_cli.errors import AppError
-from ableton_cli.live_set import document_path, open_set, save_set
+from ableton_cli.live_set import document_path, open_set, restart_set, save_set
 
 _SAVE_CHANGES = "T|Save changes to 'Untitled'?\nB|Yes\nB|No\nB|Cancel\n"
 
@@ -39,11 +39,11 @@ def test_save_refuses_a_set_without_a_file_and_clicks_save_otherwise() -> None:
         return "file:///tmp/a.als\n" if "AXDocument" in script else ""
 
     result = save_set(saved, sleep=lambda _s: None)
-    assert result == {"saved": True, "path": "/tmp/a.als", "dialog": None}
+    assert result == {"saved": True, "path": "/tmp/a.als", "dialogs": []}
     assert any('menu item "Save Live Set"' in s for s in scripts)
 
 
-def test_open_leaves_the_save_changes_dialog_unless_told_to_discard(tmp_path: Path) -> None:
+def test_open_fails_on_the_save_changes_dialog_unless_told_what_to_do(tmp_path: Path) -> None:
     target = tmp_path / "Idea.als"
     target.write_bytes(b"x")
     opened: list[list[str]] = []
@@ -59,26 +59,44 @@ def test_open_leaves_the_save_changes_dialog_unless_told_to_discard(tmp_path: Pa
             return ""
         return state["dialog"]
 
-    kept = open_set(
-        str(target),
-        discard_changes=False,
-        run=opened.append,
-        osascript=osascript,
-        sleep=lambda _s: None,
-    )
+    with pytest.raises(AppError) as exc:
+        open_set(str(target), run=opened.append, osascript=osascript, sleep=lambda _s: None)
     assert opened == [["open", "-a", "Ableton Live 12 Suite", str(target)]]
-    assert kept["opened"] is False and kept["dialog"]["buttons"] == ["Yes", "No", "Cancel"]
+    assert exc.value.error_code == "CONFIRMATION_REQUIRED"
+    assert "Save changes to 'Untitled'?" in exc.value.message
+    assert exc.value.details["dialog"]["buttons"] == ["Yes", "No", "Cancel"]
     assert clicks == []
 
     done = open_set(
         str(target),
-        discard_changes=True,
+        unsaved="discard",
         run=opened.append,
         osascript=osascript,
         sleep=lambda _s: None,
     )
-    assert done == {"opened": True, "path": str(target), "discarded_changes": True, "dialog": None}
+    assert done == {
+        "opened": True,
+        "path": str(target),
+        "dialogs": [
+            {
+                "text": "Save changes to 'Untitled'?",
+                "buttons": ["Yes", "No", "Cancel"],
+                "clicked": "No",
+            }
+        ],
+    }
     assert 'description is "No"' in clicks[0]
+
+
+def test_open_without_a_dialog_returns_an_empty_list(tmp_path: Path) -> None:
+    target = tmp_path / "Idea.als"
+    target.write_bytes(b"x")
+
+    def osascript(script: str) -> str:
+        return f"file://{target}\n" if "AXDocument" in script else ""
+
+    result = open_set(str(target), run=lambda _c: None, osascript=osascript, sleep=lambda _s: None)
+    assert result == {"opened": True, "path": str(target), "dialogs": []}
 
 
 def test_open_rejects_a_missing_or_non_als_file(tmp_path: Path) -> None:
@@ -86,4 +104,80 @@ def test_open_rejects_a_missing_or_non_als_file(tmp_path: Path) -> None:
     other.write_text("x")
     for bad in (str(tmp_path / "missing.als"), str(other)):
         with pytest.raises(AppError):
-            open_set(bad, discard_changes=False, run=lambda _c: None, osascript=lambda _s: "")
+            open_set(bad, run=lambda _c: None, osascript=lambda _s: "")
+
+
+def test_restart_saves_quits_answers_dialogs_reopens_and_waits_for_ping(tmp_path: Path) -> None:
+    target = tmp_path / "Idea.als"
+    target.write_bytes(b"x")
+    events: list[str] = []
+    state = {"dialog": "", "up": False}
+
+    def osascript(script: str) -> str:
+        if "AXDocument" in script:
+            return f"file://{target}\n"
+        if "Save Live Set" in script:
+            events.append("save")
+            return ""
+        if script.startswith('tell application "System Events" to tell process "Live" to click'):
+            events.append(script.rsplit('"', 2)[1])
+            state["dialog"] = ""
+            return ""
+        return state["dialog"]
+
+    def restart(*, app: str, quit_dialogs) -> dict[str, object]:
+        events.append("quit")
+        state["dialog"] = "T|Save changes to 'Idea'?\nB|Yes\nB|No\nB|Cancel\n"
+        quit_dialogs()
+        events.append("launch")
+        state["dialog"] = (
+            "T|Live unexpectedly quit while you were working. Recover your work?\nB|No\nB|Yes\n"
+        )
+        return {"force_killed": False}
+
+    def open_file(path: str, **kwargs) -> dict[str, object]:
+        events.append(f"open {path}")
+        return {"opened": True}
+
+    def ping() -> bool:
+        events.append("ping")
+        return True
+
+    result = restart_set(
+        ping=ping,
+        save=True,
+        unsaved="save",
+        osascript=osascript,
+        sleep=lambda _s: None,
+        restart=restart,
+        open_file=open_file,
+    )
+
+    assert events == ["save", "quit", "Yes", "launch", "No", "ping", f"open {target}", "ping"]
+    assert result["path"] == str(target) and result["opened"] is True and result["ready"] is True
+    assert [d["clicked"] for d in result["dialogs"]] == ["Yes", "No"]
+
+
+def test_restart_times_out_when_ping_never_answers(tmp_path: Path) -> None:
+    with pytest.raises(AppError) as exc:
+        restart_set(
+            ping=lambda: False,
+            osascript=lambda _s: "",
+            sleep=lambda _s: None,
+            restart=lambda **_k: {"force_killed": False},
+            wait_seconds=1.0,
+        )
+    assert exc.value.error_code == "TIMEOUT"
+
+
+def test_restart_rejects_a_missing_path_before_quitting(tmp_path: Path) -> None:
+    def restart(**_k: object) -> dict[str, object]:
+        raise AssertionError("must not quit Live")
+
+    with pytest.raises(AppError):
+        restart_set(
+            ping=lambda: True,
+            path=str(tmp_path / "missing.als"),
+            restart=restart,
+            osascript=lambda _s: "",
+        )
