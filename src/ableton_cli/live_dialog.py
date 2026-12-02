@@ -165,7 +165,8 @@ DIALOG_POLICY: tuple[tuple[str, tuple[str, ...]], ...] = (
 DIALOG_BUTTONS: dict[str, tuple[str, ...]] = {
     "recover": _RECOVER_BUTTON_LABELS,
     "save": ("yes", "save", "예", "저장"),
-    "discard": ("no", "don't save", "아니요", "아니오", "저장 안 함"),
+    # Live's own label uses a typographic apostrophe.
+    "discard": ("no", "don't save", "don’t save", "아니요", "아니오", "저장 안 함"),
     "dismiss": ("ok", "close", "skip", "확인", "닫기", "건너뛰기"),
 }
 UNSAVED_CHOICES = ("save", "discard", "fail")

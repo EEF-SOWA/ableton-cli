@@ -110,7 +110,7 @@ def open_set(
     run: Callable[[list[str]], None] | None = None,
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
-    wait_seconds: float = 10.0,
+    wait_seconds: float = 60.0,
     handled: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Open an .als in Live. Live's "save changes?" dialog is answered per unsaved

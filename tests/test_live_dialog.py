@@ -257,3 +257,11 @@ def test_handle_dialogs_names_the_unsaved_option_when_it_must_fail() -> None:
         )
     assert exc.value.error_code == "CONFIRMATION_REQUIRED"
     assert "--unsaved" in exc.value.hint
+
+
+def test_discard_presses_lives_typographic_dont_save() -> None:
+    dialog = LiveDialog(
+        message='Save changes to "Idea" before closing?', buttons=("Don’t Save", "Cancel", "Save")
+    )
+    assert choose_button(dialog, recover=False, unsaved="discard") == "Don’t Save"
+    assert choose_button(dialog, recover=False, unsaved="save") == "Save"
