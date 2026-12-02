@@ -189,9 +189,18 @@ def restart_set(
             app=app,
             osascript=osascript,
             sleep=sleep,
+            # A request held open while the Set loads deadlocks Live: wait for the document first.
+            wait_seconds=wait_seconds,
             handled=handled,
         )["opened"]
-        # The Remote Script can drop its connection while a Set loads, so wait for it again.
+        if not opened:
+            raise AppError(
+                error_code=ErrorCode.TIMEOUT,
+                message=f"Live did not finish opening {target} within {wait_seconds:.0f}s",
+                hint="Check Live's window for a dialog, then run 'ableton-cli wait-ready'.",
+                exit_code=ExitCode.TIMEOUT,
+                details={"handled": handled},
+            )
         wait_ready()
     return {
         "app": app,

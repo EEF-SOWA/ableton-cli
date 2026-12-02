@@ -80,10 +80,14 @@ def live_set_restart(
     """Quit and relaunch Live, answer its dialogs, reopen the Set and wait for ping. Needs --yes."""
 
     def _ping() -> bool:
+        client = get_client(ctx)
         try:
-            get_client(ctx).ping()
+            client.ping()
         except AppError:
             return False
+        finally:
+            # An open connection deadlocks Live while it loads a Set.
+            client.transport.close()
         return True
 
     def _run() -> dict[str, object]:

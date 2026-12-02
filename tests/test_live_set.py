@@ -181,3 +181,26 @@ def test_restart_rejects_a_missing_path_before_quitting(tmp_path: Path) -> None:
             restart=restart,
             osascript=lambda _s: "",
         )
+
+
+def test_restart_does_not_ping_while_the_set_is_still_loading(tmp_path: Path) -> None:
+    target = tmp_path / "Idea.als"
+    target.write_bytes(b"x")
+    pings: list[str] = []
+
+    def ping() -> bool:
+        pings.append("ping")
+        return True
+
+    with pytest.raises(AppError) as exc:
+        restart_set(
+            ping=ping,
+            path=str(target),
+            osascript=lambda _s: "",
+            sleep=lambda _s: None,
+            restart=lambda **_k: {"force_killed": False},
+            open_file=lambda _p, **_k: {"opened": False},
+            wait_seconds=1.0,
+        )
+    assert exc.value.error_code == "TIMEOUT"
+    assert pings == ["ping"]  # only the wait before the open
