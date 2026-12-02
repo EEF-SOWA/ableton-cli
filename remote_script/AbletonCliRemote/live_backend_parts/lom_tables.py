@@ -264,6 +264,7 @@ PROPS: dict[str, dict[str, Prop]] = {
         "will_record_on_start": _RO_BOOL,
         "has_envelopes": _RO_BOOL,
         # Audio clips only; Live refuses the read on a MIDI clip.
+        "file_path": _RO_STR,
         "sample_length": _RO_INT,
         "grid_quantization": Prop(
             "enum",
