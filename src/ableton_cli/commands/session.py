@@ -9,8 +9,8 @@ import typer
 
 from ..capture import capture_direct, capture_mix, capture_session, capture_tracks
 from ..client.events import EventStream
-from ..errors import read_only_violation
-from ..runtime import execute_command, get_client, get_runtime
+from ..errors import AppError, read_only_violation
+from ..runtime import emit_app_error, execute_command, get_client, get_runtime
 from ..session_diff import compute_session_diff
 from ..watch import WATCH_SCOPES, run_watch_loop
 from ._client_command_runner import CommandSpec
@@ -422,6 +422,8 @@ def session_watch(
         )
     except KeyboardInterrupt:
         raise typer.Exit(code=0) from None
+    except AppError as exc:
+        emit_app_error(ctx, command="session watch", args=args, exc=exc)
 
 
 KNOWN_EVENTS: tuple[str, ...] = (
@@ -496,6 +498,8 @@ def session_events(
             typer.echo(json.dumps(event))
     except KeyboardInterrupt:
         raise typer.Exit(code=0) from None
+    except AppError as exc:
+        emit_app_error(ctx, command="session events", args=args, exc=exc)
     finally:
         stream.close()
 

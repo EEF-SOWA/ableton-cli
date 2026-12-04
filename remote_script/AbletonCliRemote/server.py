@@ -181,6 +181,10 @@ def _validate_idempotency_key(meta: dict[str, Any]) -> None:
 
 class _CommandTCPServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
+    # server_close() runs on Live's main thread at disconnect; joining handlers blocked in
+    # readline() or waiting on that same thread would hang Live.
+    daemon_threads = True
+    block_on_close = False
 
     def __init__(
         self,

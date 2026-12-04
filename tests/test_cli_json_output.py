@@ -636,3 +636,21 @@ def test_read_only_batch_rejects_write_steps(runner, cli_app, tmp_path: Path) ->
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "READ_ONLY_VIOLATION"
+
+
+def test_config_init_writes_defaults_and_refuses_to_overwrite(runner, cli_app, tmp_path) -> None:
+    from ableton_cli.config import DEFAULT_SETTINGS, resolve_settings
+
+    config_path = tmp_path / "config.toml"
+    base = ["--config", str(config_path), "--output", "json", "config", "init"]
+
+    first = runner.invoke(cli_app, base)
+    assert first.exit_code == 0, first.stdout
+    settings = resolve_settings(config_path=config_path)
+    assert settings.protocol_version == DEFAULT_SETTINGS.protocol_version
+
+    config_path.write_text('port = 8766\nauth_token = "keep"\n', encoding="utf-8")
+    second = runner.invoke(cli_app, base)
+    assert second.exit_code == 2
+    assert json.loads(second.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+    assert "port = 8766" in config_path.read_text(encoding="utf-8")

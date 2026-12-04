@@ -140,9 +140,10 @@ def click_button(label: str, osascript: Callable[[str], str] = _osascript) -> No
 
 # Dialog policy for open/save/restart. Matched case-insensitively on the dialog text; the first
 # rule with a matching word wins. A dialog no rule matches is clicked only when it has one button.
+# "unsaved" comes first: its message carries the Set name, which may itself contain "recover".
 DIALOG_POLICY: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("recovery", _RECOVER_MESSAGE_WORDS),
     ("unsaved", ("save changes", "변경 사항을 저장", "변경사항을 저장")),
+    ("recovery", _RECOVER_MESSAGE_WORDS),
     (
         "dismiss",
         (
@@ -174,7 +175,10 @@ UNSAVED_CHOICES = ("save", "discard", "fail")
 
 def dialog_kind(dialog: LiveDialog) -> str | None:
     text = dialog.message.lower()
-    return next((kind for kind, words in DIALOG_POLICY if any(w in text for w in words)), None)
+    kind = next((kind for kind, words in DIALOG_POLICY if any(w in text for w in words)), None)
+    if kind == "recovery" and not dialog.is_recovery:
+        return None
+    return kind
 
 
 def choose_button(dialog: LiveDialog, *, recover: bool, unsaved: str) -> str | None:

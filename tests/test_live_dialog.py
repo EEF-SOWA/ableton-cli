@@ -157,6 +157,12 @@ def test_wait_and_recover_stops_clicking_after_max_clicks() -> None:
             "fail",
             None,
         ),
+        (
+            LiveDialog("Save changes to 'Recovered Vocals'?", ("Yes", "No", "Cancel")),
+            False,
+            "fail",
+            None,
+        ),
         (LiveDialog("Save changes to 'Idea'?", ("Yes", "No", "Cancel")), False, "save", "Yes"),
         (LiveDialog("Save changes to 'Idea'?", ("Yes", "No", "Cancel")), False, "discard", "No"),
         (

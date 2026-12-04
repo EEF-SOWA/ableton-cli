@@ -145,10 +145,9 @@ class _RecordingClient:
         track: int,
         clip: int,
         notes: list[dict[str, Any]],
-        *,
-        start_time: float | None = None,
-        end_time: float | None = None,
-        pitch: int | None = None,
+        start_time: float | None,
+        end_time: float | None,
+        pitch: int | None,
     ) -> dict[str, Any]:
         self.calls.append(
             (

@@ -74,3 +74,27 @@ def test_session_watch_rejects_unknown_scope(runner, cli_app, monkeypatch) -> No
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_session_watch_reports_remote_errors_as_json_envelope(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import session
+    from ableton_cli.errors import AppError, ErrorCode, ExitCode
+
+    class _DownClient:
+        def session_snapshot(self) -> dict:
+            raise AppError(
+                error_code=ErrorCode.ABLETON_NOT_REACHABLE,
+                message="down",
+                hint="start Live",
+                exit_code=ExitCode.ABLETON_NOT_CONNECTED,
+            )
+
+    monkeypatch.setattr(session, "get_client", lambda ctx: _DownClient())
+
+    result = runner.invoke(cli_app, ["--output", "json", "session", "watch", "--count", "1"])
+
+    assert result.exit_code == ExitCode.ABLETON_NOT_CONNECTED.value
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["command"] == "session watch"
+    assert payload["error"]["code"] == "ABLETON_NOT_REACHABLE"

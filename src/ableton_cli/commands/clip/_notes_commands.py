@@ -327,7 +327,9 @@ def _run_import_midi(
     notes = parsed["notes"]
     client = resolve_client(ctx)
     result = (
-        client.replace_clip_notes(valid_track, valid_clip, notes)
+        client.replace_clip_notes(
+            valid_track, valid_clip, notes, start_time=None, end_time=None, pitch=None
+        )
         if valid_mode == "replace"
         else client.add_notes_to_clip(valid_track, valid_clip, notes)
     )

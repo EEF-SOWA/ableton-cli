@@ -242,7 +242,7 @@ def render_default_config() -> str:
             "port = 8765",
             "timeout_ms = 15000",
             'log_level = "INFO"',
-            "protocol_version = 2",
+            f"protocol_version = {DEFAULT_SETTINGS.protocol_version}",
             "",
         ]
     )
@@ -251,6 +251,14 @@ def render_default_config() -> str:
 def init_config_file(path: Path, dry_run: bool = False) -> dict[str, Any]:
     content = render_default_config()
     existed = path.exists()
+    if existed and not dry_run:
+        # Rewriting would drop the user's port and auth_token.
+        raise AppError(
+            error_code=ErrorCode.INVALID_ARGUMENT,
+            message=f"Config file already exists: {path}",
+            hint="Change values with 'ableton-cli config set', or delete the file first.",
+            exit_code=ExitCode.INVALID_ARGUMENT,
+        )
     if not dry_run:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")

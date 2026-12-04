@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 
@@ -124,6 +124,27 @@ def get_client(ctx: typer.Context) -> AbletonClient:
     return runtime.client()
 
 
+def emit_app_error(
+    ctx: typer.Context, *, command: str, args: dict[str, Any], exc: AppError
+) -> NoReturn:
+    """Print an AppError as the command's error envelope and exit with its code."""
+    runtime = get_runtime(ctx)
+    serialized_error = exc.to_payload()
+    payload = error_payload(
+        command=command,
+        args=args,
+        code=serialized_error["code"],
+        message=exc.message,
+        hint=exc.hint,
+        details=exc.details or None,
+    )
+    if runtime.output_mode == OutputMode.JSON:
+        emit_json(payload)
+    else:
+        emit_human_error(serialized_error["code"], exc.message, exc.hint)
+    raise typer.Exit(exc.exit_code.value) from exc
+
+
 def execute_command(
     ctx: typer.Context,
     *,
@@ -172,20 +193,7 @@ def execute_command(
     except typer.Exit:
         raise
     except AppError as exc:
-        serialized_error = exc.to_payload()
-        payload = error_payload(
-            command=command,
-            args=args,
-            code=serialized_error["code"],
-            message=exc.message,
-            hint=exc.hint,
-            details=exc.details or None,
-        )
-        if runtime.output_mode == OutputMode.JSON:
-            emit_json(payload)
-        else:
-            emit_human_error(serialized_error["code"], exc.message, exc.hint)
-        raise typer.Exit(exc.exit_code.value) from exc
+        emit_app_error(ctx, command=command, args=args, exc=exc)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Unhandled command failure")
         code = ErrorCode.INTERNAL_ERROR.value

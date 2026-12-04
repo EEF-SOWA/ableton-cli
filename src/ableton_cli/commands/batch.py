@@ -11,7 +11,7 @@ import typer
 
 from ..capabilities import parse_supported_commands, required_remote_commands
 from ..errors import AppError, ErrorCode, ExitCode
-from ..runtime import execute_command, get_client, get_runtime
+from ..runtime import emit_app_error, execute_command, get_client, get_runtime
 from ._validation import invalid_argument, require_non_empty_string
 
 batch_app = typer.Typer(help="Batch commands", no_args_is_help=True)
@@ -775,7 +775,12 @@ def batch_stream(
             action=lambda: {},
         )
 
-    client = get_client(ctx)
+    try:
+        client = get_client(ctx)
+    except AppError as exc:
+        emit_app_error(
+            ctx, command="batch stream", args={"continue_on_error": continue_on_error}, exc=exc
+        )
     for line_number, raw_line in enumerate(sys.stdin, start=1):
         line = raw_line.strip()
         if not line:
