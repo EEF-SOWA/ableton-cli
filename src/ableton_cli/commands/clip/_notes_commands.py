@@ -9,6 +9,7 @@ import typer
 from ...audio_analysis.groove import extract_groove
 from ...midi_export import MidiExportError, export_midi
 from ...midi_import import MidiImportError, parse_midi_file
+from ...runtime import require_writable
 from .._params import (
     ClipArgument,
     EndTimeFilterOption,
@@ -390,6 +391,7 @@ def clip_notes_export_midi(
     ] = None,
 ) -> None:
     def _run() -> dict[str, object]:
+        require_writable(ctx, "clip notes export-midi")
         valid_track, valid_clip = validate_track_and_clip(track=track, clip=clip)
         client = resolve_client(ctx)
         notes = client.get_clip_notes(

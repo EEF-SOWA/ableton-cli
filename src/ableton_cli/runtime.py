@@ -13,7 +13,7 @@ from .command_specs import command_spec_map
 from .compact import compact_payload
 from .config import Settings
 from .contracts import validate_command_contract
-from .errors import AppError, ErrorCode, ExitCode
+from .errors import AppError, ErrorCode, ExitCode, read_only_violation
 from .output import (
     OutputMode,
     emit_human_error,
@@ -117,6 +117,12 @@ def get_runtime(ctx: typer.Context) -> RuntimeContext:
     if not isinstance(runtime, RuntimeContext):
         raise RuntimeError("Runtime context is not initialized")
     return runtime
+
+
+def require_writable(ctx: typer.Context, command: str) -> None:
+    """Block a command that writes outside the client, which the client's guard never sees."""
+    if get_runtime(ctx).read_only:
+        raise read_only_violation(command)
 
 
 def get_client(ctx: typer.Context) -> AbletonClient:

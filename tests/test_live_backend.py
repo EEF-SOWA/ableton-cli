@@ -4603,3 +4603,21 @@ def test_live_backend_track_routing_set_with_none_channel_keeps_live_default() -
     assert updated["current"]["type"] == "Resampling"
     assert updated["current"]["channel"] == ""
     assert updated["available"]["channels"] == [""]
+
+
+def test_live_backend_clip_notes_cover_a_loop_past_the_clip_length() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 1, 8.0)
+    backend.add_notes_to_clip(
+        0,
+        1,
+        [{"pitch": 60, "start_time": 12.0, "duration": 1.0, "velocity": 100, "mute": False}],
+    )
+    clip = surface.song().tracks[0].clip_slots[1].clip
+    # Loop 8..16: Live reports length 8, but the note at 12 sits inside the loop.
+    clip.loop_start, clip.loop_end, clip.start_marker, clip.end_marker = 8.0, 16.0, 8.0, 16.0
+
+    assert backend.get_clip_notes(0, 1, None, None, None)["note_count"] == 1
+    backend.clear_clip_notes(0, 1, None, None, None)
+    assert backend.get_clip_notes(0, 1, None, None, None)["note_count"] == 0

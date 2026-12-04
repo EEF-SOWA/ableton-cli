@@ -36,7 +36,19 @@ def _quit(app: str, pgrep: Callable[[str], list[int]], run: Callable[[list[str]]
     if not pgrep(app):
         return
     try:
-        run(["osascript", "-e", f'tell application "{app}" to quit'])
+        # The name goes in as an argument, never into the script text.
+        run(
+            [
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                "tell application (item 1 of argv) to quit",
+                "-e",
+                "end run",
+                app,
+            ]
+        )
     except AppError:
         # Live blocked on a dialog (Settings, save prompt) times the quit out; treat it as
         # "Live ignored the quit" and let the grace period and force-kill take over.
@@ -46,6 +58,17 @@ def _quit(app: str, pgrep: Callable[[str], list[int]], run: Callable[[list[str]]
 def _force_kill(pids: list[int], run: Callable[[list[str]], None]) -> None:
     for pid in pids:
         run(["kill", "-9", str(pid)])
+
+
+def app_pids(app: str, ps_output: str) -> list[int]:
+    """PIDs whose executable lives inside <app>.app; a plain substring, not a regex."""
+    marker = f"/{app}.app/Contents/MacOS/"
+    pids = []
+    for line in ps_output.splitlines():
+        pid, _, comm = line.strip().partition(" ")
+        if pid.isdigit() and marker in comm:
+            pids.append(int(pid))
+    return pids
 
 
 def restart_live(
@@ -63,13 +86,15 @@ def restart_live(
     if pgrep is None:
 
         def pgrep(name: str) -> list[int]:
+            # Not `pgrep -f`: that regex matches any command line mentioning the name,
+            # and every match is force-killed.
             result = subprocess.run(
-                ["pgrep", "-f", name],
+                ["ps", "-axo", "pid=,comm="],
                 capture_output=True,
                 text=True,
                 timeout=10,
             )
-            return [int(line) for line in result.stdout.split() if line.isdigit()]
+            return app_pids(name, result.stdout)
 
     if launch is None:
 

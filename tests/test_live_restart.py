@@ -1,6 +1,29 @@
 from __future__ import annotations
 
-from ableton_cli.live_restart import restart_live
+from ableton_cli.live_restart import app_pids, restart_live
+
+_QUIT_LIVE = [
+    "osascript",
+    "-e",
+    "on run argv",
+    "-e",
+    "tell application (item 1 of argv) to quit",
+    "-e",
+    "end run",
+    "Live",
+]
+
+
+def test_app_pids_matches_only_the_app_bundle_executable() -> None:
+    ps_output = (
+        "  101 /Applications/Ableton Live 12 Suite.app/Contents/MacOS/Live\n"
+        "  102 /usr/bin/tail\n"
+        "  103 /Applications/Ableton Live 12 Suite Beta.app/Contents/MacOS/Live\n"
+        "  104 /opt/homebrew/bin/python3\n"
+    )
+    # tail/python whose arguments mention the app name are not Live; neither is a sibling app.
+    assert app_pids("Ableton Live 12 Suite", ps_output) == [101]
+    assert app_pids(".", ps_output) == []
 
 
 def test_restart_live_quits_gracefully_and_relaunches() -> None:
@@ -21,7 +44,7 @@ def test_restart_live_quits_gracefully_and_relaunches() -> None:
     )
 
     assert cmds == [
-        ["osascript", "-e", 'tell application "Live" to quit'],
+        _QUIT_LIVE,
         ["open", "-a", "Live"],
     ]
     assert result == {"app": "Live", "grace_seconds": 10.0, "force_killed": False}
@@ -115,7 +138,7 @@ def test_restart_live_force_kills_when_the_quit_request_times_out() -> None:
     )
 
     assert cmds == [
-        ["osascript", "-e", 'tell application "Live" to quit'],
+        _QUIT_LIVE,
         ["kill", "-9", "123"],
         ["open", "-a", "Live"],
     ]

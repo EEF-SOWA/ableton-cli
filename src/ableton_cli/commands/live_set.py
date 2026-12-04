@@ -8,7 +8,7 @@ from ..errors import AppError
 from ..live_dialog import UNSAVED_CHOICES
 from ..live_restart import DEFAULT_APP
 from ..live_set import open_set, restart_set, save_set
-from ..runtime import execute_command, get_client
+from ..runtime import execute_command, get_client, require_writable
 from ._validation import invalid_argument
 
 live_set_app = typer.Typer(help="Save and open Live Sets (macOS)", no_args_is_help=True)
@@ -35,7 +35,12 @@ def _check_unsaved(unsaved: str, yes: bool) -> None:
 @live_set_app.command("save")
 def live_set_save(ctx: typer.Context) -> None:
     """Save the open Set to its own file (File > Save Live Set); notices are clicked away."""
-    execute_command(ctx, command="live-set save", args={}, action=save_set)
+
+    def _run() -> dict[str, object]:
+        require_writable(ctx, "live-set save")
+        return save_set()
+
+    execute_command(ctx, command="live-set save", args={}, action=_run)
 
 
 @live_set_app.command("open")
@@ -49,6 +54,8 @@ def live_set_open(
 
     def _run() -> dict[str, object]:
         _check_unsaved(unsaved, yes)
+        if unsaved != "fail":
+            require_writable(ctx, "live-set open")
         return open_set(path, unsaved=unsaved)
 
     execute_command(
@@ -97,6 +104,7 @@ def live_set_restart(
                 hint="Add --yes to confirm the Live restart.",
             )
         _check_unsaved(unsaved, yes)
+        require_writable(ctx, "live-set restart")
         return restart_set(
             ping=_ping, save=save, path=path, unsaved=unsaved, recover=recover, app=app
         )

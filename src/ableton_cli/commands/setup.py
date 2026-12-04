@@ -16,7 +16,13 @@ from ..live_restart import DEFAULT_APP, restart_live
 from ..plugins.environment import PluginEnvironment
 from ..plugins.manifest import plugin_manifest_path
 from ..plugins.status import plugin_health
-from ..runtime import RuntimeContext, execute_command, get_client, get_runtime
+from ..runtime import (
+    RuntimeContext,
+    execute_command,
+    get_client,
+    get_runtime,
+    require_writable,
+)
 from ._validation import invalid_argument, require_non_empty_string
 
 config_app = typer.Typer(help="Configuration commands", no_args_is_help=True)
@@ -66,11 +72,16 @@ def config_init(
     runtime = get_runtime(ctx)
     config_path = Path(runtime.settings.config_path or default_config_path())
 
+    def _run() -> dict[str, object]:
+        if not dry_run:
+            require_writable(ctx, "config init")
+        return init_config_file(path=config_path, dry_run=dry_run)
+
     execute_command(
         ctx,
         command="config init",
         args={"path": str(config_path), "dry_run": dry_run},
-        action=lambda: init_config_file(path=config_path, dry_run=dry_run),
+        action=_run,
     )
 
 
@@ -118,6 +129,7 @@ def config_set(
         )
 
     def _run() -> dict[str, object]:
+        require_writable(ctx, "config set")
         runtime = get_runtime(ctx)
         config_path = Path(runtime.settings.config_path or default_config_path())
         normalized_key, parsed_value = _parse_value(key, value)
@@ -218,6 +230,8 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
     ) -> None:
         def _run() -> dict[str, object]:
             runtime = get_runtime(ctx)
+            if not dry_run:
+                require_writable(ctx, "install-remote-script")
             if no_recover and not restart_live_flag:
                 raise invalid_argument(
                     message="--no-recover only applies with --restart-live.",
@@ -304,6 +318,8 @@ def _register_install_skill_command(app: typer.Typer) -> None:
 
         def _run() -> dict[str, object]:
             runtime = get_runtime(ctx)
+            if not dry_run:
+                require_writable(ctx, "install-skill")
             return install_skill(
                 yes=yes,
                 dry_run=dry_run,

@@ -79,12 +79,20 @@ class LiveBackendClipNotesMixin:
 
     def _clip_note_vector(self, clip_obj: Any) -> Any:
         # Live's apply_note_modifications only accepts this vector object, mutated in place.
-        time_span = max(float(getattr(clip_obj, "length", 0.0)), 0.0) + 1.0
+        # Note times are absolute clip time while length is only the loop length, so a loop at
+        # 8..16 has length 8: span the markers and the loop, not 0..length.
+        def bound(name: str, default: float) -> float:
+            value = getattr(clip_obj, name, None)
+            return float(value) if isinstance(value, (int, float)) else default
+
+        length = max(bound("length", 0.0), 0.0)
+        from_time = min(0.0, bound("start_marker", 0.0), bound("loop_start", 0.0))
+        to_time = max(length, bound("end_marker", length), bound("loop_end", length))
         return clip_obj.get_notes_extended(
             from_pitch=0,
             pitch_span=128,
-            from_time=0.0,
-            time_span=time_span,
+            from_time=from_time,
+            time_span=to_time - from_time + 1.0,
         )
 
     def _clip_note_objects(self, clip_obj: Any) -> list[Any]:

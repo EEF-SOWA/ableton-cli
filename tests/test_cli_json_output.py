@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 
 def test_config_show_outputs_json_envelope(runner, cli_app, tmp_path) -> None:
     config_path = tmp_path / "config.toml"
@@ -654,3 +656,22 @@ def test_config_init_writes_defaults_and_refuses_to_overwrite(runner, cli_app, t
     assert second.exit_code == 2
     assert json.loads(second.stdout)["error"]["code"] == "INVALID_ARGUMENT"
     assert "port = 8766" in config_path.read_text(encoding="utf-8")
+
+
+def test_read_only_blocks_local_writes_outside_the_client(
+    runner, cli_app, tmp_path, monkeypatch
+) -> None:
+    from ableton_cli.commands import live_set
+
+    monkeypatch.setattr(live_set, "save_set", lambda: pytest.fail("save_set ran"))
+    config_path = tmp_path / "config.toml"
+    base = ["--config", str(config_path), "--output", "json", "--read-only"]
+
+    for argv in (["config", "init"], ["config", "set", "port", "9000"], ["live-set", "save"]):
+        result = runner.invoke(cli_app, [*base, *argv])
+        assert result.exit_code == 20, (argv, result.stdout)
+        assert json.loads(result.stdout)["error"]["code"] == "READ_ONLY_VIOLATION"
+    assert not config_path.exists()
+
+    dry = runner.invoke(cli_app, [*base, "config", "init", "--dry-run"])
+    assert dry.exit_code == 0, dry.stdout

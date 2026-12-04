@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -17,12 +18,30 @@ from .tools import ToolSpec, build_tools, command_argv
 
 #: Without --timeout-ms the CLI uses its config timeout; this only bounds a hung child.
 _DEFAULT_PROCESS_TIMEOUT_S = 120.0
+#: After a timeout the child gets SIGINT and this long to run its cleanup before SIGKILL.
+_INTERRUPT_GRACE_S = 10.0
 
 Runner = Callable[[list[str], float], subprocess.CompletedProcess[str]]
 
 
-def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+def _run(
+    argv: list[str], timeout: float, grace: float = _INTERRUPT_GRACE_S
+) -> subprocess.CompletedProcess[str]:
+    with subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # SIGINT, not SIGKILL: the CLI's finally blocks undo solo, bypass and temp tracks.
+            process.send_signal(signal.SIGINT)
+            try:
+                stdout, stderr = process.communicate(timeout=grace)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate()
+            raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr) from None
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
 def call_tool(

@@ -166,3 +166,24 @@ def test_real_subprocess_dry_run(tools) -> None:  # noqa: ANN001
 def test_command_dry_run_is_not_duplicated(tools) -> None:  # noqa: ANN001
     argv = command_argv(tools["remix_apply"], {"project": "a.als", "dry_run": True})
     assert "--dry-run" not in argv
+
+
+def test_run_interrupts_a_timed_out_child_so_its_cleanup_runs() -> None:
+    import subprocess
+    import sys
+
+    from ableton_cli.mcp_server.server import _run
+
+    child = (
+        "import sys, time\n"
+        "try:\n"
+        "    print('started', flush=True)\n"
+        "    time.sleep(30)\n"
+        "except KeyboardInterrupt:\n"
+        "    pass\n"
+        "finally:\n"
+        "    print('cleaned', flush=True)\n"
+    )
+    with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+        _run([sys.executable, "-c", child], timeout=1.0, grace=5.0)
+    assert "cleaned" in excinfo.value.output
