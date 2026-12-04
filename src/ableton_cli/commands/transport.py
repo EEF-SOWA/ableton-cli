@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Annotated
 
@@ -213,7 +214,7 @@ def tempo_set(
     bpm: Annotated[float, typer.Argument(help="Target BPM. Allowed range: 20.0 to 999.0")],
 ) -> None:
     def _method_kwargs() -> dict[str, object]:
-        if bpm < 20.0 or bpm > 999.0:
+        if not math.isfinite(bpm) or bpm < 20.0 or bpm > 999.0:
             raise AppError(
                 error_code=ErrorCode.INVALID_ARGUMENT,
                 message=f"bpm must be between 20.0 and 999.0, got {bpm}",

@@ -235,7 +235,7 @@ def _handle_clip_warp_marker_remove(
 def _handle_clip_gain_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
     track = _track_index("track", args.get("track"))
     clip = _track_index("clip", args.get("clip"))
-    db = float(args.get("db"))
+    db = _as_float("db", args.get("db"))
     return backend.clip_gain_set(track, clip, db)
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -41,7 +42,7 @@ def _invalid_argument(message: str, hint: str) -> CommandError:
 def _as_int(name: str, value: Any) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise _invalid_argument(
             message=f"{name} must be an integer",
             hint=f"Pass a valid integer for '{name}'.",
@@ -50,12 +51,19 @@ def _as_int(name: str, value: Any) -> int:
 
 def _as_float(name: str, value: Any) -> float:
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError) as exc:
         raise _invalid_argument(
             message=f"{name} must be a number",
             hint=f"Pass a valid numeric value for '{name}'.",
         ) from exc
+    # NaN fails every comparison, so range checks downstream would let it through.
+    if not math.isfinite(parsed):
+        raise _invalid_argument(
+            message=f"{name} must be finite",
+            hint=f"Pass a finite numeric value for '{name}'.",
+        )
+    return parsed
 
 
 def _as_str(name: str, value: Any) -> str:

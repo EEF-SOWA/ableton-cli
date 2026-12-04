@@ -4,6 +4,13 @@ import json
 
 import pytest
 
+from ableton_cli.commands._validation import (
+    require_float_in_range,
+    require_non_negative_float,
+    require_positive_float,
+)
+from ableton_cli.errors import AppError
+
 
 def test_tempo_set_rejects_out_of_range_value(runner, cli_app) -> None:
     result = runner.invoke(cli_app, ["--output", "json", "transport", "tempo", "set", "10"])
@@ -1585,3 +1592,32 @@ def test_arrangement_from_session_rejects_invalid_scenes_csv(runner, cli_app) ->
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["transport", "tempo", "set", "nan"],
+        ["transport", "position", "set", "nan"],
+        ["track", "volume", "set", "nan", "--track-index", "0"],
+    ],
+)
+def test_float_arguments_reject_nan(runner, cli_app, args: list[str]) -> None:
+    result = runner.invoke(cli_app, ["--output", "json", *args])
+
+    assert result.exit_code == 2, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_float_validators_reject_non_finite(value: float) -> None:
+    for check in (
+        lambda: require_positive_float("x", value, hint="h"),
+        lambda: require_non_negative_float("x", value, hint="h"),
+        lambda: require_float_in_range("x", value, minimum=0.0, maximum=1.0, hint="h"),
+    ):
+        with pytest.raises(AppError) as exc_info:
+            check()
+        assert exc_info.value.error_code == "INVALID_ARGUMENT"

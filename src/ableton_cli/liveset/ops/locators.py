@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -29,9 +30,14 @@ def _validate_locators(locators: list[dict[str, Any]]) -> list[tuple[float, str]
             )
         raw_time = item["time"]
         raw_name = item["name"]
-        if not isinstance(raw_time, (int, float)) or isinstance(raw_time, bool) or raw_time < 0:
+        if (
+            not isinstance(raw_time, (int, float))
+            or isinstance(raw_time, bool)
+            or not math.isfinite(raw_time)
+            or raw_time < 0
+        ):
             raise _invalid(
-                f"locators[{idx}].time must be >= 0",
+                f"locators[{idx}].time must be a finite number >= 0",
                 "Use non-negative beat times.",
             )
         if not isinstance(raw_name, str) or not raw_name.strip():

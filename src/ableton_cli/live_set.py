@@ -50,15 +50,18 @@ _SAVE_SCRIPT = (
 )
 
 
-def _fail(message: str, hint: str, code: ErrorCode = ErrorCode.INVALID_ARGUMENT) -> AppError:
-    return AppError(
-        error_code=code, message=message, hint=hint, exit_code=ExitCode.EXECUTION_FAILED
-    )
+def _fail(message: str, hint: str, code: ErrorCode = ErrorCode.INTERNAL_ERROR) -> AppError:
+    # Argument errors exit 2; Live-side failures exit 20 like live_restart's.
+    invalid = code == ErrorCode.INVALID_ARGUMENT
+    exit_code = ExitCode.INVALID_ARGUMENT if invalid else ExitCode.EXECUTION_FAILED
+    return AppError(error_code=code, message=message, hint=hint, exit_code=exit_code)
 
 
 def _require_macos() -> None:
     if sys.platform != "darwin":
-        raise _fail("live-set needs macOS", "Save or open the Set in Live itself.")
+        raise _fail(
+            "live-set needs macOS", "Save or open the Set in Live itself.", ErrorCode.UNSUPPORTED_OS
+        )
 
 
 def _is_set_file(path: Path) -> bool:
@@ -118,7 +121,11 @@ def open_set(
     _require_macos()
     target = Path(path).expanduser().resolve()
     if not _is_set_file(target):
-        raise _fail(f"Not a Live Set file: {target}", "Pass an existing .als file.")
+        raise _fail(
+            f"Not a Live Set file: {target}",
+            "Pass an existing .als file.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     if run is None:
 
         def run(cmd: list[str]) -> None:
@@ -155,7 +162,11 @@ def restart_set(
     wait until the Remote Script answers ping."""
     _require_macos()
     if path is not None and not _is_set_file(Path(path).expanduser()):
-        raise _fail(f"Not a Live Set file: {path}", "Pass an existing .als file to --path.")
+        raise _fail(
+            f"Not a Live Set file: {path}",
+            "Pass an existing .als file to --path.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     handled: list[dict[str, Any]] = []
     if save:
         saved = save_set(osascript, sleep)

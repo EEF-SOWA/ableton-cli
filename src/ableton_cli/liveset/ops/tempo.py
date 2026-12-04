@@ -11,6 +11,7 @@ moved so it stays at the same time in seconds around an anchor beat.
 
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from typing import Any
@@ -72,6 +73,12 @@ def write_tempo(
     summary: dict[str, Any] = {"tempo": bpm, "previous_tempo": previous, "tempo_automated": False}
     if keep_seconds:
         target = anchor_beat if anchor_to is None else anchor_to
+        # NaN slips past the beat-0 check in _apply_moves and would write "nan" times.
+        if not (math.isfinite(anchor_beat) and math.isfinite(target)):
+            raise _invalid(
+                "--anchor-beat and --anchor-to must be finite numbers",
+                "Pass finite beat values.",
+            )
         summary.update(_retime_arrangement(document, previous, bpm, anchor_beat, target))
     manual_element.set("Value", _format_bpm(bpm))
     for event in events:
@@ -121,22 +128,38 @@ def _retime_arrangement(
     edits: list[tuple[ET.Element, str, float]] = []
     counts = {"audio_clips": 0, "midi_clips": 0, "locators": 0, "automation_events": 0}
     warped: list[dict[str, str]] = []
+    # MIDI and warped clips play their content in beats, so they keep their beat length.
+    locked: list[tuple[float, list[tuple[ET.Element, float]]]] = []
+    # Old and new (start, end) per lane: keeping beat lengths while a slower tempo pulls
+    # starts together can overlap neighbours.
+    lanes: list[tuple[list[tuple[float, float]], list[tuple[float, float]]]] = []
     for track in document.live_set.findall("Tracks/*"):
         for lane in _CLIP_LANES:
+            old_spans: list[tuple[float, float]] = []
+            spans: list[tuple[float, float]] = []
+            lanes.append((old_spans, spans))
             for clip in track.findall(lane):
                 where = f"{track.tag}/{clip.tag}"
-                edits.append((clip, "Time", _beat(document, clip.get("Time", ""), where)))
+                time = _beat(document, clip.get("Time", ""), where)
+                edits.append((clip, "Time", time))
+                bounds = []
                 for tag in ("CurrentStart", "CurrentEnd"):
                     element = require(document, clip, tag, where=where)
                     raw = require_value(document, clip, tag, where=where)
-                    edits.append((element, "Value", _beat(document, raw, f"{where}/{tag}")))
-                if clip.tag == "MidiClip":
-                    counts["midi_clips"] += 1
-                    continue
-                counts["audio_clips"] += 1
-                if require_value(document, clip, "IsWarped", where=where) == "true":
-                    name = require_value(document, clip, "Name", where=where)
-                    warped.append({"track": track_name(document, track), "clip": name})
+                    bounds.append((element, _beat(document, raw, f"{where}/{tag}")))
+                is_midi = clip.tag == "MidiClip"
+                counts["midi_clips" if is_midi else "audio_clips"] += 1
+                end = bounds[1][1]
+                old_spans.append((time, end))
+                if is_midi or require_value(document, clip, "IsWarped", where=where) == "true":
+                    locked.append((time, bounds))
+                    spans.append((move(time), end + move(time) - time))
+                    if not is_midi:
+                        name = require_value(document, clip, "Name", where=where)
+                        warped.append({"track": track_name(document, track), "clip": name})
+                else:
+                    edits.extend((element, "Value", old) for element, old in bounds)
+                    spans.append((move(time), move(end)))
     for locator in document.live_set.findall("Locators/Locators/Locator"):
         element = require(document, locator, "Time", where="Locator")
         raw = require_value(document, locator, "Time", where="Locator")
@@ -148,12 +171,29 @@ def _retime_arrangement(
             if time >= 0:  # the initial event (Time -63072000) is not on the timeline
                 edits.append((event, "Time", time))
                 counts["automation_events"] += 1
+    overlaps = sum(_overlaps(new) - _overlaps(old) for old, new in lanes)
+    if overlaps > 0:
+        raise _invalid(
+            f"{overlaps} arrangement clips would overlap their neighbour after the move",
+            "MIDI and warped clips keep their beat length; shorten them or space them out first.",
+        )
     _apply_moves(edits, move)
+    for time, bounds in locked:
+        # Shift the bounds by the beats Time moved, so the length stays.
+        shift = move(time) - time
+        for element, old in bounds:
+            element.set("Value", _format_beat(old + shift))
     warnings = []
     if counts["midi_clips"]:
-        warnings.append("MIDI clip notes stay in beats, so they play at the new tempo.")
+        warnings.append(
+            "MIDI clips keep their length in beats; only their start was moved, "
+            "so notes play at the new tempo."
+        )
     if warped:
-        warnings.append("Warped audio clips follow the new tempo; only their start was moved.")
+        warnings.append(
+            "Warped audio clips keep their length in beats and follow the new tempo; "
+            "only their start was moved."
+        )
     return {
         "keep_seconds": True,
         "anchor_beat": anchor_beat,
@@ -162,6 +202,13 @@ def _retime_arrangement(
         "warped_clips": warped,
         "warnings": warnings,
     }
+
+
+def _overlaps(spans: list[tuple[float, float]]) -> int:
+    ordered = sorted(spans)
+    return sum(
+        1 for (_, end), (start, _) in zip(ordered, ordered[1:], strict=False) if end > start + 1e-9
+    )
 
 
 def _apply_moves(

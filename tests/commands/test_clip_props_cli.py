@@ -142,6 +142,36 @@ def test_session_clip_props_commands_output_json(runner, cli_app, monkeypatch) -
     assert json.loads(gain.stdout)["result"]["gain_db"] == -3.0
 
 
+def test_clip_loop_set_rejects_end_before_start_as_invalid_argument(
+    runner, cli_app, monkeypatch
+) -> None:
+    from ableton_cli.commands import clip
+
+    monkeypatch.setattr(clip, "get_client", lambda ctx: _ClipPropsClient())
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "clip",
+            "loop",
+            "set",
+            "0",
+            "0",
+            "--start",
+            "4",
+            "--end",
+            "2",
+            "--enabled",
+            "true",
+        ],
+    )
+
+    assert result.exit_code == 2, result.stdout
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
 def test_clip_warp_marker_add_allows_omitted_sample_time(runner, cli_app, monkeypatch) -> None:
     from ableton_cli.commands import clip
 

@@ -333,11 +333,12 @@ class LiveBackendContext:
     ) -> str:
         self._ensure_stable_ref_state()
         canonical_target = self._unwrap_live_object(target)
-        if locator is None:
-            locator = self._stable_ref_locator(kind, target)
         # A ref follows its Live object. Only an object without ``_live_ptr``
         # cannot be recognised again, and falls back to its position.
         live_ptr = self._live_ptr(canonical_target)
+        # The locator scan walks every track/device/parameter; a ptr hit never reads it.
+        if locator is None and live_ptr is None:
+            locator = self._stable_ref_locator(kind, target)
         token = None
         if live_ptr is not None:
             token = self._stable_ref_by_live_ptr.get((kind, live_ptr))

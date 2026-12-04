@@ -224,10 +224,43 @@ def test_handle_dialogs_clicks_until_none_remains_and_records_them() -> None:
 
 
 def test_handle_dialogs_times_out_without_reaching_done() -> None:
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
     done, handled = handle_dialogs(
-        lambda: False, timeout=1, read=lambda: None, click=lambda _l: None, sleep=lambda _s: None
+        lambda: False,
+        timeout=1,
+        read=lambda: None,
+        click=lambda _l: None,
+        sleep=sleep,
+        clock=lambda: now[0],
     )
     assert (done, handled) == (False, [])
+
+
+def test_handle_dialogs_counts_time_spent_in_done_toward_the_timeout() -> None:
+    now = [0.0]
+    calls: list[float] = []
+
+    def slow_done() -> bool:
+        calls.append(now[0])
+        now[0] += 50.0  # a ping that blocks for 50 s
+        return False
+
+    done, _handled = handle_dialogs(
+        slow_done,
+        timeout=120,
+        read=lambda: None,
+        click=lambda _l: None,
+        sleep=lambda _s: None,
+        clock=lambda: now[0],
+    )
+
+    assert done is False
+    assert len(calls) == 3
+    assert now[0] <= 120 + 50.0
 
 
 def test_handle_dialogs_raises_on_an_unknown_dialog_without_clicking() -> None:

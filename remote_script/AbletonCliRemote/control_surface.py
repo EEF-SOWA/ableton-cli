@@ -150,7 +150,10 @@ class AbletonCliRemoteSurface(_ControlSurface):
         provided_auth_token = meta.get("auth_token")
         if self._auth_token is not None and (
             not isinstance(provided_auth_token, str)
-            or not hmac.compare_digest(provided_auth_token, self._auth_token)
+            # compare_digest rejects non-ASCII str, so compare UTF-8 bytes.
+            or not hmac.compare_digest(
+                provided_auth_token.encode("utf-8"), self._auth_token.encode("utf-8")
+            )
         ):
             raise CommandExecutionError(
                 code=RemoteErrorCode.UNAUTHORIZED.value,

@@ -521,3 +521,33 @@ def test_response_cache_evicts_the_oldest_keys(monkeypatch: pytest.MonkeyPatch) 
     assert len(dispatched) == 5
     assert evicted_retry.result == {"tempo": 120.0}
     assert cached_retry.result == {"tempo": 120.0, "idempotent_replay": True}
+
+
+def test_surface_compares_non_ascii_auth_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        control_surface_module,
+        "dispatch_command",
+        lambda _backend, name, args: {"handled": name, "args": args},
+    )
+    surface = _make_surface(
+        monkeypatch,
+        remote_config=RemoteConfig(host="127.0.0.1", port=8765, auth_token="비밀-토큰"),
+    )
+
+    try:
+        result = surface._execute_command_from_server_thread(
+            "song_info",
+            {},
+            {"request_timeout_ms": 100, "auth_token": "비밀-토큰"},
+        )
+        with pytest.raises(CommandExecutionError) as wrong_token:
+            surface._execute_command_from_server_thread(
+                "song_info",
+                {},
+                {"request_timeout_ms": 100, "auth_token": "다른-토큰"},
+            )
+    finally:
+        surface.disconnect()
+
+    assert result == {"handled": "song_info", "args": {}}
+    assert wrong_token.value.code == "UNAUTHORIZED"

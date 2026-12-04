@@ -210,6 +210,12 @@ def test_keep_seconds_keeps_every_unwarped_clip_at_the_same_seconds(
     after = _clip_seconds(document.root, 124.0)
     for name in ("INST", "Ad-lib", "Take 1"):
         assert after[name] == pytest.approx(before[name], abs=1e-6)
+    # Warped and MIDI clips move their start but keep their length in beats.
+    for name, length in (("Loop", 16.0), ("Chords", 16.0)):
+        start, current_start, current_end = (v * 124.0 / 60.0 for v in after[name])
+        assert start == pytest.approx(before[name][0] * 124.0 / 60.0)
+        assert current_start == pytest.approx(start)
+        assert current_end - current_start == pytest.approx(length)
     assert summary["moved_audio_clips"] == 4
     assert summary["moved_midi_clips"] == 1
     assert summary["warped_clips"] == [{"track": "Vox", "clip": "Loop"}]
@@ -255,3 +261,30 @@ def test_without_keep_seconds_clips_stay_on_their_beats(live_set_factory) -> Non
 
     assert "warped_clips" not in summary
     assert _clip_named(document.root, "INST").get("Time") == "64.0"
+
+
+def test_keep_seconds_refuses_a_slowdown_that_overlaps_beat_locked_clips(
+    live_set_factory,  # noqa: ANN001
+) -> None:
+    spec = SetSpec(
+        tempo=120.0,
+        tempo_envelope=[("-63072000", "120")],
+        tracks=[TrackSpec(tag="MidiTrack", id=11, name="Keys")],
+    )
+
+    def mutate(root: ET.Element) -> None:
+        (midi,) = root.findall("LiveSet/Tracks/*")
+        lane = midi.find("DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
+        # Back to back at 120 BPM; at 90 BPM the second start moves to 12 but the first
+        # still ends at 16.
+        _arrangement_clip(lane, "MidiClip", 0.0, 16.0, warped=False, name="A")
+        _arrangement_clip(lane, "MidiClip", 16.0, 32.0, warped=False, name="B")
+
+    document = load_live_set(live_set_factory(spec, mutate=mutate))
+
+    with pytest.raises(Exception) as excinfo:
+        write_tempo(document, 90.0, keep_seconds=True)
+
+    assert excinfo.value.error_code == "INVALID_ARGUMENT"  # type: ignore[attr-defined]
+    second = next(c for c in document.root.iter("MidiClip") if c.find("Name").get("Value") == "B")
+    assert second.get("Time") == "16.0"

@@ -31,12 +31,14 @@ _TO_MIDI = {
 }
 
 
-def _fail(message: str, hint: str) -> AppError:
+def _fail(message: str, hint: str, code: ErrorCode = ErrorCode.INTERNAL_ERROR) -> AppError:
+    # Argument errors exit 2; Live-side failures exit 20 like live_restart's.
+    invalid = code == ErrorCode.INVALID_ARGUMENT
     return AppError(
-        error_code=ErrorCode.INVALID_ARGUMENT,
+        error_code=code,
         message=message,
         hint=hint,
-        exit_code=ExitCode.EXECUTION_FAILED,
+        exit_code=ExitCode.INVALID_ARGUMENT if invalid else ExitCode.EXECUTION_FAILED,
     )
 
 
@@ -142,7 +144,7 @@ def _raise_if_refused(osascript: Callable[[str], str]) -> None:
 
 def _require_macos() -> None:
     if sys.platform != "darwin":
-        raise _fail("live-menu needs macOS", "Use Live's menus directly.")
+        raise _fail("live-menu needs macOS", "Use Live's menus directly.", ErrorCode.UNSUPPORTED_OS)
 
 
 def _index_ref(index: int) -> dict[str, Any]:
@@ -166,10 +168,18 @@ def group_tracks(
     _require_macos()
     names = _track_names(client)
     if not 0 <= first <= last < len(names):
-        raise _fail(f"tracks {first}..{last} are not in the set", "Use indexes from tracks list.")
+        raise _fail(
+            f"tracks {first}..{last} are not in the set",
+            "Use indexes from tracks list.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     wanted = names[first : last + 1]
     if len(set(wanted)) != len(wanted) or any(names.count(n) > 1 for n in wanted):
-        raise _fail("The tracks to group need unique names", "Rename duplicates first.")
+        raise _fail(
+            "The tracks to group need unique names",
+            "Rename duplicates first.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     client.view_show("session")
     client.view_select(track_ref=_index_ref(first))  # makes Live scroll to it
     activate(osascript)
@@ -210,9 +220,17 @@ def ungroup_track(
     _require_macos()
     names = _track_names(client)
     if not 0 <= track < len(names):
-        raise _fail(f"track {track} is not in the set", "Use an index from tracks list.")
+        raise _fail(
+            f"track {track} is not in the set",
+            "Use an index from tracks list.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     if not client.lom_get(kind="track", track=track)["values"].get("is_foldable"):
-        raise _fail(f"Track {track} is not a group track", "Ungroup a group track.")
+        raise _fail(
+            f"Track {track} is not a group track",
+            "Ungroup a group track.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     client.view_show("session")
     client.view_select(track_ref=_index_ref(track))
     activate(osascript)
@@ -280,7 +298,11 @@ def clip_to_midi(
     """Create > Slice/Convert ... to New MIDI Track for an audio clip."""
     _require_macos()
     if kind not in _TO_MIDI:
-        raise _fail(f"kind must be one of {', '.join(_TO_MIDI)}", "Pick a conversion.")
+        raise _fail(
+            f"kind must be one of {', '.join(_TO_MIDI)}",
+            "Pick a conversion.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     before = len(_track_names(client))
     client.view_show("session")
     client.view_select(track_ref=_index_ref(track), clip=clip)

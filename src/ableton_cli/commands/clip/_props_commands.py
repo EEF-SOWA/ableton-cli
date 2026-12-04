@@ -98,7 +98,10 @@ def _register_loop_set(loop_app: typer.Typer, run_client_command_spec: CommandRu
             )
             valid_end = require_non_negative_float("end", end, hint="Use a non-negative --end.")
             if valid_end <= valid_start:
-                raise typer.BadParameter("end must be greater than start")
+                raise invalid_argument(
+                    message="end must be greater than start",
+                    hint="Pass an --end greater than --start.",
+                )
             return {
                 "track": require_track_index(track),
                 "clip": _clip_index(clip),

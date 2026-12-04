@@ -626,8 +626,9 @@ the Remote Script and file access on its own.
   take lanes included), locator and arrangement automation event so it keeps its time in
   seconds: `new = anchor_to + (old - anchor_beat) * new_bpm / old_bpm`, with `--anchor-beat`
   (default 0) and `--anchor-to` (default `--anchor-beat`). Unwarped audio then lines up as
-  before. MIDI notes stay in beats and warped audio follows the new tempo; warped clips are
-  listed in `warped_clips`. A move before beat 0 fails with `INVALID_ARGUMENT`.
+  before. MIDI and warped audio clips move only their start and keep their length in beats,
+  so they play at the new tempo; warped clips are listed in `warped_clips`. A move before
+  beat 0, or one that would make such clips overlap, fails with `INVALID_ARGUMENT`.
 - `set automation write --path <set.als> --out <new.als> <selector> --target <target>
   --points-json <json>`: write one arrangement automation lane, replacing any lane for
   the same parameter. This is the path for arrangement automation, which the Remote

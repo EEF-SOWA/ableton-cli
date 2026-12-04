@@ -77,7 +77,17 @@ def make_execute_batch_handler(dispatch_command: DispatchCallable) -> Handler:
                         "result": step_result,
                     }
                 )
-            except CommandError as exc:
+            except Exception as exc:
+                # Unexpected step errors keep the batch failure shape too.
+                step_error = (
+                    exc
+                    if isinstance(exc, CommandError)
+                    else CommandError(
+                        code="INTERNAL_ERROR",
+                        message=str(exc),
+                        hint="Check Ableton Log.txt for details.",
+                    )
+                )
                 raise CommandError(
                     code="BATCH_STEP_FAILED",
                     message=f"Batch step failed at index {index}: {step_name}",
@@ -86,10 +96,10 @@ def make_execute_batch_handler(dispatch_command: DispatchCallable) -> Handler:
                         "failed_step_index": index,
                         "failed_step_name": step_name,
                         "failed_error": {
-                            "code": exc.code,
-                            "message": exc.message,
-                            "hint": exc.hint,
-                            "details": exc.details,
+                            "code": step_error.code,
+                            "message": step_error.message,
+                            "hint": step_error.hint,
+                            "details": step_error.details,
                         },
                         "results": results,
                     },

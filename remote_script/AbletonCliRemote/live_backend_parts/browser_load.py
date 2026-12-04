@@ -244,10 +244,9 @@ class LiveBackendBrowserLoadMixin:
                 return latest_created_tracks, None
             sleep(_BROWSER_IMPORT_SETTLE_POLL_INTERVAL_SECONDS)
 
-    @staticmethod
-    def _scene_index(song: Any, scene_obj: Any) -> int | None:
+    def _scene_index(self, song: Any, scene_obj: Any) -> int | None:
         for index, scene in enumerate(list(getattr(song, "scenes", []))):
-            if scene is scene_obj:
+            if self._ctx._same_live_object(scene, scene_obj):
                 return index
         return None
 
@@ -859,6 +858,23 @@ class LiveBackendBrowserLoadMixin:
                 )
             target, resolved_track = self._ctx._main_track(), -1
         else:
+            # Reject notes_mode misuse before target_track_mode=new inserts a track.
+            if resolved_notes_mode is not None:
+                if target_track_mode != "existing":
+                    raise _invalid_argument(
+                        message="notes_mode requires target_track_mode=existing",
+                        hint="Use --target-track-mode existing when importing notes.",
+                    )
+                if clip_slot is None:
+                    raise _invalid_argument(
+                        message="notes_mode requires clip_slot",
+                        hint="Use --clip-slot to select the destination clip.",
+                    )
+                if not self._is_midi_clip_browser_item(item):
+                    raise _invalid_argument(
+                        message="notes_mode is supported only for MIDI clip (.alc) browser items",
+                        hint="Choose a .alc target from browser search/items.",
+                    )
             target, resolved_track = self._resolve_load_target_track(
                 track=track,
                 target_track_mode=target_track_mode,
@@ -888,21 +904,7 @@ class LiveBackendBrowserLoadMixin:
                 if rehomed is not None:
                     imported_note_count, resolved_clip_slot = rehomed
             else:
-                if target_track_mode != "existing":
-                    raise _invalid_argument(
-                        message="notes_mode requires target_track_mode=existing",
-                        hint="Use --target-track-mode existing when importing notes.",
-                    )
-                if resolved_clip_slot is None:
-                    raise _invalid_argument(
-                        message="notes_mode requires clip_slot",
-                        hint="Use --clip-slot to select the destination clip.",
-                    )
-                if not self._is_midi_clip_browser_item(item):
-                    raise _invalid_argument(
-                        message="notes_mode is supported only for MIDI clip (.alc) browser items",
-                        hint="Choose a .alc target from browser search/items.",
-                    )
+                assert resolved_clip_slot is not None
                 source_track_index, source_clip = self._load_midi_clip_to_temporary_track(
                     song=song,
                     item=item,

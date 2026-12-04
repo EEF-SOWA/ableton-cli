@@ -164,12 +164,20 @@ class RecordingTransport:
         with self.path.open("a", encoding="utf-8") as file_obj:
             file_obj.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
 
+    @staticmethod
+    def _recorded_request(payload: dict[str, Any]) -> dict[str, Any]:
+        # Fixture files get shared; replay keys only on name/args, so the token is not needed.
+        meta = payload.get("meta")
+        if isinstance(meta, dict) and "auth_token" in meta:
+            return {**payload, "meta": {**meta, "auth_token": "***"}}
+        return payload
+
     def send(self, payload: dict[str, Any]) -> dict[str, Any]:
         try:
             response = self.inner.send(payload)
             self._append_entry(
                 {
-                    "request": payload,
+                    "request": self._recorded_request(payload),
                     "response": response,
                     "error": None,
                 }
@@ -178,7 +186,7 @@ class RecordingTransport:
         except AppError as exc:
             self._append_entry(
                 {
-                    "request": payload,
+                    "request": self._recorded_request(payload),
                     "response": None,
                     "error": {
                         "error_code": exc.error_code,

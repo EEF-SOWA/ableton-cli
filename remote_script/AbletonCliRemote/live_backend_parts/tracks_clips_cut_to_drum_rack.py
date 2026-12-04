@@ -417,11 +417,6 @@ class LiveBackendTracksCutToDrumRackMixin:
         source_length: float,
     ) -> dict[str, Any]:
         slot = self._ctx._clip_slot_at(target_track, trigger_clip_slot)
-        if slot.has_clip:
-            raise _invalid_argument(
-                message=f"Trigger clip slot already has a clip: {trigger_clip_slot}",
-                hint="Use an empty trigger clip slot.",
-            )
         if not assignments:
             raise _invalid_argument(
                 message="No assignments available to create trigger clip",
@@ -546,6 +541,25 @@ class LiveBackendTracksCutToDrumRackMixin:
             range_start = resolved_slice_ranges[0][0]
             range_end = resolved_slice_ranges[-1][1]
         self._validate_cut_pad_range(start_pad=start_pad, slice_count=len(resolved_slice_ranges))
+        # Check the trigger slot before inserting the track, rack and chains.
+        if create_trigger_clip:
+            if trigger_clip_slot is None:
+                raise _invalid_argument(
+                    message="trigger_clip_slot is required when create_trigger_clip is true",
+                    hint="Provide trigger_clip_slot for trigger clip creation.",
+                )
+            if target_track is not None:
+                if self._ctx._clip_slot_at(target_track, trigger_clip_slot).has_clip:
+                    raise _invalid_argument(
+                        message=f"Trigger clip slot already has a clip: {trigger_clip_slot}",
+                        hint="Use an empty trigger clip slot.",
+                    )
+            elif not 0 <= trigger_clip_slot < len(list(getattr(self._ctx._song(), "scenes", []))):
+                # A new track gets one clip slot per scene.
+                raise _invalid_argument(
+                    message=f"clip out of range: {trigger_clip_slot}",
+                    hint="Use a valid clip slot index for the target track.",
+                )
         resolved_target_track, track_obj, created_target_track = self._resolve_target_track_for_cut(
             target_track=target_track,
         )
@@ -566,11 +580,7 @@ class LiveBackendTracksCutToDrumRackMixin:
             "trigger_note_count": 0,
         }
         if create_trigger_clip:
-            if trigger_clip_slot is None:
-                raise _invalid_argument(
-                    message="trigger_clip_slot is required when create_trigger_clip is true",
-                    hint="Provide trigger_clip_slot for trigger clip creation.",
-                )
+            assert trigger_clip_slot is not None
             trigger_payload = self._create_trigger_clip_for_cut(
                 target_track=resolved_target_track,
                 trigger_clip_slot=trigger_clip_slot,

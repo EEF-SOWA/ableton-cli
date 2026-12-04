@@ -9,6 +9,8 @@ from remote_script.AbletonCliRemote.command_backend import (
     dispatch_command,
 )
 from remote_script.AbletonCliRemote.command_backend_validators import (
+    _as_float,
+    _as_int,
     _parameter_ref,
     _track_ref,
 )
@@ -2812,3 +2814,71 @@ def test_dispatch_routes_lom_view_record_and_duplicate_commands() -> None:
         dispatch_command(backend, "record_set", {"count_in": 5})
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_dispatch_execute_batch_wraps_unexpected_step_exception() -> None:
+    class _RaisingBackend(_BackendStub):
+        def transport_play(self):  # noqa: ANN201
+            raise RuntimeError("live exploded")
+
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(
+            _RaisingBackend(),
+            "execute_batch",
+            {
+                "steps": [
+                    {"name": "transport_tempo_set", "args": {"bpm": 128}},
+                    {"name": "transport_play", "args": {}},
+                ]
+            },
+        )
+
+    assert exc_info.value.code == "BATCH_STEP_FAILED"
+    details = exc_info.value.details
+    assert details is not None
+    assert details["failed_step_index"] == 1
+    assert details["failed_error"]["code"] == "INTERNAL_ERROR"
+    assert details["failed_error"]["message"] == "live exploded"
+    assert details["results"] == [
+        {"index": 0, "name": "transport_tempo_set", "result": {"tempo": 128.0}}
+    ]
+
+
+@pytest.mark.parametrize("value", [float("nan"), "nan", float("inf"), "-inf"])
+def test_remote_as_float_rejects_non_finite(value: object) -> None:
+    with pytest.raises(CommandError) as exc_info:
+        _as_float("value", value)
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_remote_as_int_rejects_infinity() -> None:
+    with pytest.raises(CommandError) as exc_info:
+        _as_int("value", float("inf"))
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_dispatch_rejects_nan_tempo() -> None:
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(_BackendStub(), "transport_tempo_set", {"bpm": float("nan")})
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("command", ["clip_gain_set", "arrangement_clip_gain_set"])
+@pytest.mark.parametrize("db_args", [{}, {"db": "loud"}])
+def test_dispatch_rejects_invalid_clip_gain_db(command: str, db_args: dict) -> None:
+    location = {"clip": 0} if command == "clip_gain_set" else {"index": 0}
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(_BackendStub(), command, {"track": 0, **location, **db_args})
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_dispatch_execute_batch_reports_invalid_clip_gain_db_as_invalid_argument() -> None:
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(
+            _BackendStub(),
+            "execute_batch",
+            {"steps": [{"name": "clip_gain_set", "args": {"track": 0, "clip": 0, "db": "loud"}}]},
+        )
+    assert exc_info.value.code == "BATCH_STEP_FAILED"
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["failed_error"]["code"] == "INVALID_ARGUMENT"

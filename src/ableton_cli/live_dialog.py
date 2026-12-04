@@ -252,21 +252,22 @@ def handle_dialogs(
     sleep: Callable[[float], None] = time.sleep,
     interval: float = 0.5,
     handled: list[dict[str, Any]] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Answer dialogs until none shows and done() holds, or until timeout seconds pass.
 
     Returns whether done() was reached and every dialog handled so far.
     """
     handled = [] if handled is None else handled
-    waited = 0.0
+    # A wall-clock deadline: read() and done() can each block for seconds.
+    deadline = clock() + timeout
     while True:
         answered = answer_dialog(handled, recover=recover, unsaved=unsaved, read=read, click=click)
         if not answered and done():
             return True, handled
-        if waited >= timeout:
+        if clock() >= deadline:
             return False, handled
         sleep(interval)
-        waited += interval
 
 
 def wait_and_recover(

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ableton_cli.errors import AppError
+from ableton_cli.errors import AppError, ExitCode
 from ableton_cli.live_set import document_path, open_set, restart_set, save_set
 
 _SAVE_CHANGES = "T|Save changes to 'Untitled'?\nB|Yes\nB|No\nB|Cancel\n"
@@ -103,8 +103,10 @@ def test_open_rejects_a_missing_or_non_als_file(tmp_path: Path) -> None:
     other = tmp_path / "notes.txt"
     other.write_text("x")
     for bad in (str(tmp_path / "missing.als"), str(other)):
-        with pytest.raises(AppError):
+        with pytest.raises(AppError) as exc:
             open_set(bad, run=lambda _c: None, osascript=lambda _s: "")
+        assert exc.value.error_code == "INVALID_ARGUMENT"
+        assert exc.value.exit_code == ExitCode.INVALID_ARGUMENT
 
 
 def test_restart_saves_quits_answers_dialogs_reopens_and_waits_for_ping(tmp_path: Path) -> None:

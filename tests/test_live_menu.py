@@ -197,6 +197,17 @@ def test_bounce_without_yes_exits_with_invalid_argument(runner, cli_app) -> None
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
 
 
+def test_group_out_of_range_exits_with_invalid_argument(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import live_menu
+
+    monkeypatch.setattr(live_menu, "get_client", lambda ctx: _FakeLive(["Kick", "Snare"]))
+
+    result = runner.invoke(cli_app, ["--output", "json", "live-menu", "group", "0", "5"])
+
+    assert result.exit_code == ExitCode.INVALID_ARGUMENT.value, result.stdout
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
 def test_freeze_closes_lives_refusal_and_reports_it(monkeypatch: pytest.MonkeyPatch) -> None:
     from ableton_cli import live_menu
 

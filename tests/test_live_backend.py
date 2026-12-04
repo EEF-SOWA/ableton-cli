@@ -4621,3 +4621,156 @@ def test_live_backend_clip_notes_cover_a_loop_past_the_clip_length() -> None:
     assert backend.get_clip_notes(0, 1, None, None, None)["note_count"] == 1
     backend.clear_clip_notes(0, 1, None, None, None)
     assert backend.get_clip_notes(0, 1, None, None, None)["note_count"] == 0
+
+
+def test_live_backend_load_new_mode_rejects_notes_mode_without_creating_track() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    track_count = len(surface.song().tracks)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.load_instrument_or_effect(
+            0,
+            uri=None,
+            path="sounds/Bass Loop.alc",
+            target_track_mode="new",
+            clip_slot=0,
+            notes_mode="replace",
+        )
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert exc_info.value.message == "notes_mode requires target_track_mode=existing"
+    assert len(surface.song().tracks) == track_count
+
+
+def test_live_backend_clip_cut_to_drum_rack_rejects_occupied_trigger_slot_early() -> None:
+    surface = _live_12_3_surface()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 1, 4.0)
+    device_count = len(surface.song().tracks[0].devices)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.clip_cut_to_drum_rack(
+            source_track=None,
+            source_clip=None,
+            source_uri=None,
+            source_path=None,
+            source_file="/tmp/source.wav",
+            source_file_duration_beats=8.0,
+            target_track=0,
+            grid=4.0,
+            slice_count=None,
+            slice_ranges=None,
+            start_pad=0,
+            create_trigger_clip=True,
+            trigger_clip_slot=1,
+        )
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert exc_info.value.message == "Trigger clip slot already has a clip: 1"
+    assert len(surface.song().tracks[0].devices) == device_count
+
+
+def test_live_backend_clip_cut_to_drum_rack_rejects_bad_trigger_slot_before_new_track() -> None:
+    surface = _live_12_3_surface()
+    backend = LiveBackend(surface)
+    track_count = len(surface.song().tracks)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.clip_cut_to_drum_rack(
+            source_track=None,
+            source_clip=None,
+            source_uri=None,
+            source_path=None,
+            source_file="/tmp/source.wav",
+            source_file_duration_beats=8.0,
+            target_track=None,
+            grid=4.0,
+            slice_count=None,
+            slice_ranges=None,
+            start_pad=0,
+            create_trigger_clip=True,
+            trigger_clip_slot=5,
+        )
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert exc_info.value.message == "clip out of range: 5"
+    assert len(surface.song().tracks) == track_count
+
+
+def test_live_backend_stable_ref_skips_locator_scan_for_live_ptr_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _PtrDevice:
+        _live_ptr = 4242
+
+    backend = LiveBackend(_SurfaceStub())
+    calls: list[str] = []
+    monkeypatch.setattr(
+        backend.context,
+        "_stable_ref_locator",
+        lambda kind, target: calls.append(kind),
+    )
+
+    first = backend.context._stable_ref("device", _PtrDevice())
+    second = backend.context._stable_ref("device", _PtrDevice())
+
+    assert first == second
+    assert calls == []
+
+
+def test_live_backend_load_rehome_finds_selected_scene_through_fresh_wrappers() -> None:
+    class _SceneProxy:
+        def __init__(self, scene: _Scene) -> None:
+            self.name = scene.name
+            self._live_ptr = id(scene)
+
+    class _ProxySceneView:
+        def __init__(self, song: _Song, selected: _Scene) -> None:
+            self._song = song
+            self._selected = selected
+            self.selected_track = song.tracks[0]
+            self.highlighted_clip_slot = None
+
+        @property
+        def selected_scene(self) -> _SceneProxy:
+            return _SceneProxy(self._selected)
+
+    class _ProxySceneSong(_Song):
+        @property
+        def scenes(self) -> list[_SceneProxy]:
+            return [_SceneProxy(scene) for scene in self._stable_scenes]
+
+        @scenes.setter
+        def scenes(self, value: list[_Scene]) -> None:
+            self._stable_scenes = list(value)
+
+    surface = _SurfaceStub()
+    song = _ProxySceneSong()
+    song.view = _ProxySceneView(song, song._stable_scenes[1])  # type: ignore[assignment]
+    surface._song_obj = song
+    surface._app = _Application(song)
+    browser = surface.application().browser
+    original_load_item = browser.load_item
+
+    def _load_item_force_new_track(item: _BrowserItem) -> None:
+        if str(getattr(item, "uri", "")) != "clip:bass-loop-alc":
+            original_load_item(item)
+            return
+        _append_imported_source_track(song, pitch=64)
+
+    browser.load_item = _load_item_force_new_track  # type: ignore[method-assign]
+
+    backend = LiveBackend(surface)
+    loaded = backend.load_instrument_or_effect(
+        0,
+        uri=None,
+        path="sounds/Bass Loop.alc",
+        target_track_mode="existing",
+        clip_slot=None,
+    )
+
+    assert loaded["clip_slot"] == 1
+    assert len(song.tracks) == 2
+    notes = backend.get_clip_notes(0, 1, None, None, None)
+    assert [note["pitch"] for note in notes["notes"]] == [64]

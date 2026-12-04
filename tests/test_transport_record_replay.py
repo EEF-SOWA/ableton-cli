@@ -102,6 +102,34 @@ def test_recording_transport_writes_request_and_response_entries(tmp_path: Path)
     assert entry["error"] is None
 
 
+def test_recording_transport_masks_the_auth_token_only_in_the_file(tmp_path: Path) -> None:
+    record_path = tmp_path / "record.jsonl"
+    sent: list[dict[str, Any]] = []
+
+    class _InnerTransport:
+        def send(self, payload: dict[str, Any]) -> dict[str, Any]:
+            sent.append(payload)
+            return {"ok": True}
+
+    transport = RecordingTransport(inner=_InnerTransport(), path=str(record_path))
+    request_payload = {
+        "name": "ping",
+        "args": {},
+        "request_id": "r-1",
+        "protocol_version": 2,
+        "meta": {"auth_token": "s3cret-token", "request_timeout_ms": 1000},
+    }
+
+    transport.send(request_payload)
+
+    assert sent[0]["meta"]["auth_token"] == "s3cret-token"
+    assert request_payload["meta"]["auth_token"] == "s3cret-token"
+    recorded = record_path.read_text(encoding="utf-8")
+    assert "s3cret-token" not in recorded
+    entry = json.loads(recorded)
+    assert entry["request"]["meta"] == {"auth_token": "***", "request_timeout_ms": 1000}
+
+
 def test_recording_transport_writes_error_entries(tmp_path: Path) -> None:
     record_path = tmp_path / "record.jsonl"
 

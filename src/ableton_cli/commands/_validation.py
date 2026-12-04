@@ -77,13 +77,21 @@ def require_minus_one_or_non_negative(name: str, value: int, *, hint: str) -> in
     return value
 
 
+def _require_finite(name: str, value: float, *, hint: str) -> None:
+    # NaN fails every comparison, so range checks alone would let it through.
+    if not math.isfinite(value):
+        raise invalid_argument(message=f"{name} must be finite, got {value}", hint=hint)
+
+
 def require_positive_float(name: str, value: float, *, hint: str) -> float:
+    _require_finite(name, value, hint=hint)
     if value <= 0:
         raise invalid_argument(message=f"{name} must be > 0, got {value}", hint=hint)
     return value
 
 
 def require_non_negative_float(name: str, value: float, *, hint: str) -> float:
+    _require_finite(name, value, hint=hint)
     if value < 0:
         raise invalid_argument(message=f"{name} must be >= 0, got {value}", hint=hint)
     return value
@@ -97,6 +105,7 @@ def require_float_in_range(
     maximum: float,
     hint: str,
 ) -> float:
+    _require_finite(name, value, hint=hint)
     if value < minimum or value > maximum:
         raise invalid_argument(
             message=f"{name} must be between {minimum} and {maximum}, got {value}",
