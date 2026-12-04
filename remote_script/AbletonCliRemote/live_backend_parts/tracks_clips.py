@@ -11,6 +11,9 @@ _MAX_COLOR = 0xFFFFFF
 
 def clip_gain_db(clip_obj: Any) -> float | None:
     """The clip gain in dB as Live shows it; None when unknown or -inf."""
+    # Live raises RuntimeError, not AttributeError, for gain on a MIDI clip.
+    if getattr(clip_obj, "is_midi_clip", False) is True:
+        return None
     text = getattr(clip_obj, "gain_display_string", None)
     if isinstance(text, str):
         try:

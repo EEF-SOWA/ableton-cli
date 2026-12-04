@@ -4774,3 +4774,20 @@ def test_live_backend_load_rehome_finds_selected_scene_through_fresh_wrappers() 
     assert len(song.tracks) == 2
     notes = backend.get_clip_notes(0, 1, None, None, None)
     assert [note["pitch"] for note in notes["notes"]] == [64]
+
+
+def test_live_backend_clip_props_on_midi_clip_skips_gain(monkeypatch: pytest.MonkeyPatch) -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 1, 4.0)
+    clip = surface.song().tracks[0].clip_slots[1].clip
+
+    def _audio_only(self: object) -> str:
+        raise RuntimeError("Gain is only available for Audio Clips")
+
+    # Live raises on gain access for MIDI clips instead of hiding the attribute.
+    monkeypatch.setattr(type(clip), "gain_display_string", property(_audio_only), raising=False)
+    props = backend.clip_props_get(0, 1)
+
+    assert props["is_midi_clip"] is True
+    assert props["gain_db"] is None
