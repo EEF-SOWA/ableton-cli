@@ -22,6 +22,14 @@ def test_document_path_reads_the_file_url() -> None:
     assert document_path(lambda _s: "") is None
 
 
+def test_document_path_is_nfc_for_decomposed_names() -> None:
+    import unicodedata
+
+    name = "/Users/me/너를 사랑해.als"
+    url = "file://" + unicodedata.normalize("NFD", name)
+    assert document_path(lambda _s: url) == name
+
+
 def test_save_refuses_a_set_without_a_file_and_clicks_save_otherwise() -> None:
     scripts: list[str] = []
 

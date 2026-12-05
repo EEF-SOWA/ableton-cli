@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -73,7 +74,9 @@ def document_path(osascript: Callable[[str], str] = _osascript) -> str | None:
     for line in osascript(_DOCUMENTS_SCRIPT).splitlines():
         url = line.strip()
         if url:
-            return unquote(urlparse(url).path) if url.startswith("file:") else url
+            path = unquote(urlparse(url).path) if url.startswith("file:") else url
+            # Live reports NFD names, typed paths are NFC: Hangul names never matched
+            return unicodedata.normalize("NFC", path)
     return None
 
 
@@ -119,7 +122,7 @@ def open_set(
     """Open an .als in Live. Live's "save changes?" dialog is answered per unsaved
     (save, discard, or fail with an error); other dialogs follow DIALOG_POLICY."""
     _require_macos()
-    target = Path(path).expanduser().resolve()
+    target = Path(unicodedata.normalize("NFC", path)).expanduser().resolve()
     if not _is_set_file(target):
         raise _fail(
             f"Not a Live Set file: {target}",
