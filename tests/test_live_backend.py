@@ -4791,3 +4791,36 @@ def test_live_backend_clip_props_on_midi_clip_skips_gain(monkeypatch: pytest.Mon
 
     assert props["is_midi_clip"] is True
     assert props["gain_db"] is None
+
+
+def test_live_backend_clip_gain_set_on_midi_clip_is_invalid_argument(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 1, 4.0)
+    clip = surface.song().tracks[0].clip_slots[1].clip
+    assert clip is not None
+
+    def _audio_only(self: object) -> str:
+        raise RuntimeError("Gain is only available for Audio Clips")
+
+    monkeypatch.setattr(clip, "gain", 0.5, raising=False)
+    monkeypatch.setattr(type(clip), "gain_display_string", property(_audio_only), raising=False)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.clip_gain_set(0, 1, -3.0)
+
+    assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
+    assert clip.gain == 0.5
+
+
+def test_live_backend_arrangement_clip_gain_set_on_midi_clip_is_invalid_argument() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    surface.song().tracks[0].create_midi_clip(0.0, 4.0)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.arrangement_clip_gain_set(0, 0, -3.0)
+
+    assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT

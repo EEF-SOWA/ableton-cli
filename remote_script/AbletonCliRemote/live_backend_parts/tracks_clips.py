@@ -12,7 +12,7 @@ _MAX_COLOR = 0xFFFFFF
 def clip_gain_db(clip_obj: Any) -> float | None:
     """The clip gain in dB as Live shows it; None when unknown or -inf."""
     # Live raises RuntimeError, not AttributeError, for gain on a MIDI clip.
-    if getattr(clip_obj, "is_midi_clip", False) is True:
+    if getattr(clip_obj, "is_midi_clip", False):
         return None
     text = getattr(clip_obj, "gain_display_string", None)
     if isinstance(text, str):
@@ -27,6 +27,18 @@ def clip_gain_db(clip_obj: Any) -> float | None:
 def set_clip_gain_db(clip_obj: Any, db: float) -> float | None:
     """Sets the clip gain to `db`. Live's clip.gain is a 0..1 fader value with its own curve,
     so on Live the value is found by bisection against gain_display_string."""
+    # Live's gain properties raise on a MIDI clip, and a None reading inside the
+    # bisection would walk the fader to its maximum, so reject MIDI before any read.
+    if getattr(clip_obj, "is_midi_clip", False):
+        raise _invalid_argument(
+            message="clip must be an audio clip",
+            hint="Use an audio clip before setting clip gain.",
+        )
+    if not hasattr(clip_obj, "gain"):
+        raise _not_supported_by_live_api(
+            message="Clip gain API is not available in Live API",
+            hint="Use a Live version exposing clip.gain.",
+        )
     if not isinstance(getattr(clip_obj, "gain_display_string", None), str):
         # APIs without a display string take linear amplitude.
         clip_obj.gain = math.pow(10.0, float(db) / 20.0)
@@ -805,11 +817,6 @@ class LiveBackendTracksClipsMixin:
 
     def clip_gain_set(self, track: int, clip: int, db: float) -> dict[str, Any]:
         clip_obj = self._require_session_clip(track, clip, action="updating clip gain")
-        if not hasattr(clip_obj, "gain"):
-            raise _not_supported_by_live_api(
-                message="Clip gain API is not available in Live API",
-                hint="Use a Live version exposing clip.gain.",
-            )
         shown = set_clip_gain_db(clip_obj, float(db))
         return {"track": track, "clip": clip, "gain_db": shown, "gain": float(clip_obj.gain)}
 

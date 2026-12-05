@@ -833,11 +833,6 @@ class LiveBackendScenesArrangementMixin:
 
     def arrangement_clip_gain_set(self, track: int, index: int, db: float) -> dict[str, Any]:
         clip = self._arrangement_clip_at(track, index)
-        if not hasattr(clip, "gain"):
-            raise _not_supported_by_live_api(
-                message="Arrangement clip gain API is not available in Live API",
-                hint="Use a Live version exposing clip.gain.",
-            )
         shown = set_clip_gain_db(clip, float(db))
         return {"track": track, "index": index, "gain_db": shown, "gain": float(clip.gain)}
 
