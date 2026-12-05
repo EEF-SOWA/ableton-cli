@@ -196,6 +196,16 @@ INTENT_ROUTES: tuple[IntentRoute, ...] = (
         ),
     ),
     IntentRoute(
+        topic="follow_actions",
+        keywords=("follow action", "follow_action", "launch box", "팔로우 액션"),
+        tools=("set_follow_action", "live_set_save", "live_set_open"),
+        guidance=(
+            "Live API does not expose clip follow actions. Save the Set with live_set_save, "
+            "edit offline with set_follow_action (needs --groups set or --all-groups), "
+            "then reopen with live_set_open."
+        ),
+    ),
+    IntentRoute(
         topic="lom_introspection",
         keywords=(
             "lom",
