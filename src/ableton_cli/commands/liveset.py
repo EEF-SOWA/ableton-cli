@@ -18,6 +18,7 @@ from ..liveset.document import load_live_set
 from ..liveset.inspect import inspect_live_set
 from ..liveset.lint import lint_live_set, require_no_errors
 from ..liveset.ops.automation import AutomationScope, write_automation
+from ..liveset.ops.clip_audio import replace_clip_audio
 from ..liveset.ops.follow_actions import write_follow_action
 from ..liveset.ops.groups import create_group
 from ..liveset.ops.locators import replace_locators
@@ -29,11 +30,13 @@ from ._validation import invalid_argument, parse_envelope_points_json
 
 set_app = typer.Typer(help="Offline Live Set (.als) file commands", no_args_is_help=True)
 automation_app = typer.Typer(help="Arrangement automation lanes", no_args_is_help=True)
+clip_app = typer.Typer(help="Offline clip commands", no_args_is_help=True)
 locators_app = typer.Typer(help="Arrangement locators", no_args_is_help=True)
 group_app = typer.Typer(help="Track group commands", no_args_is_help=True)
 tempo_app = typer.Typer(help="Tempo commands", no_args_is_help=True)
 plugins_app = typer.Typer(help="Offline Live plug-in database", no_args_is_help=True)
 set_app.add_typer(automation_app, name="automation")
+set_app.add_typer(clip_app, name="clip")
 set_app.add_typer(locators_app, name="locators")
 set_app.add_typer(group_app, name="group")
 set_app.add_typer(tempo_app, name="tempo")
@@ -283,6 +286,68 @@ def set_locators_replace(
         ctx,
         command=command,
         args={"path": str(path), "out": str(out)},
+        action=_run,
+    )
+
+
+@clip_app.command("replace-audio")
+def set_clip_replace_audio(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    audio_path: Annotated[Path, typer.Option("--audio-path", help="Replacement audio file path")],
+    track_index: Annotated[
+        int | None, typer.Option("--track-index", min=0, help="Regular audio track index")
+    ] = None,
+    track_name: Annotated[str | None, typer.Option("--track-name", help="Track name")] = None,
+    scene: Annotated[
+        int | None, typer.Option("--scene", min=0, help="Session clip scene index")
+    ] = None,
+    start: Annotated[
+        float | None, typer.Option("--start", min=0, help="Arrangement clip start in beats")
+    ] = None,
+) -> None:
+    """Replace an audio clip's source file offline, preserving warp markers, gain, and envelopes."""
+    command = "set clip replace-audio"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        if (track_index is None) == (track_name is None):
+            raise invalid_argument(
+                message="Pass exactly one of --track-index or --track-name",
+                hint="Use the track index or name from 'set inspect'.",
+            )
+        if (scene is None) == (start is None):
+            raise invalid_argument(
+                message="Pass exactly one of --scene or --start",
+                hint="Use --scene for a session clip or --start (beats) for an arrangement clip.",
+            )
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = replace_clip_audio(
+            document,
+            AutomationScope("track", index=track_index, name=track_name),
+            scene=scene,
+            start=start,
+            audio_path=audio_path,
+            output_path=out,
+        )
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={
+            "path": str(path),
+            "out": str(out),
+            "audio_path": str(audio_path),
+            "track_index": track_index,
+            "track_name": track_name,
+            "scene": scene,
+            "start": start,
+        },
         action=_run,
     )
 

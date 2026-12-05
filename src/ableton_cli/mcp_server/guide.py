@@ -44,12 +44,10 @@ INTENT_ROUTES: tuple[IntentRoute, ...] = (
     IntentRoute(
         topic="freeze_unfreeze_flatten",
         keywords=("freeze", "unfreeze", "flatten", "프리즈", "플래튼"),
-        tools=("live_menu_freeze", "live_menu_run", "live_menu_list"),
+        tools=("live_menu_freeze", "live_menu_unfreeze", "live_menu_flatten"),
         guidance=(
-            "Live API has no freeze/flatten method. Use live_menu_freeze(track) to freeze; "
-            "live_menu_run(menu='Edit', item='Unfreeze Track', track=N) to unfreeze; "
-            "live_menu_run(menu='Edit', item='Flatten', track=N, confirm=True) to flatten "
-            "(check exact item name with live_menu_list(menu='Edit'))."
+            "Live API has no freeze/flatten method. Use live_menu_freeze(track), "
+            "live_menu_unfreeze(track), and live_menu_flatten(track, confirm=True)."
         ),
     ),
     IntentRoute(
@@ -193,6 +191,16 @@ INTENT_ROUTES: tuple[IntentRoute, ...] = (
         guidance=(
             "Audio clip properties use clip_warp_*, clip_gain_set, clip_transpose_set "
             "(or arrangement_clip_* for arrangement clips). Set loop before markers when slicing."
+        ),
+    ),
+    IntentRoute(
+        topic="replace_clip_audio",
+        keywords=("replace audio", "replace file", "swap wav", "오디오 교체", "파일 교체"),
+        tools=("set_clip_replace_audio", "live_set_save", "live_set_open"),
+        guidance=(
+            "Live 12.4 has no Clip.replace_file API. Save with live_set_save, swap the "
+            "clip's audio file offline with set_clip_replace_audio (preserves warp markers, "
+            "gain, and envelopes; needs --groups set or --all-groups), then live_set_open."
         ),
     ),
     IntentRoute(

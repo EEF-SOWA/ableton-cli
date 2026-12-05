@@ -49,6 +49,8 @@ ableton-cli live-set restart --save --yes    # quit, relaunch, reopen the Set, w
 ableton-cli live-menu group 0 2     # macOS: Edit > Group Tracks. Brings Live forward and moves the pointer.
 ableton-cli live-menu ungroup 3     # macOS: Edit > Ungroup Tracks. Moves the pointer.
 ableton-cli live-menu freeze 1      # macOS: Edit > Freeze Track. Waits until frozen.
+ableton-cli live-menu unfreeze 1    # macOS: Edit > Unfreeze Track. Waits until unfrozen.
+ableton-cli live-menu flatten 1 --yes  # macOS: Edit > Flatten on a frozen track. Needs --yes.
 ableton-cli live-menu bounce 1 --yes   # macOS: Edit > Bounce Track in Place. Needs --yes.
 ableton-cli live-menu to-midi slice 1 0   # macOS: Create > Slice to New MIDI Track. Kinds: slice, melody, harmony, drums.
 ableton-cli live-menu list [Edit]   # macOS: every Live menu item with its enabled state (read-only). Names change with state (Freeze/Unfreeze).
@@ -321,6 +323,7 @@ ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ P
 ableton-cli set automation shape --path ./Song\ Project/Song.als --out ./Song\ Project/Song-curve.als --main --target mixer.tempo --shape scurve --from 120 --to 132 --start 0 --length 32 --resolution 8
 ableton-cli set locators replace --path ./Song\ Project/Song.als --out ./Song\ Project/Song-loc.als --locators-json '[{"time":0,"name":"Intro"},{"time":32,"name":"Drop"}]'
 ableton-cli set group create --path ./Song\ Project/Song.als --out ./Song\ Project/Song-grp.als --name Drums --track-index 0 --track-index 1
+ableton-cli set clip replace-audio --path ./Song\ Project/Song.als --out ./Song\ Project/Song-swap.als --track-index 0 --scene 0 --audio-path ./Samples/Vocal-v2.wav
 ableton-cli set follow-action --path ./Song\ Project/Song.als --out ./Song\ Project/Song-fa.als --track-name Keys --scene 0 --action-a stop --chance-a 50
 ```
 

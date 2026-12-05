@@ -310,6 +310,8 @@ def test_activate_escapes_applescript_quotes_and_backslashes() -> None:
         ["live-menu", "group", "0", "1"],
         ["live-menu", "ungroup", "0"],
         ["live-menu", "freeze", "0"],
+        ["live-menu", "unfreeze", "0"],
+        ["live-menu", "flatten", "0", "--yes"],
         ["live-menu", "bounce", "0", "--yes"],
         ["live-menu", "to-midi", "melody", "0", "0"],
         ["live-menu", "run", "Edit", "Undo"],
@@ -322,3 +324,34 @@ def test_live_menu_mutating_commands_respect_read_only(runner, cli_app, argv: li
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "READ_ONLY_VIOLATION"
+
+
+def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
+    from ableton_cli.live_menu import flatten_track, unfreeze_track
+
+    class _FrozenLive(_FakeLive):
+        def lom_get(self, kind: str, track: int) -> dict[str, object]:
+            self.polls += 1
+            return {
+                "target": {"kind": kind, "track": track},
+                "values": {"is_frozen": self.polls < 2},
+            }
+
+    client = _FrozenLive(["Kick"])
+    scripts: list[str] = []
+    unfrozen = unfreeze_track(
+        client, 0, osascript=_live(client, scripts=scripts), click=_no_click, sleep=_no_wait
+    )
+    assert unfrozen == {"track": 0, "frozen": False}
+    assert any('click menu item "Unfreeze Track"' in s for s in scripts)
+
+    scripts.clear()
+    flattened = flatten_track(
+        client, 0, osascript=_live(client, scripts=scripts), click=_no_click, sleep=_no_wait
+    )
+    assert flattened == {"track": 0, "flattened": True, "dialog": None}
+    assert any('click menu item "Flatten"' in s for s in scripts)
+
+    res = runner.invoke(cli_app, ["--output", "json", "live-menu", "flatten", "0"])
+    assert res.exit_code == ExitCode.INVALID_ARGUMENT.value
+    assert json.loads(res.stdout)["error"]["code"] == "INVALID_ARGUMENT"

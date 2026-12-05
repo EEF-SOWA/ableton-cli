@@ -14,8 +14,8 @@ If the terminal lacks the Accessibility grant for `osascript`, the dialog read a
 | Operation | Route now | Why |
 | --- | --- | --- |
 | Freeze a track | CLI: `live-menu freeze N` | `Track.is_frozen` is read-only and Live exposes no freeze method |
-| Unfreeze a track | Menu: `live-menu run Edit "Unfreeze Track" --track N` | Same. The Edit item exists while the track is frozen. Verified in Live 12.4 on a frozen track (2026-12-05) |
-| Flatten a frozen track | Menu: `live-menu run Edit Flatten --track N --yes`; confirm the exact name with `live-menu list Edit` while the frozen track is highlighted (not verified in Live) | Live exposes no flatten method |
+| Unfreeze a track | CLI: `live-menu unfreeze N` | Same. Polls until `is_frozen` becomes false |
+| Flatten a frozen track | CLI: `live-menu flatten N --yes` | Live exposes no flatten method |
 | Bounce a track in place | CLI: `live-menu bounce N --yes` | No API method |
 | Save the set | CLI: `live-set save` | `song save` fails with `not_supported_by_live_api`; the menu route works |
 | Back to arrangement | CLI: `lom set song back_to_arranger false`. Per track: `lom set track back_to_arranger false --track N` (needs a Live restart after updating the Remote Script). Menu fallback: `live-menu run Playback "Back to Arrangement"` | `session capture` lights the button and the take keeps playing over the arrangement; `session stop-all-clips` only stops the take. Setting the song property is not yet verified in Live |
@@ -26,7 +26,7 @@ If the terminal lacks the Accessibility grant for `osascript`, the dialog read a
 | Configure (expose plug-in parameters to Live) | GUI only ([ableton-live.md](ableton-live.md#expose-plug-in-parameters-configure)) | Configure mode is a device-title-bar button, not a menu item or API call |
 | Map a modulator (LFO, Shaper, Envelope Follower) to a parameter | GUI only ([ableton-live.md](ableton-live.md#map-a-modulator)) | The Max for Live `Map` button cannot be pressed through the API or a menu |
 | Export audio to a file | Menu opens the dialog: `live-menu run File "Export Audio/Video..."`; the dialog's fields and Export button are GUI only. CLI alternatives that stay inside Live: `session capture-mix` and `session capture-tracks` record the main output in real time into clips | `song export audio` fails with `not_supported_by_live_api`: Live 12.4.6 has no `Application.export_audio` |
-| Replace a clip's audio file | CLI: `arrangement clip delete` then `arrangement clip create --audio-path` on the audio track (new clip, so warp, gain and envelopes are lost). Otherwise GUI: drag the file onto the clip | `clip file replace` and `arrangement clip file replace` need `Clip.replace_file`, which Live 12.4.6 does not expose |
+| Replace a clip's audio file | Offline: `set clip replace-audio --path Set.als --out Set-v2.als --track-index N (--scene S \| --start B) --audio-path new.wav` (preserves warp markers, gain, and envelopes), then `live-set open`. Online alternative: `arrangement clip delete` + `create --audio-path` (drops warp/gain/envelopes) | `clip file replace` and `arrangement clip file replace` need `Clip.replace_file`, which Live 12.4.6 does not expose |
 | Any other menu item | `live-menu list`, then `live-menu run MENU ITEM [--track N]` | Items that are greyed out or missing fail with an explicit error |
 
 ## What stays on the CLI

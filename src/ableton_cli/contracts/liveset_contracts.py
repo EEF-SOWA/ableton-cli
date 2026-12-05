@@ -66,6 +66,35 @@ LIVESET_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
             }
         ),
     },
+    "set clip replace-audio": {
+        "args": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "audio_path": _STRING,
+                "track_index": _NULLABLE_INTEGER,
+                "track_name": _NULLABLE_STRING,
+                "scene": _NULLABLE_INTEGER,
+                "start": _NULLABLE_NUMBER,
+            }
+        ),
+        "result": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "scope": _object(
+                    {"kind": _STRING, "index": _NULLABLE_INTEGER, "name": _NULLABLE_STRING}
+                ),
+                "scene": _NULLABLE_INTEGER,
+                "start": _NULLABLE_NUMBER,
+                "clip": _STRING,
+                "previous_path": _STRING,
+                "audio_path": _STRING,
+                "relative_path": _STRING,
+                "relative_path_type": _INTEGER,
+            }
+        ),
+    },
     "set follow-action": {
         "args": _object(
             {
