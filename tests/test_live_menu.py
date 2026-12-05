@@ -158,10 +158,12 @@ def test_ungroup_refuses_a_track_that_is_not_a_group() -> None:
 def test_freeze_waits_until_live_reports_the_track_frozen() -> None:
     client = _FakeLive(["Kick"], frozen_on_poll=2)
 
-    result = freeze_track(client, 0, osascript=_live(client), sleep=_no_wait)
+    clicks: list[list[tuple[float, float]]] = []
+    result = freeze_track(client, 0, osascript=_live(client), click=clicks.append, sleep=_no_wait)
 
     assert result == {"track": 0, "frozen": True}
     assert client.polls == 2
+    assert len(clicks) == 1  # the header is clicked so the menu acts on this track
 
 
 def test_click_menu_refuses_a_disabled_item() -> None:
@@ -225,9 +227,17 @@ def test_freeze_closes_lives_refusal_and_reports_it(monkeypatch: pytest.MonkeyPa
             return ""
         if "static text" in script:
             return state["dialog"]
+        if "row" in script or "header" in script:
+            return "W|0|0|1500|900\nR|A|100|100|100|60\n"
         return ""
 
     class Client:
+        def tracks_list(self) -> dict[str, object]:
+            return {"tracks": [{"index": 0, "name": "A"}]}
+
+        def view_show(self, _view: str) -> dict[str, object]:
+            return {}
+
         def view_select(self, **_kw: object) -> dict[str, object]:
             return {}
 
@@ -235,6 +245,29 @@ def test_freeze_closes_lives_refusal_and_reports_it(monkeypatch: pytest.MonkeyPa
             raise AssertionError("Live is blocked by the dialog; it must not be called")
 
     with pytest.raises(AppError) as exc:
-        live_menu.freeze_track(Client(), 0, osascript=osascript, sleep=lambda _s: None)
+        live_menu.freeze_track(
+            Client(), 0, osascript=osascript, click=lambda _p: None, sleep=lambda _s: None
+        )
     assert "cannot be frozen" in exc.value.message
     assert clicked == ["OK"]
+
+
+def test_freeze_leaves_lives_progress_window_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ableton_cli import live_menu
+
+    clicked: list[str] = []
+    client = _FakeLive(["A"], frozen_on_poll=3)
+    base = _live(client, headers="W|0|0|1500|900\nR|A|100|100|100|60\n")
+
+    def osascript(script: str) -> str:
+        if 'description is "Cancel"' in script:
+            clicked.append("Cancel")
+            return ""
+        if "static text" in script:
+            return "B|Cancel\n"  # the freeze progress window: no text, one Cancel button
+        return base(script)
+
+    result = live_menu.freeze_track(client, 0, osascript=osascript, click=_no_click, sleep=_no_wait)
+
+    assert result == {"track": 0, "frozen": True}
+    assert clicked == []

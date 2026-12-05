@@ -137,7 +137,9 @@ def _raise_if_refused(osascript: Callable[[str], str]) -> None:
     """Live answers a menu command it cannot do with a one-button warning that blocks it
     (and the Remote Script) until closed: close it and report its text."""
     dialog = read_live_dialog(osascript)
-    if dialog is not None and len(dialog.buttons) == 1:
+    # the freeze progress window also has one button (Cancel) and no text: pressing it cancels
+    refused = dialog is not None and len(dialog.buttons) == 1 and dialog.buttons[0] != "Cancel"
+    if refused and dialog.message:
         click_button(dialog.buttons[0], osascript)
         raise _fail(f"Live refused: {dialog.message}", "Fix what Live says, then try again.")
 
@@ -250,13 +252,29 @@ def freeze_track(
     track: int,
     *,
     osascript: Callable[[str], str] = _osascript,
+    click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 120.0,
 ) -> dict[str, Any]:
-    """Edit > Freeze Track on the selected track; waits until Live reports it frozen."""
+    """Edit > Freeze Track on the given track; waits until Live reports it frozen."""
     _require_macos()
+    names = _track_names(client)
+    if not 0 <= track < len(names):
+        raise _fail(
+            f"track {track} is not in the set",
+            "Use an index from tracks list.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    # Edit menu acts on the highlighted header, which view_select alone does not move
+    client.view_show("session")
     client.view_select(track_ref=_index_ref(track))
-    sleep(0.2)
+    activate(osascript)
+    sleep(0.4)
+    points = header_points([names[track]], osascript)
+    if names[track] not in points:
+        raise _fail("The track header is not visible", "Scroll Live to show it.")
+    click([points[names[track]]])
+    sleep(0.3)
     click_menu("Edit", "Freeze Track", osascript)
     waited = 0.0
     while waited < wait_seconds:
