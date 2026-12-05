@@ -146,11 +146,16 @@ def _clip(parent: ET.Element, tag: str, index: int) -> None:
     for name, value in FOLLOW_ACTION_DEFAULTS:
         ET.SubElement(follow, name, Value=value)
     if tag == "AudioClip":
-        file_ref = ET.SubElement(ET.SubElement(clip, "SampleRef"), "FileRef")
+        sample_ref = ET.SubElement(clip, "SampleRef")
+        file_ref = ET.SubElement(sample_ref, "FileRef")
         _value(file_ref, "RelativePathType", 3)
         _value(file_ref, "RelativePath", f"Samples/Clip{index}.wav")
         _value(file_ref, "Path", f"/tmp/Clip{index}.wav")
         _value(file_ref, "OriginalFileSize", 1024)
+        _value(file_ref, "OriginalCrc", 43413)
+        _value(sample_ref, "LastModDate", 1)
+        _value(sample_ref, "DefaultDuration", 96000)
+        _value(sample_ref, "DefaultSampleRate", 48000)
         markers = ET.SubElement(clip, "WarpMarkers")
         ET.SubElement(markers, "WarpMarker", Id="0", SecTime="0", BeatTime="0")
         ET.SubElement(markers, "WarpMarker", Id="1", SecTime="2", BeatTime="4")

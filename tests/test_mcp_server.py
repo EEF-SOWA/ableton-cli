@@ -117,6 +117,15 @@ def test_call_tool_maps_envelopes_confirmation_and_timeouts(tools) -> None:  # n
     )
     assert "--yes" in calls[1][0] and "--read-only" in calls[1][0]
 
+    call_tool(
+        tools["live_menu_flatten"],
+        {"track": 2, "confirm": True},
+        global_args=[],
+        read_only=False,
+        run=_fake_run(ok_envelope, calls=calls),
+    )
+    assert calls[2][0][-5:] == ["live-menu", "flatten", "--yes", "--", "2"]
+
     ok, envelope = call_tool(
         tools["ping"], {}, global_args=[], read_only=False, run=_fake_run("not json", 1)
     )

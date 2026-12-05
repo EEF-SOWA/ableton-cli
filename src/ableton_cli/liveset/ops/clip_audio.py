@@ -3,11 +3,13 @@
 Live 12.4 does not expose ``Clip.replace_file`` over the Remote Script API, so deleting and
 recreating a clip drops its warp markers, gain, and envelopes. Updating
 ``AudioClip/SampleRef/FileRef`` directly in the ``.als`` XML swaps the source audio file while
-leaving every other clip setting intact.
+leaving every other clip setting intact. The SampleRef's length, rate, and date fields are
+rewritten from the new WAV header so Live does not keep the old file's metadata.
 """
 
 from __future__ import annotations
 
+import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -43,6 +45,31 @@ def _relative_info(audio_path: Path, output_dir: Path) -> tuple[str, int]:
     return rel.as_posix(), 3
 
 
+def _wav_frames_and_rate(path: Path) -> tuple[int, int]:
+    """Frame count and sample rate from a RIFF/WAVE header (PCM, float, and extensible)."""
+    not_wav = _invalid(
+        f"audio_path is not a readable WAV file: {path}",
+        "Convert the replacement audio to WAV; its header gives Live the sample length.",
+    )
+    # shortcut: reads 1 MiB, so a WAV with more metadata before its data chunk is rejected.
+    with path.open("rb") as handle:
+        header = handle.read(1 << 20)
+    if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+        raise not_wav
+    rate = block_align = 0
+    offset = 12
+    while offset + 8 <= len(header):
+        chunk_id = header[offset : offset + 4]
+        size = struct.unpack_from("<I", header, offset + 4)[0]
+        if chunk_id == b"fmt " and size >= 14:
+            rate = struct.unpack_from("<I", header, offset + 12)[0]
+            block_align = struct.unpack_from("<H", header, offset + 20)[0]
+        if chunk_id == b"data" and rate and block_align:
+            return size // block_align, rate
+        offset += 8 + size + size % 2
+    raise not_wav
+
+
 def replace_clip_audio(
     document: LiveSetDocument,
     scope: AutomationScope,
@@ -70,6 +97,7 @@ def replace_clip_audio(
 
     sample_ref = require(document, clip, "SampleRef", where="AudioClip")
     file_ref = require(document, sample_ref, "FileRef", where="SampleRef")
+    frames, sample_rate = _wav_frames_and_rate(resolved_audio)
 
     prev_path_el = file_ref.find("Path")
     prev_rel_el = file_ref.find("RelativePath")
@@ -84,9 +112,18 @@ def replace_clip_audio(
     _set_or_create_value(file_ref, "RelativePath", relative_path)
     _set_or_create_value(file_ref, "RelativePathType", str(relative_path_type))
 
-    size_el = file_ref.find("OriginalFileSize")
-    if size_el is not None:
-        size_el.set("Value", str(resolved_audio.stat().st_size))
+    stat = resolved_audio.stat()
+    for parent, tag, value in (
+        (file_ref, "OriginalFileSize", stat.st_size),
+        # Live writes 0 when it has not computed a file's CRC.
+        (file_ref, "OriginalCrc", 0),
+        (sample_ref, "LastModDate", int(stat.st_mtime)),
+        (sample_ref, "DefaultDuration", frames),
+        (sample_ref, "DefaultSampleRate", sample_rate),
+    ):
+        element = parent.find(tag)
+        if element is not None:
+            element.set("Value", str(value))
 
     return {
         "scope": scope_payload,

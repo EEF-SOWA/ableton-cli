@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import wave
 from pathlib import Path
 
 from ableton_cli.errors import ExitCode
@@ -31,14 +32,22 @@ def _audio_set(tmp_path: Path) -> Path:
     return write_live_set(tmp_path / "Song.als", build_live_set_xml(spec))
 
 
+def _write_wav(path: Path, frames: int = 4410, rate: int = 44100) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(2)
+        handle.setsampwidth(3)
+        handle.setframerate(rate)
+        handle.writeframes(b"\x00" * 6 * frames)
+    return path
+
+
 def test_replace_audio_session_clip_preserves_warp_markers_and_sets_relative_path(
     runner, cli_app, tmp_path: Path
 ) -> None:
     src = _audio_set(tmp_path)
     out = tmp_path / "Song-replaced.als"
-    new_wav = tmp_path / "Samples" / "Vocal-v2.wav"
-    new_wav.parent.mkdir(parents=True, exist_ok=True)
-    new_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+    new_wav = _write_wav(tmp_path / "Samples" / "Vocal-v2.wav")
 
     res = runner.invoke(
         cli_app,
@@ -72,7 +81,13 @@ def test_replace_audio_session_clip_preserves_warp_markers_and_sets_relative_pat
     assert clip is not None
     assert clip.find("SampleRef/FileRef/Path").get("Value") == str(new_wav.resolve())
     assert clip.find("SampleRef/FileRef/RelativePath").get("Value") == "Samples/Vocal-v2.wav"
-    assert clip.find("SampleRef/FileRef/OriginalFileSize").get("Value") == "44"
+    assert clip.find("SampleRef/FileRef/OriginalFileSize").get("Value") == str(
+        new_wav.stat().st_size
+    )
+    assert clip.find("SampleRef/FileRef/OriginalCrc").get("Value") == "0"
+    assert clip.find("SampleRef/DefaultDuration").get("Value") == "4410"
+    assert clip.find("SampleRef/DefaultSampleRate").get("Value") == "44100"
+    assert clip.find("SampleRef/LastModDate").get("Value") == str(int(new_wav.stat().st_mtime))
     # Warp markers stay intact.
     assert len(clip.findall("WarpMarkers/WarpMarker")) == 2
 
@@ -82,8 +97,7 @@ def test_replace_audio_arrangement_clip_external_path(runner, cli_app, tmp_path:
     proj.mkdir()
     src = _audio_set(proj)
     out = proj / "Song-replaced.als"
-    external_wav = tmp_path / "outside.wav"
-    external_wav.write_bytes(b"WAVDATA")
+    external_wav = _write_wav(tmp_path / "outside.wav")
 
     res = runner.invoke(
         cli_app,
@@ -116,8 +130,9 @@ def test_replace_audio_rejects_midi_clip_missing_file_and_read_only(
 ) -> None:
     src = _audio_set(tmp_path)
     out = tmp_path / "Song-out.als"
-    wav = tmp_path / "take.wav"
-    wav.write_bytes(b"x")
+    wav = _write_wav(tmp_path / "take.wav")
+    not_wav = tmp_path / "take.mp3"
+    not_wav.write_bytes(b"ID3")
 
     midi_res = runner.invoke(
         cli_app,
@@ -163,6 +178,30 @@ def test_replace_audio_rejects_midi_clip_missing_file_and_read_only(
         ],
     )
     assert missing_res.exit_code == ExitCode.INVALID_ARGUMENT.value
+
+    not_wav_res = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(not_wav),
+        ],
+    )
+    assert not_wav_res.exit_code == ExitCode.INVALID_ARGUMENT.value
+    assert "not a readable WAV" in json.loads(not_wav_res.stdout)["error"]["message"]
+    assert not out.exists()
 
     ro_res = runner.invoke(
         cli_app,

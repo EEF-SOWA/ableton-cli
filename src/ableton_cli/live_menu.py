@@ -430,17 +430,27 @@ def flatten_track(
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
+    wait_seconds: float = 30.0,
 ) -> dict[str, Any]:
-    """Edit > Flatten on a frozen track: replaces devices and clips with frozen audio."""
+    """Edit > Flatten on a frozen track; waits until Live reports the track no longer frozen."""
     _require_macos()
     _select_track(
         client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
     )
     click_menu("Edit", "Flatten", osascript)
-    sleep(1.0)
-    _raise_if_refused(osascript)
-    dialog = read_live_dialog(osascript)
-    return {"track": track, "flattened": True, "dialog": dialog.to_dict() if dialog else None}
+    waited = 0.0
+    while waited < wait_seconds:
+        sleep(0.5)
+        _raise_if_refused(osascript)
+        if not client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
+            dialog = read_live_dialog(osascript)
+            return {
+                "track": track,
+                "flattened": True,
+                "dialog": dialog.to_dict() if dialog else None,
+            }
+        waited += 0.5
+    return {"track": track, "flattened": False, "note": "Live is still flattening"}
 
 
 def bounce_track(

@@ -346,11 +346,19 @@ def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
     assert any('click menu item "Unfreeze Track"' in s for s in scripts)
 
     scripts.clear()
+    client.polls = 0
     flattened = flatten_track(
         client, 0, osascript=_live(client, scripts=scripts), click=_no_click, sleep=_no_wait
     )
     assert flattened == {"track": 0, "flattened": True, "dialog": None}
     assert any('click menu item "Flatten"' in s for s in scripts)
+    assert client.polls == 2
+
+    stuck = _FakeLive(["Kick"], frozen_on_poll=0)
+    pending = flatten_track(
+        stuck, 0, osascript=_live(stuck), click=_no_click, sleep=_no_wait, wait_seconds=1.0
+    )
+    assert pending == {"track": 0, "flattened": False, "note": "Live is still flattening"}
 
     res = runner.invoke(cli_app, ["--output", "json", "live-menu", "flatten", "0"])
     assert res.exit_code == ExitCode.INVALID_ARGUMENT.value
