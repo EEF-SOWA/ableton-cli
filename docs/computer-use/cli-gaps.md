@@ -9,7 +9,7 @@ Accessibility permission, bring Live to the front, and move the pointer briefly.
 that track's header first, so the menu acts on it. Items with Bounce, Flatten or Delete in the name
 need `--yes`.
 
-If the terminal lacks the Accessibility grant for `osascript`, the dialog read and click and the menu clicks fall back to `agent-desktop` (found by name or ref, never by coordinates), and `live-menu` reports the failure when an item is refused. Track-header selection (`--track`, `live-menu freeze`, group) still needs `osascript` and fails without the grant.
+If the terminal lacks the Accessibility grant for `osascript`, the dialog read and click, the menu clicks, the track-header positions (`--track`, `live-menu freeze`, group) and the `live-set open` check that the Set is loaded fall back to `agent-desktop`. Dialogs and menus are found by name or ref. Headers are read as rows of a window snapshot with bounds, and the mouse click still lands on their coordinates. `live-set open` can only compare the window title with the file name. `live-set save` and `restart --save` still need `osascript`.
 
 | Operation | Route now | Why |
 | --- | --- | --- |

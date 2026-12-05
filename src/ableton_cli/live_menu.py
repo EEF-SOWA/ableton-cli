@@ -23,6 +23,8 @@ from .live_dialog import (
     _agent_desktop,
     _is_assistive_denied,
     _osascript,
+    _role,
+    _walk,
     click_button,
     find_ref,
     read_live_dialog,
@@ -128,10 +130,42 @@ def _header_name(title: str) -> str:
     return title
 
 
+def _rect(bounds: dict[str, Any]) -> str:
+    return f"{bounds['x']}|{bounds['y']}|{bounds['width']}|{bounds['height']}"
+
+
+def _header_rows_accessibility(desktop: Callable[[list[str]], dict[str, Any]]) -> str:
+    """The W| and R| lines of header_points, read from an agent-desktop snapshot with bounds."""
+    windows = desktop(["list-windows", "--app", PROCESS_NAME])["windows"]
+    if not windows:
+        return ""
+    # Live's main window is its largest; plugin windows can be open next to it.
+    main = max(windows, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])
+    snapshot = ["snapshot", "--app", PROCESS_NAME, "--window-id", main["id"]]
+    tree = desktop([*snapshot, "--include-bounds", "--compact", "--timeout-ms", "10000"])["tree"]
+    session = next(
+        (n for n in _walk(tree) if _role(n) == "group" and n.get("name") == "Session"), tree
+    )
+    rows = [n for n in _walk(session) if _role(n) == "row" and n.get("name") and n.get("bounds")]
+    if not rows:
+        raise _fail(
+            "Live's track headers are not in its accessibility tree",
+            "Give the terminal Accessibility permission so osascript can read them.",
+        )
+    lines = [f"W|{_rect(main['bounds'])}"]
+    lines += [f"R|{row['name']}|{_rect(row['bounds'])}" for row in rows]
+    return "\n".join(lines)
+
+
 def header_points(
-    names: list[str], osascript: Callable[[str], str] = _osascript
+    names: list[str],
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
 ) -> dict[str, Point]:
-    """Screen points inside the session track headers with these names (visible ones only)."""
+    """Screen points inside the session track headers with these names (visible ones only).
+
+    Without the osascript Accessibility grant, the headers are read through agent-desktop.
+    """
     script = f"""
 tell application "System Events" to tell process "{PROCESS_NAME}"
   set w to window 1
@@ -147,9 +181,15 @@ tell application "System Events" to tell process "{PROCESS_NAME}"
   return out
 end tell
 """
+    try:
+        output = osascript(script)
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        output = _header_rows_accessibility(desktop)
     window = (0.0, 0.0, 0.0, 0.0)
     points: dict[str, Point] = {}
-    for line in osascript(script).splitlines():
+    for line in output.splitlines():
         parts = line.split("|")
         if parts[0] == "W":
             window = tuple(float(v) for v in parts[1:5])  # type: ignore[assignment]

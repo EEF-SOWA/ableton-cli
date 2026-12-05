@@ -18,6 +18,8 @@ from urllib.parse import unquote, urlparse
 from .errors import AppError, ErrorCode, ExitCode
 from .live_dialog import (
     PROCESS_NAME,
+    _agent_desktop,
+    _is_assistive_denied,
     _osascript,
     answer_dialog,
     click_button,
@@ -80,6 +82,26 @@ def document_path(osascript: Callable[[str], str] = _osascript) -> str | None:
     return None
 
 
+def _is_open(
+    target: Path,
+    osascript: Callable[[str], str],
+    desktop: Callable[[list[str]], dict[str, Any]],
+) -> bool:
+    """Whether Live has target open.
+
+    Without the osascript Accessibility grant only the window titles are readable. They carry
+    the Set's name, and Live adds " [Project]" when the Set's folder is named differently.
+    """
+    try:
+        return document_path(osascript) == str(target)
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+    windows = desktop(["list-windows", "--app", PROCESS_NAME])["windows"]
+    titles = [unicodedata.normalize("NFC", str(window["title"])) for window in windows]
+    return any(title == target.stem or title.startswith(f"{target.stem} [") for title in titles)
+
+
 def save_set(
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
@@ -115,6 +137,7 @@ def open_set(
     app: str = DEFAULT_APP,
     run: Callable[[list[str]], None] | None = None,
     osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 60.0,
     handled: list[dict[str, Any]] | None = None,
@@ -136,7 +159,7 @@ def open_set(
 
     run(["open", "-a", app, str(target)])
     opened, dialogs = handle_dialogs(
-        lambda: document_path(osascript) == str(target),
+        lambda: _is_open(target, osascript, desktop),
         timeout=wait_seconds,
         recover=recover,
         unsaved=unsaved,
