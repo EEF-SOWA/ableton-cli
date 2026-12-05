@@ -18,7 +18,16 @@ from collections.abc import Callable
 from typing import Any
 
 from .errors import AppError, ErrorCode, ExitCode
-from .live_dialog import PROCESS_NAME, _osascript, click_button, read_live_dialog
+from .live_dialog import (
+    PROCESS_NAME,
+    _agent_desktop,
+    _is_assistive_denied,
+    _osascript,
+    click_button,
+    find_ref,
+    read_live_dialog,
+    snapshot_tree,
+)
 from .live_restart import DEFAULT_APP
 
 Point = tuple[float, float]
@@ -53,17 +62,56 @@ def menu_enabled(menu: str, item: str, osascript: Callable[[str], str] = _osascr
     script = f'tell application "System Events" to get enabled of {_menu_item(menu, item)}'
     try:
         return osascript(script).strip() == "true"
-    except OSError:
+    except OSError as error:
+        if _is_assistive_denied(error):
+            raise
         return False
 
 
-def click_menu(menu: str, item: str, osascript: Callable[[str], str] = _osascript) -> None:
-    if not menu_enabled(menu, item, osascript):
+def click_menu(
+    menu: str,
+    item: str,
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+) -> None:
+    try:
+        if not menu_enabled(menu, item, osascript):
+            raise _fail(
+                f"Live's {menu} > {item} is not available for this selection",
+                "Check the target in Live; the menu item is greyed out.",
+            )
+        osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        _click_menu_accessibility(menu, item, desktop)
+
+
+def _click_menu_accessibility(
+    menu: str, item: str, desktop: Callable[[list[str]], dict[str, Any]]
+) -> None:
+    """Open the menu bar item, then press the menu item; both are found by name."""
+    menu_ref = find_ref(snapshot_tree("menubar", desktop), menu)
+    if menu_ref is None:
         raise _fail(
-            f"Live's {menu} > {item} is not available for this selection",
-            "Check the target in Live; the menu item is greyed out.",
+            f"Live has no menu named {menu!r}",
+            "Run live-menu list without a menu to see them.",
+            ErrorCode.INVALID_ARGUMENT,
         )
-    osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+    desktop(["click", menu_ref])
+    item_ref = find_ref(snapshot_tree("menu", desktop), item)
+    if item_ref is None:
+        raise _fail(
+            f"Live's {menu} > {item} is not in the open menu",
+            "Check the name with live-menu list.",
+        )
+    try:
+        desktop(["click", item_ref])
+    except OSError as error:
+        raise _fail(
+            f"Live's {menu} > {item} could not be clicked",
+            f"{error}. Check the item is enabled in Live.",
+        ) from error
 
 
 def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_APP) -> None:

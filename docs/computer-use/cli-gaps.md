@@ -9,6 +9,8 @@ Accessibility permission, bring Live to the front, and move the pointer briefly.
 that track's header first, so the menu acts on it. Items with Bounce, Flatten or Delete in the name
 need `--yes`.
 
+If the terminal lacks the Accessibility grant for `osascript`, the dialog read and click and the menu clicks fall back to `agent-desktop` (found by name or ref, never by coordinates), and `live-menu` reports the failure when an item is refused. Track-header selection (`--track`, `live-menu freeze`, group) still needs `osascript` and fails without the grant.
+
 | Operation | Route now | Why |
 | --- | --- | --- |
 | Freeze a track | CLI: `live-menu freeze N` | `Track.is_frozen` is read-only and Live exposes no freeze method |
