@@ -36,6 +36,8 @@ _TRACK_BASE = {
 }
 
 _NULLABLE_STRING = {"type": ["string", "null"]}
+_NULLABLE_NUMBER = {"type": ["number", "null"]}
+_NULLABLE_BOOLEAN = {"type": ["boolean", "null"]}
 
 LIVESET_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
     "set automation write": {
@@ -61,6 +63,38 @@ LIVESET_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
                 "parameter": _STRING,
                 "point_count": _INTEGER,
                 "replaced_point_count": _INTEGER,
+            }
+        ),
+    },
+    "set follow-action": {
+        "args": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "track_index": _NULLABLE_INTEGER,
+                "track_name": _NULLABLE_STRING,
+                "scene": _NULLABLE_INTEGER,
+                "start": _NULLABLE_NUMBER,
+                "action_a": _NULLABLE_STRING,
+                "action_b": _NULLABLE_STRING,
+                "chance_a": _NULLABLE_NUMBER,
+                "chance_b": _NULLABLE_NUMBER,
+                "time": _NULLABLE_NUMBER,
+                "linked": _NULLABLE_BOOLEAN,
+                "enabled": _NULLABLE_BOOLEAN,
+            }
+        ),
+        "result": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "scope": _object(
+                    {"kind": _STRING, "index": _NULLABLE_INTEGER, "name": _NULLABLE_STRING}
+                ),
+                "scene": _NULLABLE_INTEGER,
+                "start": _NULLABLE_NUMBER,
+                "clip": _STRING,
+                "updated": _array(_STRING),
             }
         ),
     },
