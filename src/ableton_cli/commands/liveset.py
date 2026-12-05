@@ -18,6 +18,7 @@ from ..liveset.document import load_live_set
 from ..liveset.inspect import inspect_live_set
 from ..liveset.lint import lint_live_set, require_no_errors
 from ..liveset.ops.automation import AutomationScope, write_automation
+from ..liveset.ops.follow_actions import write_follow_action
 from ..liveset.ops.groups import create_group
 from ..liveset.ops.locators import replace_locators
 from ..liveset.ops.tempo import write_tempo
@@ -39,6 +40,7 @@ set_app.add_typer(tempo_app, name="tempo")
 set_app.add_typer(plugins_app, name="plugins")
 
 SetPathOption = Annotated[Path, typer.Option("--path", help="Live Set (.als) path")]
+FOLLOW_ACTION_HELP = "play-again | stop | previous | next | first | last | any | other | none"
 
 
 @set_app.command("inspect")
@@ -281,6 +283,94 @@ def set_locators_replace(
         ctx,
         command=command,
         args={"path": str(path), "out": str(out)},
+        action=_run,
+    )
+
+
+@set_app.command("follow-action")
+def set_follow_action(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    track_index: Annotated[
+        int | None, typer.Option("--track-index", min=0, help="Regular track index")
+    ] = None,
+    track_name: Annotated[str | None, typer.Option("--track-name", help="Track name")] = None,
+    scene: Annotated[
+        int | None, typer.Option("--scene", min=0, help="Session clip scene index")
+    ] = None,
+    start: Annotated[
+        float | None, typer.Option("--start", min=0, help="Arrangement clip start in beats")
+    ] = None,
+    action_a: Annotated[str | None, typer.Option("--action-a", help=FOLLOW_ACTION_HELP)] = None,
+    action_b: Annotated[str | None, typer.Option("--action-b", help=FOLLOW_ACTION_HELP)] = None,
+    chance_a: Annotated[
+        float | None, typer.Option("--chance-a", min=0, max=100, help="Chance A in percent")
+    ] = None,
+    chance_b: Annotated[
+        float | None, typer.Option("--chance-b", min=0, max=100, help="Chance B in percent")
+    ] = None,
+    time: Annotated[
+        float | None, typer.Option("--time", min=0, help="Follow time in beats")
+    ] = None,
+    linked: Annotated[
+        bool | None, typer.Option("--linked/--unlinked", help="Link the follow time to the clip")
+    ] = None,
+    enabled: Annotated[
+        bool | None, typer.Option("--enabled/--disabled", help="Turn the follow action on or off")
+    ] = None,
+) -> None:
+    command = "set follow-action"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        if (track_index is None) == (track_name is None):
+            raise invalid_argument(
+                message="Pass exactly one of --track-index or --track-name",
+                hint="Use the track index or name from 'set inspect'.",
+            )
+        if (scene is None) == (start is None):
+            raise invalid_argument(
+                message="Pass exactly one of --scene or --start",
+                hint="Use --scene for a session clip or --start (beats) for an arrangement clip.",
+            )
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = write_follow_action(
+            document,
+            AutomationScope("track", index=track_index, name=track_name),
+            scene=scene,
+            start=start,
+            action_a=action_a,
+            action_b=action_b,
+            chance_a=chance_a,
+            chance_b=chance_b,
+            time=time,
+            linked=linked,
+            enabled=enabled,
+        )
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={
+            "path": str(path),
+            "out": str(out),
+            "track_index": track_index,
+            "track_name": track_name,
+            "scene": scene,
+            "start": start,
+            "action_a": action_a,
+            "action_b": action_b,
+            "chance_a": chance_a,
+            "chance_b": chance_b,
+            "time": time,
+            "linked": linked,
+            "enabled": enabled,
+        },
         action=_run,
     )
 

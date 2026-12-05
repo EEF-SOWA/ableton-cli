@@ -368,6 +368,7 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("set automation shape", None, _WRITE),
     _d("set automation write", None, _WRITE),
     _d("set diff", None, _READ),
+    _d("set follow-action", None, _WRITE),
     _d("set group create", None, _WRITE),
     _d("set inspect", None, _READ),
     _d("set lint", None, _READ),

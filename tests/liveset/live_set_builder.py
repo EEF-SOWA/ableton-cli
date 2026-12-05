@@ -17,6 +17,19 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_EVENT_TIME = "-63072000"
+# Live 12's default clip follow action, in the order Live writes it.
+FOLLOW_ACTION_DEFAULTS = (
+    ("FollowTime", "4"),
+    ("IsLinked", "true"),
+    ("LoopIterations", "1"),
+    ("FollowActionA", "4"),
+    ("FollowActionB", "0"),
+    ("FollowChanceA", "100"),
+    ("FollowChanceB", "0"),
+    ("JumpIndexA", "1"),
+    ("JumpIndexB", "1"),
+    ("FollowActionEnabled", "false"),
+)
 
 
 @dataclass
@@ -128,7 +141,10 @@ def _mixer(chain: ET.Element, ids: _Ids, send_count: int) -> ET.Element:
 
 
 def _clip(parent: ET.Element, tag: str, index: int) -> None:
-    ET.SubElement(parent, tag, Id=str(index), Time=str(index * 4))
+    clip = ET.SubElement(parent, tag, Id=str(index), Time=str(index * 4))
+    follow = ET.SubElement(clip, "FollowAction")
+    for name, value in FOLLOW_ACTION_DEFAULTS:
+        ET.SubElement(follow, name, Value=value)
 
 
 def _build_sequencer(track: ET.Element, spec: TrackSpec, ids: _Ids) -> None:

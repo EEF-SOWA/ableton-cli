@@ -321,6 +321,7 @@ ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ P
 ableton-cli set automation shape --path ./Song\ Project/Song.als --out ./Song\ Project/Song-curve.als --main --target mixer.tempo --shape scurve --from 120 --to 132 --start 0 --length 32 --resolution 8
 ableton-cli set locators replace --path ./Song\ Project/Song.als --out ./Song\ Project/Song-loc.als --locators-json '[{"time":0,"name":"Intro"},{"time":32,"name":"Drop"}]'
 ableton-cli set group create --path ./Song\ Project/Song.als --out ./Song\ Project/Song-grp.als --name Drums --track-index 0 --track-index 1
+ableton-cli set follow-action --path ./Song\ Project/Song.als --out ./Song\ Project/Song-fa.als --track-name Keys --scene 0 --action-a stop --chance-a 50
 ```
 
 `set` commands read `.als` files directly and never contact Live. They accept Live 12

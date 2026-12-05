@@ -43218,11 +43218,12 @@
         "\u2502 inspect                                                                                          \u2502",
         "\u2502 lint                                                                                             \u2502",
         "\u2502 diff                                                                                             \u2502",
-        "\u2502 automation  Arrangement automation lanes                                                         \u2502",
-        "\u2502 locators    Arrangement locators                                                                 \u2502",
-        "\u2502 group       Track group commands                                                                 \u2502",
-        "\u2502 tempo       Tempo commands                                                                       \u2502",
-        "\u2502 plugins     Offline Live plug-in database                                                        \u2502",
+        "\u2502 follow-action                                                                                    \u2502",
+        "\u2502 automation     Arrangement automation lanes                                                      \u2502",
+        "\u2502 locators       Arrangement locators                                                              \u2502",
+        "\u2502 group          Track group commands                                                              \u2502",
+        "\u2502 tempo          Tempo commands                                                                    \u2502",
+        "\u2502 plugins        Offline Live plug-in database                                                     \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
       "hidden": false,
@@ -43237,6 +43238,7 @@
         "inspect",
         "lint",
         "diff",
+        "follow-action",
         "automation",
         "locators",
         "group",
@@ -44028,6 +44030,394 @@
       "path": [
         "set",
         "diff"
+      ],
+      "short_help": null
+    },
+    "set follow-action": {
+      "deprecated": false,
+      "help": null,
+      "help_text": [
+        "",
+        " Usage: follow-action [OPTIONS]",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 *  --path                         PATH                     Live Set (.als) path [required]       \u2502",
+        "\u2502 *  --out                          PATH                     New Live Set (.als) path to write     \u2502",
+        "\u2502                                                            [required]                            \u2502",
+        "\u2502    --track-index                  INTEGER RANGE [x>=0]     Regular track index                   \u2502",
+        "\u2502    --track-name                   TEXT                     Track name                            \u2502",
+        "\u2502    --scene                        INTEGER RANGE [x>=0]     Session clip scene index              \u2502",
+        "\u2502    --start                        FLOAT RANGE [x>=0]       Arrangement clip start in beats       \u2502",
+        "\u2502    --action-a                     TEXT                     play-again | stop | previous | next | \u2502",
+        "\u2502                                                            first | last | any | other | none     \u2502",
+        "\u2502    --action-b                     TEXT                     play-again | stop | previous | next | \u2502",
+        "\u2502                                                            first | last | any | other | none     \u2502",
+        "\u2502    --chance-a                     FLOAT RANGE [0<=x<=100]  Chance A in percent                   \u2502",
+        "\u2502    --chance-b                     FLOAT RANGE [0<=x<=100]  Chance B in percent                   \u2502",
+        "\u2502    --time                         FLOAT RANGE [x>=0]       Follow time in beats                  \u2502",
+        "\u2502    --linked         --unlinked                             Link the follow time to the clip      \u2502",
+        "\u2502    --enabled        --disabled                             Turn the follow action on or off      \u2502",
+        "\u2502    --help                                                  Show this message and exit.           \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Live Set (.als) path",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "path",
+          "nargs": 1,
+          "opts": [
+            "--path"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "TyperPath",
+            "name": "path"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "New Live Set (.als) path to write",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "out",
+          "nargs": 1,
+          "opts": [
+            "--out"
+          ],
+          "prompt": null,
+          "required": true,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "TyperPath",
+            "name": "path"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Regular track index",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "track_index",
+          "nargs": 1,
+          "opts": [
+            "--track-index"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "IntRange",
+            "min": 0,
+            "name": "integer range"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Track name",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "track_name",
+          "nargs": 1,
+          "opts": [
+            "--track-name"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Session clip scene index",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "scene",
+          "nargs": 1,
+          "opts": [
+            "--scene"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "IntRange",
+            "min": 0,
+            "name": "integer range"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Arrangement clip start in beats",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "start",
+          "nargs": 1,
+          "opts": [
+            "--start"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatRange",
+            "min": 0,
+            "name": "float range"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "play-again | stop | previous | next | first | last | any | other | none",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "action_a",
+          "nargs": 1,
+          "opts": [
+            "--action-a"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "play-again | stop | previous | next | first | last | any | other | none",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "action_b",
+          "nargs": 1,
+          "opts": [
+            "--action-b"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Chance A in percent",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "chance_a",
+          "nargs": 1,
+          "opts": [
+            "--chance-a"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatRange",
+            "max": 100,
+            "min": 0,
+            "name": "float range"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Chance B in percent",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "chance_b",
+          "nargs": 1,
+          "opts": [
+            "--chance-b"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatRange",
+            "max": 100,
+            "min": 0,
+            "name": "float range"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Follow time in beats",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "time",
+          "nargs": 1,
+          "opts": [
+            "--time"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "FloatRange",
+            "min": 0,
+            "name": "float range"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Link the follow time to the clip",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "linked",
+          "nargs": 1,
+          "opts": [
+            "--linked"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [
+            "--unlinked"
+          ],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Turn the follow action on or off",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "enabled",
+          "nargs": 1,
+          "opts": [
+            "--enabled"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [
+            "--disabled"
+          ],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        }
+      ],
+      "path": [
+        "set",
+        "follow-action"
       ],
       "short_help": null
     },
