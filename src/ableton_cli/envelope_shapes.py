@@ -96,9 +96,7 @@ def generate_curved_shape_points(
     """Generate a 2-endpoint native Live 12 Bezier curve segment."""
     if shape not in _CURVED_HANDLES:
         supported = ", ".join(sorted(_CURVED_HANDLES))
-        raise ValueError(
-            f"Curved mode does not support shape {shape!r} (supported: {supported})"
-        )
+        raise ValueError(f"Curved mode does not support shape {shape!r} (supported: {supported})")
     if length <= 0:
         raise ValueError("length must be > 0")
     c1x, c1y, c2x, c2y = _CURVED_HANDLES[shape]

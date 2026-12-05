@@ -260,9 +260,7 @@ def test_shape_curved_writes_native_bezier_handles(
     assert events[2].get("Value") == "0.8"
 
 
-def test_shape_curved_rejects_lfo_shapes(
-    runner, cli_app, live_set_factory, tmp_path: Path
-) -> None:
+def test_shape_curved_rejects_lfo_shapes(runner, cli_app, live_set_factory, tmp_path: Path) -> None:
     path = live_set_factory(_spec())
     out = tmp_path / "lfo_curved.als"
 
