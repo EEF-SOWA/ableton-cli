@@ -214,3 +214,21 @@ def test_restart_does_not_ping_while_the_set_is_still_loading(tmp_path: Path) ->
         )
     assert exc.value.error_code == "TIMEOUT"
     assert pings == ["ping"]  # only the wait before the open
+
+
+def test_open_matches_symlinked_document_path(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    target = real_dir / "Idea.als"
+    target.write_bytes(b"x")
+    link_dir = tmp_path / "link"
+    link_dir.symlink_to(real_dir)
+    symlink_path = link_dir / "Idea.als"
+
+    def osascript(script: str) -> str:
+        return f"file://{symlink_path}\n" if "AXDocument" in script else ""
+
+    result = open_set(
+        str(symlink_path), run=lambda _c: None, osascript=osascript, sleep=lambda _s: None
+    )
+    assert result == {"opened": True, "path": str(target.resolve()), "dialogs": []}

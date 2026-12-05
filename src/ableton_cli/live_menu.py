@@ -18,7 +18,13 @@ from collections.abc import Callable
 from typing import Any
 
 from .errors import AppError, ErrorCode, ExitCode
-from .live_dialog import PROCESS_NAME, _osascript, click_button, read_live_dialog
+from .live_dialog import (
+    PROCESS_NAME,
+    _escape_applescript_string,
+    _osascript,
+    click_button,
+    read_live_dialog,
+)
 from .live_restart import DEFAULT_APP
 
 Point = tuple[float, float]
@@ -67,7 +73,7 @@ def click_menu(menu: str, item: str, osascript: Callable[[str], str] = _osascrip
 
 
 def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_APP) -> None:
-    osascript(f'tell application "{app}" to activate')
+    osascript(f'tell application "{_escape_applescript_string(app)}" to activate')
 
 
 # Live appends a track's state to the header title: "Cover Vox, Frozen", "Orig Vox, Deactivated"
@@ -102,16 +108,19 @@ end tell
     window = (0.0, 0.0, 0.0, 0.0)
     points: dict[str, Point] = {}
     for line in osascript(script).splitlines():
-        parts = line.split("|")
-        if parts[0] == "W":
+        if line.startswith("W|"):
+            parts = line.split("|")
             window = tuple(float(v) for v in parts[1:5])  # type: ignore[assignment]
-        elif parts[0] == "R" and _header_name(parts[1]) in names:
-            x, y, w, h = (float(v) for v in parts[2:6])
-            # A little below the top edge: the name strip, which selects the track.
-            px, py = x + w / 2, y + min(8.0, h / 2)
-            wx, wy, ww, wh = window
-            if wx <= px <= wx + ww and wy <= py <= wy + wh:
-                points[_header_name(parts[1])] = (px, py)
+        elif line.startswith("R|"):
+            # Split from the right so a '|' inside a track name is preserved.
+            parts = line[2:].rsplit("|", 4)
+            if len(parts) == 5 and _header_name(parts[0]) in names:
+                x, y, w, h = (float(v) for v in parts[1:])
+                # A little below the top edge: the name strip, which selects the track.
+                px, py = x + w / 2, y + min(8.0, h / 2)
+                wx, wy, ww, wh = window
+                if wx <= px <= wx + ww and wy <= py <= wy + wh:
+                    points[_header_name(parts[0])] = (px, py)
     return points
 
 

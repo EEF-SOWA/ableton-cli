@@ -283,3 +283,42 @@ def test_header_points_strip_lives_state_suffixes() -> None:
     points = header_points(["Cover Vox", "Orig"], lambda _s: rows)
 
     assert set(points) == {"Cover Vox", "Orig"}
+
+
+def test_header_points_preserves_pipe_in_track_names() -> None:
+    from ableton_cli.live_menu import header_points
+
+    rows = "W|0|0|1500|900\nR|Vox | Lead|100|100|100|60\nR|Bus | A | B, Frozen|200|100|100|60\n"
+
+    points = header_points(["Vox | Lead", "Bus | A | B"], lambda _s: rows)
+
+    assert points == {"Vox | Lead": (150.0, 108.0), "Bus | A | B": (250.0, 108.0)}
+
+
+def test_activate_escapes_applescript_quotes_and_backslashes() -> None:
+    from ableton_cli.live_menu import activate
+
+    scripts: list[str] = []
+    activate(scripts.append, app='Ableton "Live" \\ 12')
+
+    assert scripts == ['tell application "Ableton \\"Live\\" \\\\ 12" to activate']
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["live-menu", "group", "0", "1"],
+        ["live-menu", "ungroup", "0"],
+        ["live-menu", "freeze", "0"],
+        ["live-menu", "bounce", "0", "--yes"],
+        ["live-menu", "to-midi", "melody", "0", "0"],
+        ["live-menu", "run", "Edit", "Undo"],
+    ],
+)
+def test_live_menu_mutating_commands_respect_read_only(runner, cli_app, argv: list[str]) -> None:
+    result = runner.invoke(cli_app, ["--read-only", "--output", "json", *argv])
+
+    assert result.exit_code == ExitCode.EXECUTION_FAILED.value, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "READ_ONLY_VIOLATION"

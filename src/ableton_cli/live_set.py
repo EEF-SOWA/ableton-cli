@@ -107,6 +107,17 @@ def _ui(osascript: Callable[[str], str]) -> dict[str, Any]:
     }
 
 
+def _matches_target_path(doc: str | None, target: Path) -> bool:
+    if doc is None:
+        return False
+    if doc == str(target):
+        return True
+    try:
+        return Path(doc).resolve() == target
+    except OSError:
+        return False
+
+
 def open_set(
     path: str,
     *,
@@ -136,7 +147,7 @@ def open_set(
 
     run(["open", "-a", app, str(target)])
     opened, dialogs = handle_dialogs(
-        lambda: document_path(osascript) == str(target),
+        lambda: _matches_target_path(document_path(osascript), target),
         timeout=wait_seconds,
         recover=recover,
         unsaved=unsaved,

@@ -304,3 +304,12 @@ def test_discard_presses_lives_typographic_dont_save() -> None:
     )
     assert choose_button(dialog, recover=False, unsaved="discard") == "Don’t Save"
     assert choose_button(dialog, recover=False, unsaved="save") == "Save"
+
+
+def test_click_button_escapes_applescript_quotes_and_backslashes() -> None:
+    from ableton_cli.live_dialog import click_button
+
+    scripts: list[str] = []
+    click_button('Save "A" \\ Now', scripts.append)
+
+    assert 'whose description is "Save \\"A\\" \\\\ Now"' in scripts[0]
