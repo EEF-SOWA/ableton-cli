@@ -89,17 +89,18 @@ def _is_open(
 ) -> bool:
     """Whether Live has target open.
 
-    Without the osascript Accessibility grant only the window titles are readable. They carry
-    the Set's name, and Live adds " [Project]" when the Set's folder is named differently.
+    Without the osascript Accessibility grant only the window titles are readable. A title is
+    the Set's bare name.
     """
     try:
         return document_path(osascript) == str(target)
     except OSError as error:
         if not _is_assistive_denied(error):
             raise
-    windows = desktop(["list-windows", "--app", PROCESS_NAME])["windows"]
-    titles = [unicodedata.normalize("NFC", str(window["title"])) for window in windows]
-    return any(title == target.stem or title.startswith(f"{target.stem} [") for title in titles)
+    windows = desktop(["list-windows", "--app", PROCESS_NAME])
+    return any(
+        unicodedata.normalize("NFC", str(window["title"])) == target.stem for window in windows
+    )
 
 
 def save_set(

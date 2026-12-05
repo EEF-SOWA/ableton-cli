@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ableton_cli.errors import AppError
 from ableton_cli.live_dialog import click_button, read_live_dialog
-from ableton_cli.live_menu import click_menu, header_points
+from ableton_cli.live_menu import click_menu, freeze_track, group_tracks, ungroup_track
 from ableton_cli.live_set import open_set
 
 _DENIED = OSError("execution error: osascript is not allowed assistive access. (1719)")
@@ -95,72 +97,137 @@ def test_click_menu_fallback_reports_a_refused_item() -> None:
         click_menu("Edit", "Freeze Track", _osascript_denied, refusing)
 
 
-def _row(name: str, x: float, y: float) -> dict[str, Any]:
-    return {"role": "row", "name": name, "bounds": {"x": x, "y": y, "width": 100, "height": 60}}
+class _Client:
+    """The Remote Script calls a live-menu command makes, recorded."""
+
+    def __init__(self, names: list[str]) -> None:
+        self.names = names
+        self.selected: list[object] = []
+        self.frozen = False
+
+    def tracks_list(self) -> dict[str, Any]:
+        return {"tracks": [{"index": i, "name": n} for i, n in enumerate(self.names)]}
+
+    def view_show(self, _view: str) -> dict[str, Any]:
+        return {}
+
+    def view_select(self, track_ref: object = None, **_: object) -> dict[str, Any]:
+        self.selected.append(track_ref)
+        return {}
+
+    def lom_get(self, **_: object) -> dict[str, Any]:
+        return {"values": {"is_frozen": True, "is_foldable": True}}
 
 
-def _live_windows(tree: dict[str, Any], calls: list[list[str]]):
-    # A small plugin window and the main window; the snapshot must target the main one.
-    windows = [
-        {
-            "id": "w-plugin",
-            "title": "Serum",
-            "bounds": {"x": 0, "y": 0, "width": 400, "height": 300},
-        },
-        {"id": "w-main", "title": "Idea", "bounds": {"x": 0, "y": 0, "width": 1500, "height": 900}},
-    ]
+def _run_agent_desktop_as(desktop, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Route the real agent-desktop wrapper to a fake, for functions that do not take one."""
 
-    def desktop(args: list[str]) -> dict[str, Any]:
-        calls.append(args)
-        return {"windows": windows} if args[0] == "list-windows" else {"tree": tree}
+    def run(command: list[str], **_: object) -> SimpleNamespace:
+        try:
+            envelope = {"ok": True, "data": desktop(command[1:])}
+        except OSError as error:
+            envelope = {"ok": False, "error": {"code": "FAILED", "message": str(error)}}
+        return SimpleNamespace(stdout=json.dumps(envelope), stderr="")
 
-    return desktop
+    monkeypatch.setattr("ableton_cli.live_dialog.subprocess.run", run)
 
 
-def test_header_points_falls_back_to_rows_of_the_main_window_snapshot() -> None:
-    session = {
-        "role": "group",
-        "name": "Session",
-        "children": [
-            {
-                "role": "outline",
-                "children": [
-                    _row("Kick", 100, 100),
-                    _row("Snare, Frozen", 100, 160),
-                    _row("Offscreen", 100, 2000),
-                ],
-            }
-        ],
+def _osascript_denied_for_system_events(script: str) -> str:
+    if "System Events" in script:
+        raise _DENIED
+    return ""  # activate
+
+
+def test_freeze_without_accessibility_selects_by_view_select_then_clicks_the_menu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    clicks: list[list[str]] = []
+    trees = {"menubar": _MENU_BAR_TREE, "menu": _EDIT_MENU_TREE}
+    _run_agent_desktop_as(_desktop_with(trees, clicks), monkeypatch)
+    client = _Client(["Kick", "Snare"])
+    header_clicks: list[list[tuple[float, float]]] = []
+
+    result = freeze_track(
+        client,
+        1,
+        osascript=_osascript_denied_for_system_events,
+        click=header_clicks.append,
+        sleep=lambda _s: None,
+    )
+
+    assert result == {"track": 1, "frozen": True}
+    assert client.selected == [{"mode": "index", "index": 1}]
+    assert header_clicks == []
+    assert clicks == [["click", "@s1:e4"], ["click", "@s2:e7"]]
+
+
+def test_ungroup_without_accessibility_selects_by_view_select_then_clicks_the_menu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    clicks: list[list[str]] = []
+    menu = {
+        "role": "menu",
+        "children": [{"role": "menuitem", "name": "Ungroup Tracks", "ref_id": "@s2:e8"}],
     }
-    arrangement_row = {"role": "group", "name": "Arrangement", "children": [_row("Kick", 900, 100)]}
-    calls: list[list[str]] = []
-    desktop = _live_windows({"role": "window", "children": [session, arrangement_row]}, calls)
+    _run_agent_desktop_as(
+        _desktop_with({"menubar": _MENU_BAR_TREE, "menu": menu}, clicks), monkeypatch
+    )
+    client = _Client(["Group", "Kick"])
 
-    points = header_points(["Kick", "Snare", "Offscreen"], _osascript_denied, desktop)
+    result = ungroup_track(
+        client,
+        0,
+        osascript=_osascript_denied_for_system_events,
+        click=lambda _p: None,
+        sleep=lambda _s: None,
+    )
 
-    assert points == {"Kick": (150.0, 108.0), "Snare": (150.0, 168.0)}
-    assert calls[1][:5] == ["snapshot", "--app", "Live", "--window-id", "w-main"]
-    assert "--include-bounds" in calls[1]
+    assert result["ungrouped"] == 0
+    assert client.selected == [{"mode": "index", "index": 0}]
+    assert clicks == [["click", "@s1:e4"], ["click", "@s2:e8"]]
 
 
-def test_header_points_fallback_says_when_the_tree_has_no_track_headers() -> None:
-    desktop = _live_windows({"role": "window", "children": []}, [])
+def test_group_without_accessibility_says_it_needs_the_grant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _run_agent_desktop_as(_desktop_with({}, []), monkeypatch)
 
-    with pytest.raises(AppError, match="not in its accessibility tree"):
-        header_points(["Kick"], _osascript_denied, desktop)
+    with pytest.raises(AppError, match="needs Accessibility permission"):
+        group_tracks(
+            _Client(["Kick", "Snare"]),
+            0,
+            1,
+            osascript=_osascript_denied_for_system_events,
+            click=lambda _p: None,
+            sleep=lambda _s: None,
+        )
 
 
-def test_header_points_does_not_fall_back_on_other_osascript_errors() -> None:
-    def failing(_script: str) -> str:
-        raise OSError("Live got an error")
+def test_freeze_does_not_fall_back_on_other_header_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    clicks: list[list[str]] = []
+    _run_agent_desktop_as(_desktop_with({}, clicks), monkeypatch)
+
+    def failing(script: str) -> str:
+        if "System Events" in script:
+            raise OSError("Live got an error")
+        return ""
 
     with pytest.raises(OSError, match="Live got an error"):
-        header_points(["Kick"], failing, _live_windows({}, []))
+        freeze_track(
+            _Client(["Kick"]), 0, osascript=failing, click=lambda _p: None, sleep=lambda _s: None
+        )
+    assert clicks == []
 
 
 @pytest.mark.parametrize(
     ("title", "opened"),
-    [("Idea", True), ("Idea [Song Project]", True), ("Ideas", False), ("Serum", False)],
+    [("Idea", True), ("Ideas", False), ("Idea [Song Project]", False), ("Serum", False)],
 )
 def test_open_set_fallback_matches_the_window_title(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, title: str, opened: bool
@@ -174,9 +241,21 @@ def test_open_set_fallback_matches_the_window_title(
             raise _DENIED
         return ""  # no dialog showing
 
-    def desktop(args: list[str]) -> dict[str, Any]:
+    def desktop(args: list[str]) -> list[dict[str, Any]]:
         assert args == ["list-windows", "--app", "Live"]
-        return {"windows": [{"id": "w-1", "title": title}]}
+        return [
+            {
+                "accessible": True,
+                "app_name": "Live",
+                "bounds": {"height": 950.0, "width": 1512.0, "x": 0.0, "y": 32.0},
+                "id": "w-115",
+                "is_focused": False,
+                "minimized": False,
+                "pid": 456,
+                "title": title,
+                "visible": True,
+            }
+        ]
 
     result = open_set(
         str(target),

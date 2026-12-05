@@ -23,8 +23,6 @@ from .live_dialog import (
     _agent_desktop,
     _is_assistive_denied,
     _osascript,
-    _role,
-    _walk,
     click_button,
     find_ref,
     read_live_dialog,
@@ -130,41 +128,12 @@ def _header_name(title: str) -> str:
     return title
 
 
-def _rect(bounds: dict[str, Any]) -> str:
-    return f"{bounds['x']}|{bounds['y']}|{bounds['width']}|{bounds['height']}"
-
-
-def _header_rows_accessibility(desktop: Callable[[list[str]], dict[str, Any]]) -> str:
-    """The W| and R| lines of header_points, read from an agent-desktop snapshot with bounds."""
-    windows = desktop(["list-windows", "--app", PROCESS_NAME])["windows"]
-    if not windows:
-        return ""
-    # Live's main window is its largest; plugin windows can be open next to it.
-    main = max(windows, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])
-    snapshot = ["snapshot", "--app", PROCESS_NAME, "--window-id", main["id"]]
-    tree = desktop([*snapshot, "--include-bounds", "--compact", "--timeout-ms", "10000"])["tree"]
-    session = next(
-        (n for n in _walk(tree) if _role(n) == "group" and n.get("name") == "Session"), tree
-    )
-    rows = [n for n in _walk(session) if _role(n) == "row" and n.get("name") and n.get("bounds")]
-    if not rows:
-        raise _fail(
-            "Live's track headers are not in its accessibility tree",
-            "Give the terminal Accessibility permission so osascript can read them.",
-        )
-    lines = [f"W|{_rect(main['bounds'])}"]
-    lines += [f"R|{row['name']}|{_rect(row['bounds'])}" for row in rows]
-    return "\n".join(lines)
-
-
 def header_points(
-    names: list[str],
-    osascript: Callable[[str], str] = _osascript,
-    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+    names: list[str], osascript: Callable[[str], str] = _osascript
 ) -> dict[str, Point]:
     """Screen points inside the session track headers with these names (visible ones only).
 
-    Without the osascript Accessibility grant, the headers are read through agent-desktop.
+    Needs the osascript Accessibility grant: agent-desktop does not expose the headers.
     """
     script = f"""
 tell application "System Events" to tell process "{PROCESS_NAME}"
@@ -181,15 +150,9 @@ tell application "System Events" to tell process "{PROCESS_NAME}"
   return out
 end tell
 """
-    try:
-        output = osascript(script)
-    except OSError as error:
-        if not _is_assistive_denied(error):
-            raise
-        output = _header_rows_accessibility(desktop)
     window = (0.0, 0.0, 0.0, 0.0)
     points: dict[str, Point] = {}
-    for line in output.splitlines():
+    for line in osascript(script).splitlines():
         parts = line.split("|")
         if parts[0] == "W":
             window = tuple(float(v) for v in parts[1:5])  # type: ignore[assignment]
@@ -267,8 +230,9 @@ def _select_track(
 ) -> None:
     """Make Live's menus act on this track: click its session header, like a user would.
 
-    view_select alone moves the Remote Script's selection but not the header Live's Edit
-    menu acts on, so a menu command would hit the previously highlighted track.
+    view_select alone moved the Remote Script's selection but not the header Live's Edit
+    menu acted on, so a menu command hit the previously highlighted track. Without the
+    osascript Accessibility grant the headers cannot be read, so view_select is all there is.
     """
     if not 0 <= track < len(names):
         raise _fail(
@@ -287,11 +251,18 @@ def _select_track(
     client.view_select(track_ref=_index_ref(track))
     activate(osascript)
     sleep(0.4)
-    points = header_points([names[track]], osascript)
-    if names[track] not in points:
-        raise _fail("The track header is not visible", "Scroll Live to show it.")
-    click([points[names[track]]])
-    sleep(0.3)
+    try:
+        points = header_points([names[track]], osascript)
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        # shortcut: trusts view_select to move the highlight, upgrade once headers are readable
+        points = None
+    if points is not None:
+        if names[track] not in points:
+            raise _fail("The track header is not visible", "Scroll Live to show it.")
+        click([points[names[track]]])
+        sleep(0.3)
     if clip is not None:
         client.view_select(track_ref=_index_ref(track), clip=clip)  # the clip last: menus act on it
         sleep(0.3)
@@ -326,7 +297,16 @@ def group_tracks(
     client.view_select(track_ref=_index_ref(first))  # makes Live scroll to it
     activate(osascript)
     sleep(0.4)
-    points = header_points([wanted[0], wanted[-1]], osascript)
+    try:
+        points = header_points([wanted[0], wanted[-1]], osascript)
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        raise _fail(
+            "Grouping needs to click track headers, which needs Accessibility permission",
+            "Give the terminal Accessibility permission, or select the tracks in Live and use "
+            "live-menu run Edit 'Group Tracks'.",
+        ) from error
     missing = [n for n in (wanted[0], wanted[-1]) if n not in points]
     if missing:
         raise _fail(
@@ -373,15 +353,7 @@ def ungroup_track(
             "Ungroup a group track.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    client.view_show("session")
-    client.view_select(track_ref=_index_ref(track))
-    activate(osascript)
-    sleep(0.4)
-    points = header_points([names[track]], osascript)
-    if names[track] not in points:
-        raise _fail("The group track header is not visible", "Scroll Live to show it.")
-    click([points[names[track]]])
-    sleep(0.3)
+    _select_track(client, track, names, osascript=osascript, click=click, sleep=sleep)
     click_menu("Edit", "Ungroup Tracks", osascript)
     sleep(0.8)
     return {"ungrouped": track, "track_count": len(_track_names(client))}
