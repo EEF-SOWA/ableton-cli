@@ -9,6 +9,8 @@ Accessibility permission, bring Live to the front, and move the pointer briefly.
 that track's header first, so the menu acts on it. Items with Bounce, Flatten or Delete in the name
 need `--yes`.
 
+If the terminal lacks the Accessibility grant for `osascript`, the dialog read and click, the menu clicks, and the `live-set open` check that the Set is loaded fall back to `agent-desktop`. Dialogs and menus are found by name or ref. `live-set open` can only compare the window title with the file name. agent-desktop does not expose Live's track headers, so `--track` and `live-menu freeze`, `bounce` and `ungroup` select the track with `view select` alone and skip the header click. In Live 12.4 (2026-12-05, Session view) the Edit menu followed `view select`: selecting an unfrozen track changed the item from Unfreeze Track to Freeze Track, and selecting the frozen track changed it back. In an earlier session it acted on the previously highlighted track, so check the result of destructive items such as Bounce. `live-menu group` needs the grant, because selecting a range takes two header clicks. `live-set save` and `restart --save` still need `osascript`.
+
 | Operation | Route now | Why |
 | --- | --- | --- |
 | Freeze a track | CLI: `live-menu freeze N` | `Track.is_frozen` is read-only and Live exposes no freeze method |

@@ -20,10 +20,14 @@ from typing import Any
 from .errors import AppError, ErrorCode, ExitCode
 from .live_dialog import (
     PROCESS_NAME,
+    _agent_desktop,
     _escape_applescript_string,
+    _is_assistive_denied,
     _osascript,
     click_button,
+    find_ref,
     read_live_dialog,
+    snapshot_tree,
 )
 from .live_restart import DEFAULT_APP
 
@@ -59,17 +63,56 @@ def menu_enabled(menu: str, item: str, osascript: Callable[[str], str] = _osascr
     script = f'tell application "System Events" to get enabled of {_menu_item(menu, item)}'
     try:
         return osascript(script).strip() == "true"
-    except OSError:
+    except OSError as error:
+        if _is_assistive_denied(error):
+            raise
         return False
 
 
-def click_menu(menu: str, item: str, osascript: Callable[[str], str] = _osascript) -> None:
-    if not menu_enabled(menu, item, osascript):
+def click_menu(
+    menu: str,
+    item: str,
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+) -> None:
+    try:
+        if not menu_enabled(menu, item, osascript):
+            raise _fail(
+                f"Live's {menu} > {item} is not available for this selection",
+                "Check the target in Live; the menu item is greyed out.",
+            )
+        osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        _click_menu_accessibility(menu, item, desktop)
+
+
+def _click_menu_accessibility(
+    menu: str, item: str, desktop: Callable[[list[str]], dict[str, Any]]
+) -> None:
+    """Open the menu bar item, then press the menu item; both are found by name."""
+    menu_ref = find_ref(snapshot_tree("menubar", desktop), menu)
+    if menu_ref is None:
         raise _fail(
-            f"Live's {menu} > {item} is not available for this selection",
-            "Check the target in Live; the menu item is greyed out.",
+            f"Live has no menu named {menu!r}",
+            "Run live-menu list without a menu to see them.",
+            ErrorCode.INVALID_ARGUMENT,
         )
-    osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+    desktop(["click", menu_ref])
+    item_ref = find_ref(snapshot_tree("menu", desktop), item)
+    if item_ref is None:
+        raise _fail(
+            f"Live's {menu} > {item} is not in the open menu",
+            "Check the name with live-menu list.",
+        )
+    try:
+        desktop(["click", item_ref])
+    except OSError as error:
+        raise _fail(
+            f"Live's {menu} > {item} could not be clicked",
+            f"{error}. Check the item is enabled in Live.",
+        ) from error
 
 
 def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_APP) -> None:
@@ -89,7 +132,10 @@ def _header_name(title: str) -> str:
 def header_points(
     names: list[str], osascript: Callable[[str], str] = _osascript
 ) -> dict[str, Point]:
-    """Screen points inside the session track headers with these names (visible ones only)."""
+    """Screen points inside the session track headers with these names (visible ones only).
+
+    Needs the osascript Accessibility grant: agent-desktop does not expose the headers.
+    """
     script = f"""
 tell application "System Events" to tell process "{PROCESS_NAME}"
   set w to window 1
@@ -188,8 +234,9 @@ def _select_track(
 ) -> None:
     """Make Live's menus act on this track: click its session header, like a user would.
 
-    view_select alone moves the Remote Script's selection but not the header Live's Edit
-    menu acts on, so a menu command would hit the previously highlighted track.
+    view_select alone moved the Remote Script's selection but not the header Live's Edit
+    menu acted on, so a menu command hit the previously highlighted track. Without the
+    osascript Accessibility grant the headers cannot be read, so view_select is all there is.
     """
     if not 0 <= track < len(names):
         raise _fail(
@@ -208,11 +255,18 @@ def _select_track(
     client.view_select(track_ref=_index_ref(track))
     activate(osascript)
     sleep(0.4)
-    points = header_points([names[track]], osascript)
-    if names[track] not in points:
-        raise _fail("The track header is not visible", "Scroll Live to show it.")
-    click([points[names[track]]])
-    sleep(0.3)
+    try:
+        points = header_points([names[track]], osascript)
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        # shortcut: trusts view_select to move the highlight, upgrade once headers are readable
+        points = None
+    if points is not None:
+        if names[track] not in points:
+            raise _fail("The track header is not visible", "Scroll Live to show it.")
+        click([points[names[track]]])
+        sleep(0.3)
     if clip is not None:
         client.view_select(track_ref=_index_ref(track), clip=clip)  # the clip last: menus act on it
         sleep(0.3)
@@ -247,7 +301,16 @@ def group_tracks(
     client.view_select(track_ref=_index_ref(first))  # makes Live scroll to it
     activate(osascript)
     sleep(0.4)
-    points = header_points([wanted[0], wanted[-1]], osascript)
+    try:
+        points = header_points([wanted[0], wanted[-1]], osascript)
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        raise _fail(
+            "Grouping needs to click track headers, which needs Accessibility permission",
+            "Give the terminal Accessibility permission, or select the tracks in Live and use "
+            "live-menu run Edit 'Group Tracks'.",
+        ) from error
     missing = [n for n in (wanted[0], wanted[-1]) if n not in points]
     if missing:
         raise _fail(
@@ -294,15 +357,7 @@ def ungroup_track(
             "Ungroup a group track.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    client.view_show("session")
-    client.view_select(track_ref=_index_ref(track))
-    activate(osascript)
-    sleep(0.4)
-    points = header_points([names[track]], osascript)
-    if names[track] not in points:
-        raise _fail("The group track header is not visible", "Scroll Live to show it.")
-    click([points[names[track]]])
-    sleep(0.3)
+    _select_track(client, track, names, osascript=osascript, click=click, sleep=sleep)
     click_menu("Edit", "Ungroup Tracks", osascript)
     sleep(0.8)
     return {"ungrouped": track, "track_count": len(_track_names(client))}

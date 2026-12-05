@@ -10,10 +10,11 @@ answer dialogs through DIALOG_POLICY instead.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -79,6 +80,92 @@ def _osascript(script: str) -> str:
     return result.stdout
 
 
+def _is_assistive_denied(error: OSError) -> bool:
+    """True when the terminal lacks the Accessibility grant that System Events needs."""
+    return "assistive access" in str(error)
+
+
+def _agent_desktop(args: list[str]) -> dict[str, Any]:
+    """Run agent-desktop and return its envelope's data; a failure raises OSError."""
+    try:
+        result = subprocess.run(
+            ["agent-desktop", *args], capture_output=True, text=True, timeout=30, check=False
+        )
+    except subprocess.SubprocessError as error:
+        raise OSError(str(error)) from error
+    try:
+        envelope = json.loads(result.stdout)
+    except ValueError as error:
+        raise OSError(result.stderr.strip() or "agent-desktop printed no JSON") from error
+    if not envelope.get("ok"):
+        failure = envelope.get("error") or {}
+        raise OSError(f"{failure.get('code')}: {failure.get('message')}")
+    return envelope["data"]
+
+
+# Surfaces where Live's blocking dialog can show up in the accessibility tree, tried in order.
+_AX_DIALOG_SURFACES = ("alert", "sheet")
+
+
+def snapshot_tree(surface: str, desktop: Callable[[list[str]], dict[str, Any]]) -> dict[str, Any]:
+    return desktop(["snapshot", "--app", PROCESS_NAME, "--surface", surface, "--compact"])["tree"]
+
+
+def _walk(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield node
+    for child in node.get("children", []):
+        yield from _walk(child)
+
+
+def _role(node: dict[str, Any]) -> str:
+    return str(node.get("role", "")).lower().replace(" ", "").replace("-", "")
+
+
+def find_ref(tree: dict[str, Any], name: str, role: str | None = None) -> str | None:
+    """Ref of the first named node (with this role, when given) in an accessibility tree."""
+    for node in _walk(tree):
+        if node.get("name") == name and node.get("ref_id") and role in (None, _role(node)):
+            return node["ref_id"]
+    return None
+
+
+def parse_accessibility_dialog(tree: dict[str, Any]) -> LiveDialog | None:
+    messages: list[str] = []
+    buttons: list[str] = []
+    for node in _walk(tree):
+        text = str(node.get("name") or node.get("value") or "")
+        if _role(node) == "statictext" and text and text not in messages:
+            messages.append(text)
+        elif _role(node) == "button" and text:
+            buttons.append(text)
+    if not buttons:
+        return None
+    return LiveDialog(message=" ".join(messages), buttons=tuple(buttons))
+
+
+def _read_dialog_accessibility(desktop: Callable[[list[str]], dict[str, Any]]) -> LiveDialog | None:
+    for surface in _AX_DIALOG_SURFACES:
+        try:
+            dialog = parse_accessibility_dialog(snapshot_tree(surface, desktop))
+        except OSError:
+            continue
+        if dialog is not None:
+            return dialog
+    return None
+
+
+def _click_button_accessibility(label: str, desktop: Callable[[list[str]], dict[str, Any]]) -> None:
+    for surface in _AX_DIALOG_SURFACES:
+        try:
+            ref = find_ref(snapshot_tree(surface, desktop), label, role="button")
+        except OSError:
+            continue
+        if ref is not None:
+            desktop(["click", ref])
+            return
+    raise OSError(f"Live dialog button {label!r} not found through Accessibility")
+
+
 def parse_dialog(output: str) -> LiveDialog | None:
     messages: list[str] = []
     buttons: list[str] = []
@@ -93,14 +180,24 @@ def parse_dialog(output: str) -> LiveDialog | None:
     return LiveDialog(message=" ".join(messages), buttons=tuple(buttons))
 
 
-def read_live_dialog(osascript: Callable[[str], str] = _osascript) -> LiveDialog | None:
-    """Return the blocking dialog, or None when there is none or it cannot be read."""
+def read_live_dialog(
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+) -> LiveDialog | None:
+    """Return the blocking dialog, or None when there is none or it cannot be read.
+
+    Without the osascript Accessibility grant, the dialog is read through agent-desktop.
+    """
     if sys.platform != "darwin":
         return None
     try:
         return parse_dialog(osascript(_READ_SCRIPT))
-    except OSError, subprocess.SubprocessError:
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            return None
+    except subprocess.SubprocessError:
         return None
+    return _read_dialog_accessibility(desktop)
 
 
 def click_recover(
@@ -134,13 +231,22 @@ def _escape_applescript_string(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def click_button(label: str, osascript: Callable[[str], str] = _osascript) -> None:
+def click_button(
+    label: str,
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+) -> None:
     """Click a button of the dialog that read_live_dialog reads."""
     escaped = _escape_applescript_string(label)
-    osascript(
-        f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
-        f'(first button of group 1 of window 1 whose description is "{escaped}")'
-    )
+    try:
+        osascript(
+            f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
+            f'(first button of group 1 of window 1 whose description is "{escaped}")'
+        )
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        _click_button_accessibility(label, desktop)
 
 
 # Dialog policy for open/save/restart. Matched case-insensitively on the dialog text; the first
