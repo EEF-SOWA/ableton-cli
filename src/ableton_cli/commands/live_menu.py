@@ -1,4 +1,5 @@
-"""Group, ungroup, freeze, bounce and convert tracks through Live's menus (macOS only).
+"""Group, ungroup, freeze, bounce, convert tracks and run any menu item through Live's menus
+(macOS only).
 
 Brings Live to the front. `group` and `ungroup` also move the mouse pointer briefly.
 """
@@ -9,13 +10,21 @@ from typing import Annotated
 
 import typer
 
-from ..live_menu import bounce_track, clip_to_midi, freeze_track, group_tracks, ungroup_track
+from ..live_menu import (
+    bounce_track,
+    clip_to_midi,
+    freeze_track,
+    group_tracks,
+    list_menu_items,
+    run_menu_item,
+    ungroup_track,
+)
 from ..runtime import execute_command, get_client
 from ._validation import invalid_argument
 
 live_menu_app = typer.Typer(
     help=(
-        "Group, freeze, bounce and convert tracks via Live's menus "
+        "Group, freeze, bounce and convert tracks, or run any Live menu item "
         "(macOS; brings Live to the front)"
     ),
     no_args_is_help=True,
@@ -101,6 +110,43 @@ def live_menu_to_midi(
         command="live-menu to-midi",
         args={"kind": kind, "track": track, "clip": clip},
         action=lambda: clip_to_midi(get_client(ctx), kind, track, clip),
+    )
+
+
+@live_menu_app.command("list")
+def live_menu_list(
+    ctx: typer.Context,
+    menu: Annotated[str | None, typer.Argument(help="Menu name, e.g. Edit; default all")] = None,
+) -> None:
+    """List Live's menu items (name, enabled) so `live-menu run` can reach them. Reads only."""
+    execute_command(
+        ctx,
+        command="live-menu list",
+        args={"menu": menu},
+        action=lambda: list_menu_items(menu),
+    )
+
+
+@live_menu_app.command("run")
+def live_menu_run(
+    ctx: typer.Context,
+    menu: Annotated[str, typer.Argument(help="Menu name, e.g. Edit")],
+    item: Annotated[str, typer.Argument(help="Menu item name exactly as `live-menu list` shows")],
+    track: Annotated[
+        int | None,
+        typer.Option("--track", help="Select this track's header first (menu acts on it)"),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", help="Confirm items that bounce, flatten or delete."),
+    ] = False,
+) -> None:
+    """Click a Live menu item; fails if it is missing or greyed out. Moves the mouse pointer."""
+    execute_command(
+        ctx,
+        command="live-menu run",
+        args={"menu": menu, "item": item, "track": track, "yes": yes},
+        action=lambda: run_menu_item(get_client(ctx), menu, item, track, yes),
     )
 
 

@@ -70,6 +70,16 @@ def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_AP
     osascript(f'tell application "{app}" to activate')
 
 
+# Live appends a track's state to the header title: "Cover Vox, Frozen", "Orig Vox, Deactivated"
+_HEADER_STATES = (", Frozen", ", Deactivated")
+
+
+def _header_name(title: str) -> str:
+    for suffix in _HEADER_STATES:
+        title = title.removesuffix(suffix)
+    return title
+
+
 def header_points(
     names: list[str], osascript: Callable[[str], str] = _osascript
 ) -> dict[str, Point]:
@@ -95,13 +105,13 @@ end tell
         parts = line.split("|")
         if parts[0] == "W":
             window = tuple(float(v) for v in parts[1:5])  # type: ignore[assignment]
-        elif parts[0] == "R" and parts[1] in names:
+        elif parts[0] == "R" and _header_name(parts[1]) in names:
             x, y, w, h = (float(v) for v in parts[2:6])
             # A little below the top edge: the name strip, which selects the track.
             px, py = x + w / 2, y + min(8.0, h / 2)
             wx, wy, ww, wh = window
             if wx <= px <= wx + ww and wy <= py <= wy + wh:
-                points[parts[1]] = (px, py)
+                points[_header_name(parts[1])] = (px, py)
     return points
 
 
@@ -155,6 +165,48 @@ def _index_ref(index: int) -> dict[str, Any]:
 
 def _track_names(client: Any) -> list[str]:
     return [str(t["name"]) for t in client.tracks_list()["tracks"]]
+
+
+def _select_track(
+    client: Any,
+    track: int,
+    names: list[str],
+    *,
+    clip: int | None = None,
+    osascript: Callable[[str], str],
+    click: Callable[[list[Point]], None],
+    sleep: Callable[[float], None],
+) -> None:
+    """Make Live's menus act on this track: click its session header, like a user would.
+
+    view_select alone moves the Remote Script's selection but not the header Live's Edit
+    menu acts on, so a menu command would hit the previously highlighted track.
+    """
+    if not 0 <= track < len(names):
+        raise _fail(
+            f"track {track} is not in the set",
+            "Use an index from tracks list.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    if names.count(names[track]) > 1:
+        # Headers are found by name; a duplicate could land the click on the other track.
+        raise _fail(
+            f"Track names must be unique to pick the right header: {names[track]!r}",
+            "Rename the duplicate tracks first.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    client.view_show("session")
+    client.view_select(track_ref=_index_ref(track))
+    activate(osascript)
+    sleep(0.4)
+    points = header_points([names[track]], osascript)
+    if names[track] not in points:
+        raise _fail("The track header is not visible", "Scroll Live to show it.")
+    click([points[names[track]]])
+    sleep(0.3)
+    if clip is not None:
+        client.view_select(track_ref=_index_ref(track), clip=clip)  # the clip last: menus act on it
+        sleep(0.3)
 
 
 def group_tracks(
@@ -258,23 +310,14 @@ def freeze_track(
 ) -> dict[str, Any]:
     """Edit > Freeze Track on the given track; waits until Live reports it frozen."""
     _require_macos()
-    names = _track_names(client)
-    if not 0 <= track < len(names):
-        raise _fail(
-            f"track {track} is not in the set",
-            "Use an index from tracks list.",
-            ErrorCode.INVALID_ARGUMENT,
-        )
-    # Edit menu acts on the highlighted header, which view_select alone does not move
-    client.view_show("session")
-    client.view_select(track_ref=_index_ref(track))
-    activate(osascript)
-    sleep(0.4)
-    points = header_points([names[track]], osascript)
-    if names[track] not in points:
-        raise _fail("The track header is not visible", "Scroll Live to show it.")
-    click([points[names[track]]])
-    sleep(0.3)
+    _select_track(
+        client,
+        track,
+        _track_names(client),
+        osascript=osascript,
+        click=click,
+        sleep=sleep,
+    )
     click_menu("Edit", "Freeze Track", osascript)
     waited = 0.0
     while waited < wait_seconds:
@@ -291,12 +334,14 @@ def bounce_track(
     track: int,
     *,
     osascript: Callable[[str], str] = _osascript,
+    click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Edit > Bounce Track in Place: replaces the track's devices and clips with audio."""
     _require_macos()
-    client.view_select(track_ref=_index_ref(track))
-    sleep(0.2)
+    _select_track(
+        client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
+    )
     click_menu("Edit", "Bounce Track in Place", osascript)
     sleep(1.0)
     _raise_if_refused(osascript)
@@ -311,6 +356,7 @@ def clip_to_midi(
     clip: int,
     *,
     osascript: Callable[[str], str] = _osascript,
+    click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Create > Slice/Convert ... to New MIDI Track for an audio clip."""
@@ -321,10 +367,9 @@ def clip_to_midi(
             "Pick a conversion.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    before = len(_track_names(client))
-    client.view_show("session")
-    client.view_select(track_ref=_index_ref(track), clip=clip)
-    sleep(0.3)
+    names = _track_names(client)
+    before = len(names)
+    _select_track(client, track, names, clip=clip, osascript=osascript, click=click, sleep=sleep)
     click_menu("Create", _TO_MIDI[kind], osascript)
     sleep(2.0)
     _raise_if_refused(osascript)
@@ -337,3 +382,102 @@ def clip_to_midi(
         "track_count": after,
         "dialog": dialog.to_dict() if dialog else None,
     }
+
+
+# Menu items whose name contains one of these need confirmation: they discard or replace data.
+_DESTRUCTIVE_WORDS = ("bounce", "flatten", "delete")
+
+
+def _quoted(label: str, what: str) -> str:
+    if '"' in label or "\\" in label:
+        raise _fail(
+            f"{what} must not contain quotes or backslashes",
+            "Use Live's exact name.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    return label
+
+
+def run_menu_item(
+    client: Any,
+    menu: str,
+    item: str,
+    track: int | None = None,
+    yes: bool = False,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    click: Callable[[list[Point]], None] = post_clicks,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Click any Live menu item, optionally after selecting a track's header."""
+    _require_macos()
+    _quoted(menu, "menu")
+    _quoted(item, "item")
+    if not yes and any(word in item.lower() for word in _DESTRUCTIVE_WORDS):
+        raise _fail(
+            f"{menu} > {item} discards or replaces data and requires --yes",
+            "Add --yes to confirm.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    if track is not None:
+        _select_track(
+            client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
+        )
+    click_menu(menu, item, osascript)
+    sleep(1.0)
+    _raise_if_refused(osascript)
+    dialog = read_live_dialog(osascript)
+    return {
+        "menu": menu,
+        "item": item,
+        "track": track,
+        "dialog": dialog.to_dict() if dialog else None,
+    }
+
+
+def list_menu_items(
+    menu: str | None = None, *, osascript: Callable[[str], str] = _osascript
+) -> dict[str, Any]:
+    """Name and enabled state of every item in Live's menu bar (or one menu). Reads only."""
+    _require_macos()
+    bars = (
+        f'{{menu bar item "{_quoted(menu, "menu")}" of menu bar 1}}'
+        if menu
+        else "menu bar items of menu bar 1"
+    )
+    script = f"""
+tell application "System Events" to tell process "{PROCESS_NAME}"
+  set out to ""
+  repeat with mb in ({bars})
+    set mn to name of mb
+    try
+      set ns to name of every menu item of menu 1 of mb
+      set es to enabled of every menu item of menu 1 of mb
+      repeat with i from 1 to count of ns
+        set n to item i of ns
+        if n is not missing value then
+          set out to out & mn & "|" & n & "|" & (item i of es) & linefeed
+        end if
+      end repeat
+    end try
+  end repeat
+  return out
+end tell
+"""
+    try:
+        text = osascript(script)
+    except OSError as error:
+        raise _fail("Could not read Live's menus", f"{error}. Is Live running?") from error
+    items = []
+    for line in text.splitlines():
+        menu_name, _, rest = line.partition("|")
+        name, _, enabled = rest.rpartition("|")
+        if name:
+            items.append({"menu": menu_name, "item": name, "enabled": enabled.strip() == "true"})
+    if menu and not items:
+        raise _fail(
+            f"Live has no menu named {menu!r}",
+            "Run live-menu list without a menu to see them.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    return {"items": items}

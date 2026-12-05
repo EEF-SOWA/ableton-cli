@@ -215,6 +215,8 @@ PROPS: dict[str, dict[str, Prop]] = {
         "is_foldable": Prop("bool", read_only=True),
         "is_grouped": Prop("bool", read_only=True),
         "is_frozen": Prop("bool", read_only=True),
+        # Per-track Back to Arrangement; setting false returns the track to arrangement playback.
+        "back_to_arranger": Prop("bool", undo=False),
         "playing_slot_index": Prop("int", read_only=True),
         "implicit_arm": _RO_BOOL,
         "is_visible": _RO_BOOL,

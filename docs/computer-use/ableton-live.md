@@ -51,7 +51,10 @@ Verified with Ableton Live 12.4 on macOS.
 
 ## Save the set
 
-1. Press `Cmd+S`. A new set opens the Save dialog.
+Use the CLI: `ableton-cli live-set save` (File > Save Live Set). A set without a file opens the Save
+dialog, so save it once by hand:
+
+1. Press `Cmd+S`.
 2. Choose the folder and type a file name. Live creates a `<name> Project` folder next to it.
 3. Verify the result offline:
 
@@ -62,11 +65,20 @@ Verified with Ableton Live 12.4 on macOS.
 `session capture` leaves its take in the session slot and lights Back to Arrangement, so the take
 plays over the arrangement on the next play.
 
-1. Stop the take on the CLI: `ableton-cli session stop-all-clips`.
-2. Take a screenshot, find the lit (orange) Back to Arrangement button, and click it.
-3. Confirm the button is unlit before the next playback.
+1. Stop the take: `ableton-cli session stop-all-clips`.
+2. Clear the button: `ableton-cli lom set song back_to_arranger false`, or
+   `ableton-cli live-menu run Playback "Back to Arrangement"`.
+3. Confirm with `ableton-cli lom get song` (`back_to_arranger` is false) before the next playback.
 
 ## Freeze and flatten a track
+
+Use the CLI: `ableton-cli live-menu freeze N`, then
+`ableton-cli live-menu run Edit "Unfreeze Track" --track N` to undo it, or
+`ableton-cli live-menu run Edit Flatten --track N --yes` to replace the devices with the rendered
+audio. Each command clicks the track's header first so the menu acts on that track. Check the exact
+item names with `ableton-cli live-menu list Edit`.
+
+If a menu item is missing, do it by hand:
 
 1. Click the target track header so Live selects that track.
 2. Right-click the track header and choose `Freeze Track`. Live greys the header while it renders.
@@ -74,8 +86,7 @@ plays over the arrangement on the next play.
    rendered audio clip.
 4. Undo with `Cmd+Z` when the devices must stay. Flatten keeps only the newest undo step.
 
-The API exposes `Track.is_frozen` as a read-only flag and no freeze or flatten method, so read the
-header colour in a screenshot to confirm each step.
+Read `is_frozen` with `ableton-cli lom get track --track N` to confirm each step.
 
 ## Set clip follow actions
 

@@ -271,3 +271,15 @@ def test_freeze_leaves_lives_progress_window_alone(monkeypatch: pytest.MonkeyPat
 
     assert result == {"track": 0, "frozen": True}
     assert clicked == []
+
+
+def test_header_points_strip_lives_state_suffixes() -> None:
+    from ableton_cli.live_menu import header_points
+
+    rows = (
+        "W|0|0|1500|900\nR|Cover Vox, Frozen|100|100|100|60\nR|Orig, Deactivated|200|100|100|60\n"
+    )
+
+    points = header_points(["Cover Vox", "Orig"], lambda _s: rows)
+
+    assert set(points) == {"Cover Vox", "Orig"}

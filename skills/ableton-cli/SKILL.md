@@ -51,6 +51,8 @@ ableton-cli live-menu ungroup 3     # macOS: Edit > Ungroup Tracks. Moves the po
 ableton-cli live-menu freeze 1      # macOS: Edit > Freeze Track. Waits until frozen.
 ableton-cli live-menu bounce 1 --yes   # macOS: Edit > Bounce Track in Place. Needs --yes.
 ableton-cli live-menu to-midi slice 1 0   # macOS: Create > Slice to New MIDI Track. Kinds: slice, melody, harmony, drums.
+ableton-cli live-menu list [Edit]   # macOS: every Live menu item with its enabled state (read-only). Names change with state (Freeze/Unfreeze).
+ableton-cli live-menu run Edit "Unfreeze Track" --track 1   # macOS: click any menu item; --track clicks that track's header first. Items with Bounce/Flatten/Delete need --yes.
 ableton-cli screenshot
 ableton-cli screenshot --path ~/Desktop/live.png
 ableton-cli screenshot --window Live --path /tmp/live-window.png

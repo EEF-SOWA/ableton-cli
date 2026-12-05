@@ -1,19 +1,31 @@
-# CLI Gaps That Need Computer Use
+# CLI Gaps and Routes Around Them
 
 Verified with Ableton Live 12.4, Remote Script 0.5.0, and Serum 2 (VST3).
 
-| Operation | Why the CLI cannot do it | Playbook |
+Routes, cheapest first: a CLI command, a Live menu item through `live-menu run`, an offline `.als`
+edit, then GUI only. `live-menu list [MENU]` prints every menu item and whether it is enabled; item
+names change with state (`Freeze Track` becomes `Unfreeze Track`). Menu routes need macOS and
+Accessibility permission, bring Live to the front, and move the pointer briefly. `--track N` clicks
+that track's header first, so the menu acts on it. Items with Bounce, Flatten or Delete in the name
+need `--yes`.
+
+| Operation | Route now | Why |
 | --- | --- | --- |
-| Pick a plug-in's internal preset | Preset browsers inside plug-ins are invisible to the Live API | [plugins/serum-2.md](plugins/serum-2.md#load-a-preset) |
-| Edit plug-in sound parameters (oscillators, macros, internal FX, internal LFOs) | VST3/AU plug-ins expose only `Device On` until they are configured | [plugins/serum-2.md](plugins/serum-2.md#edit-macros-and-fx) |
-| Expose plug-in parameters to Live | Configure mode is GUI-only | [ableton-live.md](ableton-live.md#expose-plug-in-parameters-configure) |
-| Map a modulator (LFO, Shaper, Envelope Follower) to a parameter | The Max for Live `Map` button cannot be pressed through the API | [ableton-live.md](ableton-live.md#map-a-modulator) |
-| Write arrangement automation into the open set | The Remote Script writes session clip envelopes only. Live 12 refuses envelopes on arrangement clips | [ableton-live.md](ableton-live.md#draw-arrangement-automation) |
-| Save the set | `song save` fails with `not_supported_by_live_api` | [ableton-live.md](ableton-live.md#save-the-set) |
-| Return to arrangement playback after `session capture` | No CLI command turns Back to Arrangement off; `session stop-all-clips` only stops the take | [ableton-live.md](ableton-live.md#return-to-arrangement-playback) |
-| Freeze or unfreeze a track | `Track.is_frozen` is read-only and Live exposes no freeze method | [ableton-live.md](ableton-live.md#freeze-and-flatten-a-track) |
-| Flatten a frozen track | Live exposes no flatten method | [ableton-live.md](ableton-live.md#freeze-and-flatten-a-track) |
-| Set clip follow actions | `Clip` exposes launch mode and quantization but no follow-action properties | [ableton-live.md](ableton-live.md#set-clip-follow-actions) |
+| Freeze a track | CLI: `live-menu freeze N` | `Track.is_frozen` is read-only and Live exposes no freeze method |
+| Unfreeze a track | Menu: `live-menu run Edit "Unfreeze Track" --track N` | Same. The Edit item exists while the track is frozen. Verified in Live 12.4 on a frozen track (2026-12-05) |
+| Flatten a frozen track | Menu: `live-menu run Edit Flatten --track N --yes`; confirm the exact name with `live-menu list Edit` while the frozen track is highlighted (not verified in Live) | Live exposes no flatten method |
+| Bounce a track in place | CLI: `live-menu bounce N --yes` | No API method |
+| Save the set | CLI: `live-set save` | `song save` fails with `not_supported_by_live_api`; the menu route works |
+| Back to arrangement | CLI: `lom set song back_to_arranger false`. Per track: `lom set track back_to_arranger false --track N` (needs a Live restart after updating the Remote Script). Menu fallback: `live-menu run Playback "Back to Arrangement"` | `session capture` lights the button and the take keeps playing over the arrangement; `session stop-all-clips` only stops the take. Setting the song property is not yet verified in Live |
+| Clip follow actions | GUI only (Launch box, key `L`); an offline `.als` XML edit by hand also works, with no CLI command | `Clip` exposes launch mode and quantization but no follow-action properties, and no menu item sets them |
+| Arrangement automation in the open set | Offline: `set automation write` on a saved set for native device parameters, then `live-set open`. GUI for plug-in parameters | Live 12 refuses envelopes on arrangement clips, so the Remote Script writes session clip envelopes only. Plug-in parameters have no XML tag in the set file |
+| Pick a plug-in's internal preset | GUI only ([plugins/serum-2.md](plugins/serum-2.md#load-a-preset)) | Preset browsers inside plug-ins are invisible to the Live API and the menu bar |
+| Edit plug-in sound parameters (oscillators, macros, internal FX, internal LFOs) | GUI only ([plugins/serum-2.md](plugins/serum-2.md#edit-macros-and-fx)); after Configure, CLI `device parameter set` | VST3/AU plug-ins expose only `Device On` until they are configured |
+| Configure (expose plug-in parameters to Live) | GUI only ([ableton-live.md](ableton-live.md#expose-plug-in-parameters-configure)) | Configure mode is a device-title-bar button, not a menu item or API call |
+| Map a modulator (LFO, Shaper, Envelope Follower) to a parameter | GUI only ([ableton-live.md](ableton-live.md#map-a-modulator)) | The Max for Live `Map` button cannot be pressed through the API or a menu |
+| Export audio to a file | Menu opens the dialog: `live-menu run File "Export Audio/Video..."`; the dialog's fields and Export button are GUI only. CLI alternatives that stay inside Live: `session capture-mix` and `session capture-tracks` record the main output in real time into clips | `song export audio` fails with `not_supported_by_live_api`: Live 12.4.6 has no `Application.export_audio` |
+| Replace a clip's audio file | CLI: `arrangement clip delete` then `arrangement clip create --audio-path` on the audio track (new clip, so warp, gain and envelopes are lost). Otherwise GUI: drag the file onto the clip | `clip file replace` and `arrangement clip file replace` need `Clip.replace_file`, which Live 12.4.6 does not expose |
+| Any other menu item | `live-menu list`, then `live-menu run MENU ITEM [--track N]` | Items that are greyed out or missing fail with an explicit error |
 
 ## What stays on the CLI
 

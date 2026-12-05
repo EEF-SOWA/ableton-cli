@@ -35,6 +35,8 @@ ableton-cli doctor
 
 `live-set open`, `live-set save` and `live-set restart --yes` answer Live's blocking dialogs with one policy table (`DIALOG_POLICY` in `src/ableton_cli/live_dialog.py`) and list each one in `result.dialogs` as `{text, buttons, clicked}`. Single-button notices and missing-media, plug-in-load and audio-device notices are dismissed (OK, Close, Skip). The crash-recovery dialog is answered No unless `--recover` is passed. The "save changes?" dialog follows `--unsaved save|discard|fail` (default `fail`: the dialog is left and the command exits with `CONFIRMATION_REQUIRED`; `discard` needs `--yes`). Any other dialog is left alone and reported as an error with its text and buttons. `live-set restart` takes `--save` (save first), `--path` (Set to reopen, default the open one) and `--live-app`, then waits until the Remote Script answers `ping`.
 
+`live-menu` drives Live's menu bar on macOS for what the Remote Script API cannot do. `live-menu list [MENU]` prints every menu item with its enabled state, and `live-menu run MENU ITEM [--track N]` clicks one: `--track` first clicks that track's session header so the menu acts on it, and an item that is missing or greyed out fails. Items whose name contains Bounce, Flatten or Delete need `--yes`. Live brings itself to the front and the mouse pointer moves briefly. See `docs/computer-use/cli-gaps.md` for which operations use it.
+
 Release tags and prebuilt artifacts are published on this repository's GitHub
 Releases page. To work from source instead, follow Quick Setup below.
 

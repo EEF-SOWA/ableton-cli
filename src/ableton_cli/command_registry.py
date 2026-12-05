@@ -255,6 +255,8 @@ COMMAND_DESCRIPTORS: tuple[CommandDescriptor, ...] = (
     _d("live-menu bounce", None, _DESTRUCTIVE),
     _d("live-menu freeze", None, _WRITE),
     _d("live-menu group", None, _WRITE),
+    _d("live-menu list", None, _READ),
+    _d("live-menu run", None, _DESTRUCTIVE),
     _d("live-menu to-midi", None, _WRITE),
     _d("live-menu ungroup", None, _WRITE),
     _d("live-set open", None, _WRITE),
