@@ -108,6 +108,11 @@ def _leaves(command: click.Command, path: tuple[str, ...]) -> list[tuple[tuple[s
     return [(path, command)]
 
 
+def all_command_groups() -> frozenset[str]:
+    """Every top-level CLI command group registered in COMMAND_DESCRIPTORS."""
+    return frozenset(d.command_name.split()[0] for d in COMMAND_DESCRIPTORS)
+
+
 def build_tools(*, groups: frozenset[str] | None = None, read_only: bool = False) -> list[ToolSpec]:
     """Tools for the CLI's commands; groups keeps only commands whose first word is listed."""
     from ..app_factory import create_app

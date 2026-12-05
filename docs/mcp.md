@@ -31,8 +31,25 @@ Shell setup, plugin management and streaming commands are not exposed (`completi
 `plugins sync`, `plugins uninstall`, `plugins update`, `batch stream`).
 
 The offline groups `audio`, `config`, `plugins`, `remix` and `set` are off by default to keep
-the tool list short. `--groups lom,clip,tracks` exposes only the listed command groups, and
-naming an offline group turns it on.
+the tool list short. `--groups lom,clip,tracks` (or `ABLETON_CLI_MCP_GROUPS=lom,clip,set`)
+exposes only the listed command groups, and `--all-groups` (or `ABLETON_CLI_MCP_GROUPS=all`)
+exposes every group including offline `.als` editing (`set_*`).
+
+## AI Discovery & Routing
+
+Every MCP session exposes two built-in read-only meta-tools and two MCP resources, plus server
+`instructions` describing the 4-layer Ableton routing hierarchy (dedicated commands → `lom_*` →
+`live_menu_*` / `live_set_*` → offline `set_*`):
+
+- `ableton_find_tool(query, group?, include_hidden?, limit?)`: searches every CLI tool and
+  curated Ableton intent routes (such as freeze/unfreeze/flatten, arrangement vs. session
+  automation, export/capture, sidechain, VST/AU loading, and LOM introspection). Returns matching
+  tools, whether each is exposed in the current session, and workflow guidance.
+- `ableton_describe_tool(tool)`: returns the full JSON input schema, side-effect level, exposure
+  status, and CLI equivalent for any tool by MCP name or CLI command string.
+- Resource `ableton://guide/routing` (`text/markdown`): full 4-layer routing and safety guide.
+- Resource `ableton://guide/groups` (`application/json`): command group inventory and exposure
+  counts for the active session.
 
 ## Safety
 

@@ -8,13 +8,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
-from .tools import ToolSpec, build_tools, command_argv
+from .guide import (
+    DESCRIBE_TOOL_NAME,
+    FIND_TOOL_NAME,
+    GROUPS_GUIDE_URI,
+    META_TOOL_SPECS,
+    ROUTING_GUIDE_URI,
+    SERVER_INSTRUCTIONS,
+    describe_tool,
+    groups_guide_json,
+    routing_guide_markdown,
+    search_tools,
+)
+from .tools import ToolSpec, all_command_groups, build_tools, command_argv
 
 #: Without --timeout-ms the CLI uses its config timeout; this only bounds a hung child.
 _DEFAULT_PROCESS_TIMEOUT_S = 120.0
@@ -22,6 +35,27 @@ _DEFAULT_PROCESS_TIMEOUT_S = 120.0
 _INTERRUPT_GRACE_S = 10.0
 
 Runner = Callable[[list[str], float], subprocess.CompletedProcess[str]]
+
+
+def resolve_groups(
+    groups_arg: str | None,
+    *,
+    all_groups: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> frozenset[str] | None:
+    """Resolve exposed command groups from --all-groups, --groups, or ABLETON_CLI_MCP_GROUPS."""
+    if all_groups:
+        return all_command_groups()
+    raw = (
+        groups_arg if groups_arg is not None else (env or os.environ).get("ABLETON_CLI_MCP_GROUPS")
+    )
+    if not raw or not raw.strip():
+        return None
+    normalized = raw.strip().lower()
+    if normalized in {"all", "*"}:
+        return all_command_groups()
+    parsed = frozenset(part.strip() for part in raw.split(",") if part.strip())
+    return parsed or None
 
 
 def _run(
@@ -80,9 +114,25 @@ def call_tool(
     return bool(envelope.get("ok")), envelope
 
 
+def _format_tool_result(types: Any, ok: bool, envelope: dict[str, Any]) -> Any:
+    if ok:
+        text = json.dumps(envelope.get("result"))
+    else:
+        error = envelope.get("error") or {}
+        text = f"{error.get('code')}: {error.get('message')}"
+        if error.get("hint"):
+            text += f" Hint: {error['hint']}"
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)],
+        structuredContent=envelope,
+        isError=not ok,
+    )
+
+
 def create_server(
     tools: list[ToolSpec],
     *,
+    all_tools: list[ToolSpec] | None = None,
     global_args: list[str] | None = None,
     read_only: bool = False,
     run: Runner = _run,
@@ -91,12 +141,23 @@ def create_server(
     from mcp import types
     from mcp.server.lowlevel import Server
 
-    server = Server("ableton-cli")
+    server = Server("ableton-cli", instructions=SERVER_INSTRUCTIONS)
     by_name = {spec.name: spec for spec in tools}
+    catalog = all_tools if all_tools is not None else tools
+    exposed_names = set(by_name)
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
-        return [
+        meta = [
+            types.Tool(
+                name=entry["name"],
+                description=entry["description"],
+                inputSchema=entry["inputSchema"],
+                annotations=types.ToolAnnotations(**entry["annotations"]),
+            )
+            for entry in META_TOOL_SPECS
+        ]
+        cli = [
             types.Tool(
                 name=spec.name,
                 description=spec.description,
@@ -105,37 +166,95 @@ def create_server(
             )
             for spec in tools
         ]
+        return [*meta, *cli]
 
     @server.call_tool()
     async def handle(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        if name == FIND_TOOL_NAME:
+            result = search_tools(
+                str(arguments.get("query", "")),
+                all_tools=catalog,
+                exposed_names=exposed_names,
+                group=arguments.get("group"),
+                include_hidden=bool(arguments.get("include_hidden", True)),
+                limit=int(arguments.get("limit", 12)),
+            )
+            return _format_tool_result(types, True, {"ok": True, "result": result})
+        if name == DESCRIBE_TOOL_NAME:
+            ok, envelope = describe_tool(
+                str(arguments.get("tool", "")),
+                all_tools=catalog,
+                exposed_names=exposed_names,
+            )
+            return _format_tool_result(types, ok, envelope)
+        spec = by_name.get(name)
+        if spec is None:
+            envelope = {
+                "ok": False,
+                "error": {
+                    "code": "UNKNOWN_TOOL",
+                    "message": f"Unknown tool: {name!r}",
+                    "hint": f"Call {FIND_TOOL_NAME} to search available Ableton tools.",
+                },
+            }
+            return _format_tool_result(types, False, envelope)
+
         ok, envelope = await anyio.to_thread.run_sync(
             lambda: call_tool(
-                by_name[name],
+                spec,
                 arguments,
                 global_args=global_args or [],
                 read_only=read_only,
                 run=run,
             )
         )
-        if ok:
-            text = json.dumps(envelope.get("result"))
-        else:
-            error = envelope.get("error") or {}
-            text = f"{error.get('code')}: {error.get('message')}"
-            if error.get("hint"):
-                text += f" Hint: {error['hint']}"
-        return types.CallToolResult(
-            content=[types.TextContent(type="text", text=text)],
-            structuredContent=envelope,
-            isError=not ok,
-        )
+        return _format_tool_result(types, ok, envelope)
+
+    @server.list_resources()
+    async def list_resources() -> list[types.Resource]:
+        return [
+            types.Resource(
+                uri=ROUTING_GUIDE_URI,
+                name="Ableton Live Routing Guide",
+                description=(
+                    "4-layer routing guide across dedicated CLI, LOM, Live menus, "
+                    "and offline .als editing"
+                ),
+                mimeType="text/markdown",
+            ),
+            types.Resource(
+                uri=GROUPS_GUIDE_URI,
+                name="Ableton CLI Command Groups",
+                description=(
+                    "JSON inventory of all command groups and which ones are active in this session"
+                ),
+                mimeType="application/json",
+            ),
+        ]
+
+    @server.read_resource()
+    async def read_resource(uri: Any) -> str:
+        text_uri = str(uri)
+        if text_uri == ROUTING_GUIDE_URI:
+            return routing_guide_markdown()
+        if text_uri == GROUPS_GUIDE_URI:
+            return groups_guide_json(catalog, exposed_names)
+        raise ValueError(f"Unknown resource URI: {text_uri}")
 
     return server
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ableton-cli-mcp", description=__doc__)
-    parser.add_argument("--groups", help="Comma-separated command groups to expose, e.g. lom,clip")
+    parser.add_argument(
+        "--groups",
+        help="Comma-separated command groups to expose (or 'all'), e.g. lom,clip,set",
+    )
+    parser.add_argument(
+        "--all-groups",
+        action="store_true",
+        help="Expose every command group including offline set, audio, and remix tools",
+    )
     parser.add_argument("--read-only", action="store_true", help="Expose and allow reads only")
     parser.add_argument("--host", help="Remote Script host passed to every call")
     parser.add_argument("--port", type=int, help="Remote Script port passed to every call")
@@ -146,14 +265,17 @@ def main(argv: list[str] | None = None) -> None:
     except ImportError:
         sys.exit("ableton-cli-mcp needs the mcp extra: uv tool install 'ableton-cli[mcp]'")
 
-    groups = frozenset(options.groups.split(",")) if options.groups else None
+    groups = resolve_groups(options.groups, all_groups=options.all_groups)
     global_args = []
     if options.host:
         global_args += ["--host", options.host]
     if options.port:
         global_args += ["--port", str(options.port)]
+    exposed = build_tools(groups=groups, read_only=options.read_only)
+    catalog = build_tools(groups=all_command_groups(), read_only=options.read_only)
     server = create_server(
-        build_tools(groups=groups, read_only=options.read_only),
+        exposed,
+        all_tools=catalog,
         global_args=global_args,
         read_only=options.read_only,
     )
