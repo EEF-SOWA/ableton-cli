@@ -36,9 +36,14 @@ jobs:
 
       - name: Check whether tag already exists
         id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+          # The checkout keeps no credentials, so ask the API; an API error fails the step.
+          MATCHES="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" \
+            --jq "map(select(.ref == \"refs/tags/v$VERSION\")) | length")"
+          if [ "$MATCHES" != "0" ]; then
             echo "Tag v$VERSION already exists; nothing to release."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
