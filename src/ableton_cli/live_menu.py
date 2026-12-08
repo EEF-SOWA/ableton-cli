@@ -363,6 +363,52 @@ def ungroup_track(
     return {"ungrouped": track, "track_count": len(_track_names(client))}
 
 
+def _select_frozen_track(
+    client: Any,
+    track: int,
+    *,
+    osascript: Callable[[str], str],
+    click: Callable[[list[Point]], None],
+    sleep: Callable[[float], None],
+) -> None:
+    names = _track_names(client)
+    if not 0 <= track < len(names):
+        raise _fail(
+            f"track {track} is not in the set",
+            "Use an index from tracks list.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    if not client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
+        raise _fail(
+            f"Track {track} is not frozen",
+            "Freeze the track first.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    _select_track(client, track, names, osascript=osascript, click=click, sleep=sleep)
+
+
+def _wait_frozen(
+    client: Any,
+    track: int,
+    *,
+    want_frozen: bool,
+    osascript: Callable[[str], str],
+    sleep: Callable[[float], None],
+    wait_seconds: float,
+    clock: Callable[[], float],
+) -> bool:
+    # A wall-clock deadline: osascript and lom_get can each block for seconds while Live works.
+    deadline = clock() + wait_seconds
+    while True:
+        sleep(0.5)
+        _raise_if_refused(osascript)
+        is_frozen = bool(client.lom_get(kind="track", track=track)["values"].get("is_frozen"))
+        if is_frozen is want_frozen:
+            return True
+        if clock() >= deadline:
+            return False
+
+
 def freeze_track(
     client: Any,
     track: int,
@@ -371,25 +417,24 @@ def freeze_track(
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 120.0,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Edit > Freeze Track on the given track; waits until Live reports it frozen."""
     _require_macos()
     _select_track(
-        client,
-        track,
-        _track_names(client),
-        osascript=osascript,
-        click=click,
-        sleep=sleep,
+        client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
     )
     click_menu("Edit", "Freeze Track", osascript)
-    waited = 0.0
-    while waited < wait_seconds:
-        sleep(0.5)
-        _raise_if_refused(osascript)
-        if client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
-            return {"track": track, "frozen": True}
-        waited += 0.5
+    if _wait_frozen(
+        client,
+        track,
+        want_frozen=True,
+        osascript=osascript,
+        sleep=sleep,
+        wait_seconds=wait_seconds,
+        clock=clock,
+    ):
+        return {"track": track, "frozen": True}
     return {"track": track, "frozen": False, "note": "Live is still freezing"}
 
 
@@ -401,25 +446,22 @@ def unfreeze_track(
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 30.0,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Edit > Unfreeze Track on the given frozen track; waits until Live reports it unfrozen."""
     _require_macos()
-    _select_track(
+    _select_frozen_track(client, track, osascript=osascript, click=click, sleep=sleep)
+    click_menu("Edit", "Unfreeze Track", osascript)
+    if _wait_frozen(
         client,
         track,
-        _track_names(client),
+        want_frozen=False,
         osascript=osascript,
-        click=click,
         sleep=sleep,
-    )
-    click_menu("Edit", "Unfreeze Track", osascript)
-    waited = 0.0
-    while waited < wait_seconds:
-        sleep(0.5)
-        _raise_if_refused(osascript)
-        if not client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
-            return {"track": track, "frozen": False}
-        waited += 0.5
+        wait_seconds=wait_seconds,
+        clock=clock,
+    ):
+        return {"track": track, "frozen": False}
     return {"track": track, "frozen": True, "note": "Live is still unfreezing"}
 
 
@@ -431,25 +473,27 @@ def flatten_track(
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 30.0,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Edit > Flatten on a frozen track; waits until Live reports the track no longer frozen."""
     _require_macos()
-    _select_track(
-        client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
-    )
+    _select_frozen_track(client, track, osascript=osascript, click=click, sleep=sleep)
     click_menu("Edit", "Flatten", osascript)
-    waited = 0.0
-    while waited < wait_seconds:
-        sleep(0.5)
-        _raise_if_refused(osascript)
-        if not client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
-            dialog = read_live_dialog(osascript)
-            return {
-                "track": track,
-                "flattened": True,
-                "dialog": dialog.to_dict() if dialog else None,
-            }
-        waited += 0.5
+    if _wait_frozen(
+        client,
+        track,
+        want_frozen=False,
+        osascript=osascript,
+        sleep=sleep,
+        wait_seconds=wait_seconds,
+        clock=clock,
+    ):
+        dialog = read_live_dialog(osascript)
+        return {
+            "track": track,
+            "flattened": True,
+            "dialog": dialog.to_dict() if dialog else None,
+        }
     return {"track": track, "flattened": False, "note": "Live is still flattening"}
 
 

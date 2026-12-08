@@ -21,7 +21,7 @@ from ..live_menu import (
     unfreeze_track,
     ungroup_track,
 )
-from ..runtime import execute_command, get_client, require_writable
+from ..runtime import execute_command, get_client, get_runtime, require_writable
 from ._validation import invalid_argument
 
 live_menu_app = typer.Typer(
@@ -122,7 +122,7 @@ def live_menu_flatten(
     """Flatten a frozen track (Edit > Flatten). Requires --yes."""
 
     def _run() -> dict[str, object]:
-        if not yes:
+        if not (yes or get_runtime(ctx).confirm_destructive):
             raise invalid_argument(
                 message="Flatten replaces the frozen track's devices and clips with audio "
                 "and requires --yes.",
@@ -148,7 +148,7 @@ def live_menu_bounce(
     """Bounce a track in place (Edit > Bounce Track in Place). Requires --yes."""
 
     def _run() -> dict[str, object]:
-        if not yes:
+        if not (yes or get_runtime(ctx).confirm_destructive):
             raise invalid_argument(
                 message="Bounce replaces the track's devices and clips with audio "
                 "and requires --yes.",
@@ -213,7 +213,8 @@ def live_menu_run(
 
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu run")
-        return run_menu_item(get_client(ctx), menu, item, track, yes)
+        confirmed = yes or get_runtime(ctx).confirm_destructive
+        return run_menu_item(get_client(ctx), menu, item, track, confirmed)
 
     execute_command(
         ctx,

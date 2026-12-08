@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import json
+import struct
 import wave
 from pathlib import Path
 
+import pytest
+
 from ableton_cli.errors import ExitCode
+from ableton_cli.liveset.document import load_live_set
+from ableton_cli.liveset.lint import lint_live_set
+from ableton_cli.liveset.ops.clip_audio import _wav_frames_and_rate
 from tests.liveset.live_set_builder import (
     SetSpec,
     TrackSpec,
@@ -16,7 +22,9 @@ from tests.liveset.live_set_builder import (
 )
 
 
-def _audio_set(tmp_path: Path) -> Path:
+def _audio_set(tmp_path: Path, *, project: bool = True) -> Path:
+    if project:
+        (tmp_path / "Ableton Project Info").mkdir(parents=True, exist_ok=True)
     spec = SetSpec(
         tracks=[
             TrackSpec(
@@ -226,3 +234,174 @@ def test_replace_audio_rejects_midi_clip_missing_file_and_read_only(
     )
     assert ro_res.exit_code == ExitCode.EXECUTION_FAILED.value
     assert json.loads(ro_res.stdout)["error"]["code"] == "READ_ONLY_VIOLATION"
+
+
+def _pack_wav(fmt_body: bytes, data_size: int, *, junk: bytes = b"") -> bytes:
+    chunks = b"fmt " + struct.pack("<I", len(fmt_body)) + fmt_body
+    if junk:
+        chunks += b"JUNK" + struct.pack("<I", len(junk)) + junk + (b"\x00" * (len(junk) % 2))
+    chunks += b"data" + struct.pack("<I", data_size) + (b"\x00" * data_size)
+    return b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks
+
+
+def test_wav_parser_accepts_float_extensible_and_odd_chunks(tmp_path: Path) -> None:
+    float_fmt = struct.pack("<HHIIHH", 3, 2, 48000, 48000 * 8, 8, 32)
+    float_wav = tmp_path / "float.wav"
+    float_wav.write_bytes(_pack_wav(float_fmt, data_size=800, junk=b"hello"))
+    assert _wav_frames_and_rate(float_wav) == (100, 48000)
+
+    ext_fmt = struct.pack("<HHIIHHHHIH", 0xFFFE, 2, 96000, 96000 * 8, 8, 32, 22, 32, 3, 3) + (
+        b"\x00" * 14
+    )
+    ext_wav = tmp_path / "extensible.wav"
+    ext_wav.write_bytes(_pack_wav(ext_fmt, data_size=1600))
+    assert _wav_frames_and_rate(ext_wav) == (200, 96000)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        # Truncated fmt chunk (stops before sample rate / block align).
+        b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00",
+        b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00\x44\xac\x00\x00",
+        # Truncated WAVE_FORMAT_EXTENSIBLE fmt chunk.
+        b"RIFF\x30\x00\x00\x00WAVEfmt \x28\x00\x00\x00\xfe\xff" + b"\x00" * 16,
+        # Compressed IMA ADPCM WAV (format tag 0x0011).
+        _pack_wav(struct.pack("<HHIIHH", 0x0011, 1, 44100, 22050, 256, 4), data_size=2560),
+        # WAVE_FORMAT_EXTENSIBLE with a compressed SubFormat tag (0x0002).
+        _pack_wav(
+            struct.pack("<HHIIHHHHIH", 0xFFFE, 1, 44100, 22050, 256, 4, 22, 4, 1, 2) + b"\x00" * 14,
+            data_size=2560,
+        ),
+    ],
+)
+def test_replace_audio_rejects_truncated_and_compressed_wavs(
+    runner, cli_app, tmp_path: Path, payload: bytes
+) -> None:
+    src = _audio_set(tmp_path)
+    out = tmp_path / "Song-out.als"
+    bad_wav = tmp_path / "bad.wav"
+    bad_wav.write_bytes(payload)
+
+    res = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(bad_wav),
+        ],
+    )
+    assert res.exit_code == ExitCode.INVALID_ARGUMENT.value, res.stdout
+    assert json.loads(res.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+    assert not out.exists()
+
+
+def test_replace_audio_resolves_relative_path_against_project_root(
+    runner, cli_app, tmp_path: Path
+) -> None:
+    proj = tmp_path / "Song Project"
+    src = _audio_set(proj)
+    # Create the arrangement clip's existing sample so lint only reflects the replaced session clip.
+    _write_wav(proj / "Samples" / "Clip0.wav")
+    edits = proj / "Edits"
+    edits.mkdir()
+
+    # Sample inside a subfolder resolves relative to the project root, passing set lint cleanly.
+    sub_wav = _write_wav(edits / "Take.wav")
+    out_sub = edits / "Song-sub.als"
+    res_sub = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out_sub),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(sub_wav),
+        ],
+    )
+    assert res_sub.exit_code == 0, res_sub.stdout
+    payload_sub = json.loads(res_sub.stdout)["result"]
+    assert payload_sub["relative_path"] == "Edits/Take.wav"
+    assert payload_sub["relative_path_type"] == 3
+    assert lint_live_set(load_live_set(out_sub))["findings"] == []
+
+    # Sample in project Samples/ stays project-relative even when --out lives in a subfolder.
+    proj_wav = _write_wav(proj / "Samples" / "Vocal.wav")
+    out_proj = edits / "Song-proj.als"
+    res_proj = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out_proj),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(proj_wav),
+        ],
+    )
+    assert res_proj.exit_code == 0, res_proj.stdout
+    payload_proj = json.loads(res_proj.stdout)["result"]
+    assert payload_proj["relative_path"] == "Samples/Vocal.wav"
+    assert payload_proj["relative_path_type"] == 3
+    assert lint_live_set(load_live_set(out_proj))["findings"] == []
+
+    # Outside any Ableton Project Info folder, RelativePathType falls back to 0 (absolute path).
+    loose = tmp_path / "loose"
+    loose_src = _audio_set(loose, project=False)
+    loose_wav = _write_wav(loose / "Samples" / "Vocal.wav")
+    loose_out = loose / "Song-loose.als"
+    res_loose = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(loose_src),
+            "--out",
+            str(loose_out),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(loose_wav),
+        ],
+    )
+    assert res_loose.exit_code == 0, res_loose.stdout
+    payload_loose = json.loads(res_loose.stdout)["result"]
+    assert payload_loose["relative_path"] == ""
+    assert payload_loose["relative_path_type"] == 0

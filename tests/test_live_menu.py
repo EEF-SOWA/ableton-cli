@@ -332,9 +332,10 @@ def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
     class _FrozenLive(_FakeLive):
         def lom_get(self, kind: str, track: int) -> dict[str, object]:
             self.polls += 1
+            # Poll 1 is the pre-check; poll 2 is still frozen; poll 3 finishes.
             return {
                 "target": {"kind": kind, "track": track},
-                "values": {"is_frozen": self.polls < 2},
+                "values": {"is_frozen": self.polls < 3},
             }
 
     client = _FrozenLive(["Kick"])
@@ -344,6 +345,7 @@ def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
     )
     assert unfrozen == {"track": 0, "frozen": False}
     assert any('click menu item "Unfreeze Track"' in s for s in scripts)
+    assert client.polls == 3
 
     scripts.clear()
     client.polls = 0
@@ -352,14 +354,106 @@ def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
     )
     assert flattened == {"track": 0, "flattened": True, "dialog": None}
     assert any('click menu item "Flatten"' in s for s in scripts)
-    assert client.polls == 2
+    assert client.polls == 3
+
+    now = [0.0]
+
+    def tick(seconds: float) -> None:
+        now[0] += seconds
 
     stuck = _FakeLive(["Kick"], frozen_on_poll=0)
     pending = flatten_track(
-        stuck, 0, osascript=_live(stuck), click=_no_click, sleep=_no_wait, wait_seconds=1.0
+        stuck,
+        0,
+        osascript=_live(stuck),
+        click=_no_click,
+        sleep=tick,
+        wait_seconds=1.0,
+        clock=lambda: now[0],
     )
     assert pending == {"track": 0, "flattened": False, "note": "Live is still flattening"}
+    assert stuck.polls == 3  # 1 pre-check + two 0.5 s polls for wait_seconds=1.0
 
     res = runner.invoke(cli_app, ["--output", "json", "live-menu", "flatten", "0"])
     assert res.exit_code == ExitCode.INVALID_ARGUMENT.value
     assert json.loads(res.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_flatten_and_unfreeze_reject_unfrozen_track_before_touching_ui() -> None:
+    from ableton_cli.live_menu import flatten_track, unfreeze_track
+
+    client = _FakeLive(["Kick"], frozen_on_poll=99)
+    scripts: list[str] = []
+    clicks: list[list[tuple[float, float]]] = []
+
+    for fn in (flatten_track, unfreeze_track):
+        with pytest.raises(AppError) as exc:
+            fn(client, 0, osascript=_live(client, scripts=scripts), click=clicks.append)
+        assert exc.value.exit_code == ExitCode.INVALID_ARGUMENT
+        assert "not frozen" in exc.value.message
+    assert scripts == []
+    assert clicks == []
+
+
+def test_flatten_counts_slow_polls_against_wall_clock_deadline() -> None:
+    from ableton_cli.live_menu import flatten_track
+
+    now = [0.0]
+
+    class _SlowFrozen(_FakeLive):
+        def lom_get(self, kind: str, track: int) -> dict[str, object]:
+            self.polls += 1
+            if self.polls > 1:
+                now[0] += 20.0  # each post-click poll blocks Live for 20 s
+            return {"target": {"kind": kind, "track": track}, "values": {"is_frozen": True}}
+
+    client = _SlowFrozen(["Kick"])
+    result = flatten_track(
+        client,
+        0,
+        osascript=_live(client),
+        click=_no_click,
+        sleep=_no_wait,
+        wait_seconds=30.0,
+        clock=lambda: now[0],
+    )
+    assert result == {"track": 0, "flattened": False, "note": "Live is still flattening"}
+    assert client.polls == 3  # 1 pre-check + 2 slow polls (40 s >= 30 s)
+
+
+def test_global_yes_confirms_live_menu_and_live_set_commands(
+    runner, cli_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ableton_cli.commands import live_menu as live_menu_cmd
+    from ableton_cli.commands import live_set as live_set_cmd
+
+    monkeypatch.setattr(live_menu_cmd, "get_client", lambda _ctx: _FakeLive(["Kick"]))
+    monkeypatch.setattr(
+        live_menu_cmd, "flatten_track", lambda _c, t: {"track": t, "flattened": True}
+    )
+    monkeypatch.setattr(live_menu_cmd, "bounce_track", lambda _c, t: {"track": t, "bounced": True})
+    monkeypatch.setattr(
+        live_menu_cmd,
+        "run_menu_item",
+        lambda _c, menu, item, track, yes: {
+            "menu": menu,
+            "item": item,
+            "track": track,
+            "yes": yes,
+        },
+    )
+    monkeypatch.setattr(live_set_cmd, "open_set", lambda _p, unsaved: {"opened": True})
+    monkeypatch.setattr(live_set_cmd, "restart_set", lambda **_kw: {"restarted": True})
+
+    for argv, expected_key in (
+        (["live-menu", "flatten", "0"], "flattened"),
+        (["live-menu", "bounce", "0"], "bounced"),
+        (["live-menu", "run", "Edit", "Flatten", "--track", "0"], "yes"),
+        (["live-set", "open", "/tmp/Song.als", "--unsaved", "discard"], "opened"),
+        (["live-set", "restart"], "restarted"),
+    ):
+        res = runner.invoke(cli_app, ["--output", "json", "--require-confirmation", "--yes", *argv])
+        assert res.exit_code == 0, res.stdout
+        payload = json.loads(res.stdout)
+        assert payload["ok"] is True
+        assert payload["result"][expected_key] is True

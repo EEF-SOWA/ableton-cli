@@ -8,7 +8,7 @@ from ..errors import AppError
 from ..live_dialog import UNSAVED_CHOICES
 from ..live_restart import DEFAULT_APP
 from ..live_set import open_set, restart_set, save_set
-from ..runtime import execute_command, get_client, require_writable
+from ..runtime import execute_command, get_client, get_runtime, require_writable
 from ._validation import invalid_argument
 
 live_set_app = typer.Typer(help="Save and open Live Sets (macOS)", no_args_is_help=True)
@@ -53,7 +53,8 @@ def live_set_open(
     """Open an .als file in Live, answering its dialogs; lists every dialog it clicked."""
 
     def _run() -> dict[str, object]:
-        _check_unsaved(unsaved, yes)
+        confirmed = yes or get_runtime(ctx).confirm_destructive
+        _check_unsaved(unsaved, confirmed)
         if unsaved != "fail":
             require_writable(ctx, "live-set open")
         return open_set(path, unsaved=unsaved)
@@ -98,12 +99,13 @@ def live_set_restart(
         return True
 
     def _run() -> dict[str, object]:
-        if not yes:
+        confirmed = yes or get_runtime(ctx).confirm_destructive
+        if not confirmed:
             raise invalid_argument(
                 message="live-set restart quits Live and requires --yes.",
                 hint="Add --yes to confirm the Live restart.",
             )
-        _check_unsaved(unsaved, yes)
+        _check_unsaved(unsaved, confirmed)
         require_writable(ctx, "live-set restart")
         return restart_set(
             ping=_ping, save=save, path=path, unsaved=unsaved, recover=recover, app=app

@@ -93,8 +93,6 @@ def call_tool(
         argv.append("--read-only")
     if arguments.get("confirm"):
         argv.append("--yes")
-        # live-menu bounce/flatten and similar commands also check their own --yes option.
-        arguments = {**arguments, "yes": True}
     if arguments.get("dry_run"):
         argv.append("--dry-run")
     timeout = _DEFAULT_PROCESS_TIMEOUT_S

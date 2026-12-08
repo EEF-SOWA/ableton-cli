@@ -124,7 +124,8 @@ def test_call_tool_maps_envelopes_confirmation_and_timeouts(tools) -> None:  # n
         read_only=False,
         run=_fake_run(ok_envelope, calls=calls),
     )
-    assert calls[2][0][-5:] == ["live-menu", "flatten", "--yes", "--", "2"]
+    assert "--yes" in calls[2][0]
+    assert calls[2][0][-4:] == ["live-menu", "flatten", "--", "2"]
 
     ok, envelope = call_tool(
         tools["ping"], {}, global_args=[], read_only=False, run=_fake_run("not json", 1)

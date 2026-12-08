@@ -16,9 +16,13 @@ from typing import Any
 
 from ...errors import AppError, ErrorCode, ExitCode
 from ..document import LiveSetDocument
+from ..media import find_project_root
 from ..model import require
 from .automation import AutomationScope, _owner
 from .follow_actions import _clip
+
+_UNCOMPRESSED_WAV_FORMATS = (1, 3)  # PCM, IEEE float
+_WAVE_FORMAT_EXTENSIBLE = 0xFFFE
 
 
 def _invalid(message: str, hint: str) -> AppError:
@@ -37,12 +41,29 @@ def _set_or_create_value(parent: ET.Element, tag: str, value: str) -> None:
     child.set("Value", value)
 
 
-def _relative_info(audio_path: Path, output_dir: Path) -> tuple[str, int]:
+def _relative_info(audio_path: Path, output_path: Path) -> tuple[str, int]:
+    project_root = find_project_root(output_path)
+    if project_root is None:
+        return "", 0
     try:
-        rel = audio_path.relative_to(output_dir.resolve())
+        rel = audio_path.relative_to(project_root)
     except ValueError:
         return "", 0
     return rel.as_posix(), 3
+
+
+def _is_uncompressed_fmt(header: bytes, offset: int, size: int) -> bool:
+    if size < 14 or offset + 22 > len(header):
+        return False
+    audio_format = struct.unpack_from("<H", header, offset + 8)[0]
+    if audio_format in _UNCOMPRESSED_WAV_FORMATS:
+        return True
+    return (
+        audio_format == _WAVE_FORMAT_EXTENSIBLE
+        and size >= 40
+        and offset + 48 <= len(header)
+        and struct.unpack_from("<H", header, offset + 32)[0] in _UNCOMPRESSED_WAV_FORMATS
+    )
 
 
 def _wav_frames_and_rate(path: Path) -> tuple[int, int]:
@@ -61,10 +82,12 @@ def _wav_frames_and_rate(path: Path) -> tuple[int, int]:
     while offset + 8 <= len(header):
         chunk_id = header[offset : offset + 4]
         size = struct.unpack_from("<I", header, offset + 4)[0]
-        if chunk_id == b"fmt " and size >= 14:
+        if chunk_id == b"fmt " and not _is_uncompressed_fmt(header, offset, size):
+            raise not_wav
+        if chunk_id == b"fmt ":
             rate = struct.unpack_from("<I", header, offset + 12)[0]
             block_align = struct.unpack_from("<H", header, offset + 20)[0]
-        if chunk_id == b"data" and rate and block_align:
+        elif chunk_id == b"data" and rate and block_align:
             return size // block_align, rate
         offset += 8 + size + size % 2
     raise not_wav
@@ -107,7 +130,7 @@ def replace_clip_audio(
         or ""
     )
 
-    relative_path, relative_path_type = _relative_info(resolved_audio, output_path.parent)
+    relative_path, relative_path_type = _relative_info(resolved_audio, output_path)
     _set_or_create_value(file_ref, "Path", str(resolved_audio))
     _set_or_create_value(file_ref, "RelativePath", relative_path)
     _set_or_create_value(file_ref, "RelativePathType", str(relative_path_type))
