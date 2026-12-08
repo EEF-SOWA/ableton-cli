@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Shared MIDI note, filter, path, and envelope validators, as in `note_fields.py` and
 //! `commands/_validation.py`.
 
@@ -328,10 +327,6 @@ fn parse_note_field(
             Ok(json!(num))
         }
     }
-}
-
-fn is_required_key(key: &str) -> bool {
-    NOTE_FIELD_SPECS.iter().any(|s| s.required && s.name == key)
 }
 
 fn is_allowed_key(key: &str) -> bool {

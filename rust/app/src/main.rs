@@ -1,12 +1,16 @@
+mod arrangement_cmds;
 mod assets;
+mod batch_cmds;
 mod browser_cmds;
 mod capabilities;
 mod cli;
 mod client;
+mod clip_cmds;
 mod command_registry;
 mod commands;
 mod compact;
 mod config;
+mod device_cmds;
 mod device_family_cmds;
 mod device_profiles;
 mod doctor;

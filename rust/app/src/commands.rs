@@ -39,6 +39,10 @@ pub enum Command {
     Track(crate::track_cmds::Track),
     Session(crate::session_cmds::Session),
     Browser(crate::browser_cmds::Browser),
+    Device(crate::device_cmds::Device),
+    Arrangement(crate::arrangement_cmds::Arrangement),
+    Clip(crate::clip_cmds::Clip),
+    Batch(crate::batch_cmds::Batch),
     ConfigInit {
         dry_run: bool,
     },
@@ -113,6 +117,10 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
         ("track", rest) => crate::track_cmds::parse(rest).map(Command::Track),
         ("session", rest) => crate::session_cmds::parse(rest).map(Command::Session),
         ("browser", rest) => crate::browser_cmds::parse(rest).map(Command::Browser),
+        ("device", rest) => crate::device_cmds::parse(rest).map(Command::Device),
+        ("arrangement", rest) => crate::arrangement_cmds::parse(rest).map(Command::Arrangement),
+        ("clip", rest) => crate::clip_cmds::parse(rest).map(Command::Clip),
+        ("batch", rest) => crate::batch_cmds::parse(rest).map(Command::Batch),
         ("config", [sub, rest @ ..]) => match (sub.as_str(), rest) {
             ("init", []) => Some(Command::ConfigInit { dry_run: false }),
             ("init", [flag]) if flag == "--dry-run" => Some(Command::ConfigInit { dry_run: true }),
@@ -308,6 +316,10 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
         Command::Track(track) => crate::track_cmds::execute(track, runtime),
         Command::Session(session) => crate::session_cmds::execute(session, runtime),
         Command::Browser(browser) => crate::browser_cmds::execute(browser, runtime),
+        Command::Device(device) => crate::device_cmds::execute(device, runtime),
+        Command::Arrangement(arr) => crate::arrangement_cmds::execute(arr, runtime),
+        Command::Clip(clip) => crate::clip_cmds::execute(clip, runtime),
+        Command::Batch(batch) => crate::batch_cmds::execute(batch, runtime),
         Command::ConfigInit { dry_run } => {
             let args = json!({ "path": config_path, "dry_run": dry_run });
             execute_command(runtime, "config init", args, || {
