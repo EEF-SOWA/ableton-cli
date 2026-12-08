@@ -11,7 +11,7 @@ use crate::errors::{AppError, Stop};
 use crate::pystr;
 use crate::remix::harmony::{HarmonyFailure, Key, parse_key};
 use crate::remix::music_theory::scale_intervals;
-use crate::remix::pyrand::round6;
+use crate::remix::pyrand::{py_floordiv, round6};
 
 pub const DEFAULT_WINDOW_BEATS: f64 = 4.0;
 const MIN_CONFIDENCE: f64 = 0.6;
@@ -215,7 +215,7 @@ pub fn analyze_notes(
             .get("start_time")
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
-        let index = (start / window_beats).floor() as i64;
+        let index = py_floordiv(start, window_beats) as i64;
         buckets.entry(index).or_default().push(note);
     }
 

@@ -184,7 +184,7 @@ fn group_into_chords(notes: &[Note]) -> Vec<Vec<Note>> {
 fn py_shuffle(items: &mut [Note], rng: &mut PyRandom) {
     // CPython's `Random.shuffle`: Fisher-Yates from end to 1 using `_randbelow(i + 1)`.
     for i in (1..items.len()).rev() {
-        let j = (rng.random() * ((i + 1) as f64)) as usize;
+        let j = rng.randbelow((i + 1) as u32) as usize;
         items.swap(i, j);
     }
 }
@@ -405,6 +405,29 @@ pub fn retrograde_notes(notes: &[Note], loop_length: f64) -> Result<Vec<Note>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shuffle_matches_cpython_random_shuffle() {
+        let pitches = |notes: &[Note]| -> Vec<i64> {
+            notes
+                .iter()
+                .map(|note| note["pitch"].as_i64().unwrap())
+                .collect()
+        };
+        // Python: `x = list(range(60, 65)); random.Random(42).shuffle(x)`.
+        let mut notes: Vec<Note> = (60..65)
+            .map(|pitch| serde_json::from_value(json!({"pitch": pitch})).unwrap())
+            .collect();
+        py_shuffle(&mut notes, &mut PyRandom::seed_i64(42));
+        assert_eq!(pitches(&notes), vec![63, 61, 62, 64, 60]);
+
+        // Python: `x = list(range(10)); random.Random(7).shuffle(x)`.
+        let mut notes: Vec<Note> = (0..10)
+            .map(|pitch| serde_json::from_value(json!({"pitch": pitch})).unwrap())
+            .collect();
+        py_shuffle(&mut notes, &mut PyRandom::seed_i64(7));
+        assert_eq!(pitches(&notes), vec![8, 3, 1, 4, 7, 0, 9, 6, 2, 5]);
+    }
 
     #[test]
     fn bjorklund_and_euclidean_notes_work() {

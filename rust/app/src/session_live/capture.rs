@@ -2,17 +2,18 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
 use crate::audio_engine::io::wav_duration_sec;
 use crate::client::AbletonClient;
 use crate::errors::{AppError, ExitCode, Stop};
+use crate::interrupt;
 use crate::output;
 use crate::pystr;
 use crate::remix::mastering::run_mastering_qa;
-use crate::remote::{call, py_truthy};
+use crate::remote::{call, internal_error, py_truthy};
 
 const WAIT_PAD_SECONDS: f64 = 1.0;
 const RECORDED_START_TOLERANCE_BEATS: f64 = 0.5;
@@ -82,7 +83,12 @@ fn tap_channel(tap: &str) -> Option<&'static str> {
 
 fn sleep_seconds(seconds: f64) {
     if seconds > 0.0 && seconds.is_finite() {
-        thread::sleep(Duration::from_secs_f64(seconds));
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+        // Short naps so Ctrl-C ends the wait instead of the whole capture.
+        while !interrupt::interrupted() && Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            thread::sleep(remaining.min(Duration::from_millis(50)));
+        }
     }
 }
 
@@ -173,6 +179,10 @@ fn record_into_slot(
     let seconds_per_bar = beats_per_bar * 60.0 / tempo;
     let wait_seconds = bars * seconds_per_bar;
     wait_fn(seconds_per_bar + wait_seconds + WAIT_PAD_SECONDS);
+    if interrupt::interrupted() {
+        // Python's KeyboardInterrupt skips the rest; callers still undo their Live changes on Err.
+        return Err(internal_error());
+    }
 
     client.call("stop_clip", json!({"track": track, "clip": slot}))?;
     client.call("transport_stop", json!({}))?;
@@ -195,7 +205,10 @@ fn record_into_slot(
     };
 
     let duration_sec = recorded_seconds_fn(&file_path)?;
-    let recorded_start = ((stop_beat - duration_sec * tempo / 60.0) * 1000.0).round() / 1000.0;
+    // Python `round(x, 3)` rounds the exact binary value half to even, as `{:.3}` does.
+    let recorded_start: f64 = format!("{:.3}", stop_beat - duration_sec * tempo / 60.0)
+        .parse()
+        .expect("formatted float parses");
     Ok(Recording {
         tempo,
         beats_per_bar,
@@ -444,7 +457,8 @@ fn capture_into_temporary_track(
     recorded_seconds_fn: &mut dyn FnMut(&str) -> Result<f64, Stop>,
 ) -> Result<String, Stop> {
     let created = client.call("create_audio_track", json!({"index": -1}))?;
-    let temporary = value_as_i64(created.get("index")).ok_or(Stop::Fallback)?;
+    // The track already exists, so rerunning the original here would create a second one.
+    let temporary = value_as_i64(created.get("index")).ok_or_else(internal_error)?;
 
     let body_res = (|| -> Result<String, Stop> {
         // Keep the capture track silent so it never feeds the resampling bus.
@@ -765,7 +779,8 @@ pub fn capture_direct_with(
     };
 
     let created = client.call("create_audio_track", json!({"index": -1}))?;
-    let temporary = value_as_i64(created.get("index")).ok_or(Stop::Fallback)?;
+    // The track already exists, so rerunning the original here would create a second one.
+    let temporary = value_as_i64(created.get("index")).ok_or_else(internal_error)?;
     let temporary_ref = json!({"mode": "index", "index": temporary});
 
     let body_res = (|| -> Result<Recording, Stop> {

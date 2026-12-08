@@ -5,6 +5,9 @@ mod command_registry;
 #[path = "../mcp/mod.rs"]
 mod mcp;
 
+#[path = "../pyjson.rs"]
+mod pyjson;
+
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

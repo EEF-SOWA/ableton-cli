@@ -10,6 +10,10 @@ use crate::remix::music_theory::{bjorklund, rotate_pattern};
 use crate::remix::pyrand::{PyRandom, round6};
 
 const OCTAVE_OFFSET: i64 = 2; // Ableton convention: C3 == MIDI 60.
+/// Deeper nesting would overflow the stack; the original handles it (up to its RecursionError).
+pub const MAX_NATIVE_NESTING: usize = 100;
+/// Larger repeats are copied eagerly; the original handles them (up to its MemoryError).
+pub const MAX_NATIVE_REPEAT: i64 = 1 << 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatternNode {
@@ -59,6 +63,7 @@ fn note_letter_pitch_class(ch: char) -> Option<i64> {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -66,6 +71,7 @@ impl Parser {
         Self {
             chars: text.chars().collect(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -125,6 +131,9 @@ impl Parser {
                 message: format!("repeat count must be >= 1, got {count}"),
                 column,
             });
+        }
+        if count > MAX_NATIVE_REPEAT {
+            return Err(ParseError::Fallback);
         }
         Ok(PatternNode::Repeat {
             node: Box::new(node),
@@ -262,6 +271,10 @@ impl Parser {
         column: usize,
         label: &str,
     ) -> Result<Vec<PatternNode>, ParseError> {
+        if self.depth >= MAX_NATIVE_NESTING {
+            return Err(ParseError::Fallback);
+        }
+        self.depth += 1;
         let opener = self.chars[self.pos];
         self.pos += 1;
         self.skip_ws();
@@ -286,6 +299,7 @@ impl Parser {
                 column,
             });
         }
+        self.depth -= 1;
         Ok(steps)
     }
 
@@ -387,14 +401,18 @@ impl Parser {
         let Ok(octave) = octave_str.parse::<i64>() else {
             return Err(ParseError::Fallback);
         };
-        let midi = (octave + OCTAVE_OFFSET) * 12 + pitch_class;
-        if !(0..=127).contains(&midi) {
+        let midi = octave
+            .checked_add(OCTAVE_OFFSET)
+            .and_then(|shifted| shifted.checked_mul(12))
+            .and_then(|base| base.checked_add(pitch_class))
+            .filter(|midi| (0..=127).contains(midi));
+        let Some(midi) = midi else {
             let raw = self.slice_string(start, self.pos);
             return Err(ParseError::Syntax {
                 message: format!("pitch out of MIDI range: {}", pystr::repr_str(&raw)),
                 column,
             });
-        }
+        };
         Ok(midi)
     }
 
@@ -679,6 +697,23 @@ pub fn notes_without_ids(notes: &[Value]) -> Vec<Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extreme_patterns_go_to_the_original_or_fail_cleanly() {
+        let nested = format!("{}c3{}", "[".repeat(5000), "]".repeat(5000));
+        assert!(matches!(
+            parse_pattern_notes(&nested, 4.0, 100, 1.0, 1, None),
+            Err(Stop::Fallback)
+        ));
+        assert!(matches!(
+            parse_pattern_notes("c3*100000000000", 4.0, 100, 1.0, 1, None),
+            Err(Stop::Fallback)
+        ));
+        match parse_pattern_notes("c9223372036854775806", 4.0, 100, 1.0, 1, None) {
+            Err(Stop::Error(e)) => assert!(e.message.contains("pitch out of MIDI range")),
+            _ => panic!("expected an out-of-range error"),
+        }
+    }
 
     #[test]
     fn compiles_example_360_pattern_and_chords() {

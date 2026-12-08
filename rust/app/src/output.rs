@@ -1,10 +1,10 @@
 //! Output modes and the JSON envelope, as in `src/ableton_cli/output.py`.
 
-use serde::Serialize;
-use serde_json::ser::{Formatter, PrettyFormatter};
-use serde_json::{Map, Serializer, Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::errors::AppError;
+pub use crate::pyjson::dumps;
+pub(crate) use crate::pyjson::dumps_indented;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum OutputMode {
@@ -35,61 +35,6 @@ pub fn error_payload(command: &str, args: Value, error: &AppError) -> Value {
             "details": error.details,
         },
     })
-}
-
-/// Python's default `json.dumps` separators (`", "` and `": "`).
-struct SpacedFormatter;
-
-impl Formatter for SpacedFormatter {
-    fn begin_array_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
-        if first {
-            Ok(())
-        } else {
-            writer.write_all(b", ")
-        }
-    }
-
-    fn begin_object_key<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
-        if first {
-            Ok(())
-        } else {
-            writer.write_all(b", ")
-        }
-    }
-
-    fn begin_object_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-    ) -> std::io::Result<()> {
-        writer.write_all(b": ")
-    }
-}
-
-fn serialize_with(value: &Value, formatter: impl Formatter) -> String {
-    let mut buffer = Vec::new();
-    let mut serializer = Serializer::with_formatter(&mut buffer, formatter);
-    // INFALLIBLE: a `Value` always serializes, and a `Vec` never fails to write.
-    value.serialize(&mut serializer).unwrap();
-    // INFALLIBLE: serde_json writes UTF-8.
-    String::from_utf8(buffer).unwrap()
-}
-
-/// `json.dumps(value, ensure_ascii=False)`.
-pub fn dumps(value: &Value) -> String {
-    serialize_with(value, SpacedFormatter)
-}
-
-/// `json.dumps(value, ensure_ascii=False, indent=2)`.
-pub(crate) fn dumps_indented(value: &Value) -> String {
-    serialize_with(value, PrettyFormatter::with_indent(b"  "))
 }
 
 /// The map inside a `json!({...})` object literal.

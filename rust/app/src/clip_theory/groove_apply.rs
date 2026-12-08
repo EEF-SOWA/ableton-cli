@@ -90,7 +90,7 @@ pub fn apply_groove(
             "Use a groove profile produced by 'audio groove extract'.",
         )
     })?;
-    let slots_per_bar = slots.len() as i64;
+    let slots_per_bar = slots.len() as f64;
 
     let mut result = Vec::with_capacity(notes.len());
     for note in notes {
@@ -99,8 +99,10 @@ pub fn apply_groove(
             .and_then(Value::as_f64)
             .ok_or(Stop::Fallback)?;
         let position_in_bar = start.rem_euclid(beats_per_bar);
-        let slot_index =
-            py_round_int(position_in_bar / grid_beats).rem_euclid(slots_per_bar) as usize;
+        // Stay in f64: Python's `round()` is exact for quotients past the i64 range.
+        let slot_index = (position_in_bar / grid_beats)
+            .round_ties_even()
+            .rem_euclid(slots_per_bar) as usize;
         let slot = slots[slot_index].as_object().ok_or(Stop::Fallback)?;
         let timing_offset = slot
             .get("timing_offset")

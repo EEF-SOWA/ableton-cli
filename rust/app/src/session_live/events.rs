@@ -1,6 +1,5 @@
 //! NDJSON event subscription client (`client/events.py`).
 
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -29,7 +28,9 @@ fn py_repr_opt(value: Option<&Value>) -> String {
 }
 
 fn py_sorted_list_repr<'a>(items: impl Iterator<Item = &'a str>) -> String {
-    let sorted: BTreeSet<&str> = items.collect();
+    // Python's `sorted(list)` keeps duplicates.
+    let mut sorted: Vec<&str> = items.collect();
+    sorted.sort_unstable();
     let parts: Vec<String> = sorted.into_iter().map(pystr::repr_str).collect();
     format!("[{}]", parts.join(", "))
 }
@@ -357,6 +358,10 @@ mod tests {
             }
             _ => panic!("expected INVALID_ARGUMENT error"),
         }
+        match validate_events(Some("weather,tempo,weather")) {
+            Err(Stop::Error(e)) => assert_eq!(e.message, "unknown events: ['weather', 'weather']"),
+            _ => panic!("expected INVALID_ARGUMENT error"),
+        }
     }
 
     #[test]
@@ -461,9 +466,12 @@ mod tests {
             reader.get_mut().write_all(out.as_bytes()).unwrap();
             reader.get_mut().flush().unwrap();
 
-            // Second connection closes immediately without response.
+            // Second connection reads the subscribe line, then closes without a response.
             let (stream2, _) = listener.accept().unwrap();
-            drop(stream2);
+            let mut reader2 = BufReader::new(stream2);
+            let mut line2 = String::new();
+            reader2.read_line(&mut line2).unwrap();
+            drop(reader2);
         });
 
         let settings = test_settings(port);

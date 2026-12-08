@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,13 +15,13 @@ use super::guide::{
     DESCRIBE_TOOL_NAME, FIND_TOOL_NAME, GROUPS_GUIDE_URI, ROUTING_GUIDE_URI, SERVER_INSTRUCTIONS,
     describe_tool, groups_guide_json, meta_tool_specs, routing_guide_markdown, search_tools,
 };
-use super::tools::{ToolSpec, all_command_groups, build_tools, command_argv};
-use super::{dumps, py_repr, py_truthy};
+use super::tools::{ToolSpec, all_command_groups, build_tools, command_argv, validate_arguments};
+use super::{dumps_ascii, py_repr, py_truthy};
 
 const DEFAULT_PROCESS_TIMEOUT_S: f64 = 120.0;
 const INTERRUPT_GRACE_S: f64 = 10.0;
 const SERVER_VERSION: &str = "0.6.0";
-const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
+const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
 
 #[cfg(unix)]
 unsafe extern "C" {
@@ -94,7 +95,8 @@ pub fn resolve_sibling_cli() -> PathBuf {
     } else {
         "ableton-cli"
     };
-    if let Ok(exe) = std::env::current_exe()
+    // Resolve symlinks so a linked binary still finds its real sibling.
+    if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize)
         && let Some(dir) = exe.parent()
     {
         let sibling = dir.join(bin_name);
@@ -129,22 +131,8 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
         Err(err) => return RunOutcome::SpawnFailed(format!("failed to spawn {program}: {err}")),
     };
 
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let stdout_handle = thread::spawn(move || {
-        let mut buf = String::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = io::Read::read_to_string(&mut pipe, &mut buf);
-        }
-        buf
-    });
-    let stderr_handle = thread::spawn(move || {
-        let mut buf = String::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = io::Read::read_to_string(&mut pipe, &mut buf);
-        }
-        buf
-    });
+    let stdout_rx = read_pipe_in_background(child.stdout.take());
+    let stderr_rx = read_pipe_in_background(child.stderr.take());
 
     let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
     let status = loop {
@@ -161,8 +149,17 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
     };
 
     if let Some(exit) = status {
-        let stdout = stdout_handle.join().unwrap_or_default();
-        let stderr = stderr_handle.join().unwrap_or_default();
+        // A grandchild can keep the pipes open after the CLI exits; the deadline still applies.
+        let (Ok(stdout), Ok(stderr)) = (
+            stdout_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+            stderr_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+        ) else {
+            return RunOutcome::Timeout {
+                timeout: timeout_s,
+                output: String::new(),
+                stderr: String::new(),
+            };
+        };
         return RunOutcome::Ok(CompletedProcess {
             returncode: exit.code().unwrap_or(1),
             stdout,
@@ -202,13 +199,29 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
         let _ = child.kill();
         let _ = child.wait();
     }
-    let output = stdout_handle.join().unwrap_or_default();
-    let stderr = stderr_handle.join().unwrap_or_default();
+    let output = stdout_rx
+        .recv_timeout(grace_deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or_default();
+    let stderr = stderr_rx
+        .recv_timeout(grace_deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or_default();
     RunOutcome::Timeout {
         timeout: timeout_s,
         output,
         stderr,
     }
+}
+
+fn read_pipe_in_background(pipe: Option<impl io::Read + Send + 'static>) -> mpsc::Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = String::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_string(&mut buf);
+        }
+        let _ = sender.send(buf);
+    });
+    receiver
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
@@ -328,7 +341,7 @@ pub fn call_tool(
 
 fn format_tool_result(ok: bool, envelope: Value) -> Value {
     let text = if ok {
-        dumps(envelope.get("result").unwrap_or(&Value::Null))
+        dumps_ascii(envelope.get("result").unwrap_or(&Value::Null))
     } else {
         let error = envelope.get("error").and_then(Value::as_object);
         let code = error
@@ -475,10 +488,10 @@ impl McpServer {
         let requested = params
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+            .unwrap_or(LATEST_PROTOCOL_VERSION);
         let version = match requested {
-            "2024-11-05" | "2025-03-26" | "2025-06-18" => requested,
-            _ => DEFAULT_PROTOCOL_VERSION,
+            "2024-11-05" | "2025-03-26" | "2025-06-18" | LATEST_PROTOCOL_VERSION => requested,
+            _ => LATEST_PROTOCOL_VERSION,
         };
         json!({
             "protocolVersion": version,
@@ -527,6 +540,28 @@ impl McpServer {
             Some(Value::Object(map)) => map,
             Some(_) => return Err((-32602, "Tool arguments must be an object".to_string())),
         };
+
+        let meta_specs = meta_tool_specs();
+        let schema = meta_specs
+            .iter()
+            .find(|spec| spec["name"] == name)
+            .map(|spec| &spec["inputSchema"])
+            .or_else(|| {
+                self.by_name
+                    .get(name)
+                    .map(|&idx| &self.tools[idx].input_schema)
+            });
+        if let Some(schema) = schema
+            && let Err(message) = validate_arguments(schema, arguments)
+        {
+            return Ok(json!({
+                "content": [{
+                    "type": "text",
+                    "text": format!("Input validation error: {message}"),
+                }],
+                "isError": true,
+            }));
+        }
 
         if name == FIND_TOOL_NAME {
             let query = arguments
@@ -626,25 +661,35 @@ impl McpServer {
     }
 }
 
-pub fn serve_reader_writer<R: BufRead, W: Write>(
+/// Each request runs on its own thread, so a long `tools/call` does not hold up `ping` or `tools/list`.
+pub fn serve_reader_writer<R: BufRead, W: Write + Send>(
     server: &McpServer,
     reader: R,
-    mut writer: W,
-    runner: &dyn Fn(&[String], f64) -> RunOutcome,
+    writer: W,
+    runner: &(dyn Fn(&[String], f64) -> RunOutcome + Sync),
 ) -> io::Result<()> {
-    for line in reader.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
+    let writer = Mutex::new(writer);
+    thread::scope(|scope| {
+        for line in reader.lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let writer = &writer;
+            scope.spawn(move || {
+                let Some(response) = server.handle_line(&line, runner) else {
+                    return;
+                };
+                let mut encoded =
+                    serde_json::to_string(&response).expect("JSON-RPC response serializes");
+                encoded.push('\n');
+                let mut out = writer.lock().unwrap_or_else(PoisonError::into_inner);
+                // A write failure means the client is gone; stdin EOF ends the server.
+                let _ = out.write_all(encoded.as_bytes()).and_then(|()| out.flush());
+            });
         }
-        if let Some(response) = server.handle_line(&line, runner) {
-            let encoded = serde_json::to_string(&response).expect("JSON-RPC response serializes");
-            writer.write_all(encoded.as_bytes())?;
-            writer.write_all(b"\n")?;
-            writer.flush()?;
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn build_cli() -> ClapCommand {
@@ -693,11 +738,15 @@ pub fn main() -> ExitCode {
     let all_groups = matches.get_flag("all_groups");
     let read_only = matches.get_flag("read_only");
     let mut global_args = Vec::new();
-    if let Some(host) = matches.get_one::<String>("host") {
+    // Python skips falsy values, so `--host ""` and `--port 0` keep the CLI defaults.
+    if let Some(host) = matches
+        .get_one::<String>("host")
+        .filter(|host| !host.is_empty())
+    {
         global_args.push("--host".to_string());
         global_args.push(host.clone());
     }
-    if let Some(port) = matches.get_one::<i64>("port") {
+    if let Some(port) = matches.get_one::<i64>("port").filter(|port| **port != 0) {
         global_args.push("--port".to_string());
         global_args.push(port.to_string());
     }
@@ -709,10 +758,8 @@ pub fn main() -> ExitCode {
     let cli_exe = resolve_sibling_cli().to_string_lossy().into_owned();
     let server = McpServer::new(exposed, Some(catalog), cli_exe, global_args, read_only);
 
-    let stdin = io::stdin();
-    let stdout = io::stdout();
     let runner = |argv: &[String], timeout: f64| run_subprocess(argv, timeout, INTERRUPT_GRACE_S);
-    if let Err(err) = serve_reader_writer(&server, stdin.lock(), stdout.lock(), &runner) {
+    if let Err(err) = serve_reader_writer(&server, io::stdin().lock(), io::stdout(), &runner) {
         eprintln!("ableton-cli-mcp stdio error: {err}");
         return ExitCode::from(1);
     }
@@ -871,11 +918,13 @@ mod tests {
         })
         .unwrap();
 
-        let lines: Vec<Value> = String::from_utf8(output)
+        let mut lines: Vec<Value> = String::from_utf8(output)
             .unwrap()
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
+        // Requests run concurrently, so responses can arrive in any order.
+        lines.sort_by_key(|line| line["id"].as_i64());
         assert_eq!(lines.len(), 9); // notification produced no output
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "ableton-cli");
         assert_eq!(lines[1]["result"], json!({}));
@@ -927,6 +976,46 @@ mod tests {
         assert_eq!(groups_data["total_tools"], 3);
         assert_eq!(groups_data["exposed_tools"], 2);
         assert_eq!(groups_data["groups"]["set"]["exposed"], 0);
+    }
+
+    #[test]
+    fn tools_call_rejects_arguments_that_fail_the_input_schema() {
+        let tools = all_tools_map();
+        let server = McpServer::new(
+            vec![tools["clip_delete"].clone()],
+            None,
+            "ableton-cli".to_string(),
+            vec![],
+            false,
+        );
+        let call = |arguments: Value| {
+            let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "clip_delete", "arguments": arguments}})
+            .to_string();
+            let response = server
+                .handle_line(&line, &|_, _| {
+                    panic!("invalid arguments must not run the CLI")
+                })
+                .unwrap();
+            assert_eq!(response["result"]["isError"], true);
+            response["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            call(json!({"track": 0, "clip": 0, "confirm": "false"})),
+            "Input validation error: 'false' is not of type 'boolean'"
+        );
+        assert_eq!(
+            call(json!({"track": 0, "clip": 0, "timeout_ms": 0})),
+            "Input validation error: 0 is less than the minimum of 1"
+        );
+        // A missing required property outranks a deeper type error.
+        assert_eq!(
+            call(json!({"clip": "x"})),
+            "Input validation error: 'track' is a required property"
+        );
     }
 
     #[cfg(unix)]

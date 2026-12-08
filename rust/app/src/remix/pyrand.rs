@@ -104,6 +104,17 @@ impl PyRandom {
         let b = self.genrand_uint32() >> 6;
         ((a as f64) * 67_108_864.0 + (b as f64)) * (1.0 / 9_007_199_254_740_992.0)
     }
+
+    /// CPython `_randbelow(n)` for `1 <= n < 2**32`: redraw `n.bit_length()` random bits until below `n`.
+    pub fn randbelow(&mut self, n: u32) -> u32 {
+        let bits = u32::BITS - n.leading_zeros();
+        loop {
+            let candidate = self.genrand_uint32() >> (u32::BITS - bits);
+            if candidate < n {
+                return candidate;
+            }
+        }
+    }
 }
 
 /// Python `int(round(value))` (round half to even).
@@ -117,9 +128,58 @@ pub fn round6(value: f64) -> f64 {
     if rounded == 0.0 { 0.0 } else { rounded }
 }
 
+/// Python float `a // b` (CPython `_float_div_mod`), which can differ from `(a / b).floor()`.
+pub fn py_floordiv(a: f64, b: f64) -> f64 {
+    let remainder = a % b;
+    let mut quotient = (a - remainder) / b;
+    if remainder != 0.0 && (b < 0.0) != (remainder < 0.0) {
+        quotient -= 1.0;
+    }
+    if quotient == 0.0 {
+        return 0.0_f64.copysign(a / b);
+    }
+    let floored = quotient.floor();
+    if quotient - floored > 0.5 {
+        floored + 1.0
+    } else {
+        floored
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn randbelow_and_floordiv_match_cpython() {
+        // `random.Random(7)` then `_randbelow(10)` five times, and Python float `//`.
+        let mut rng = PyRandom::seed_i64(7);
+        let draws: Vec<u32> = (0..5).map(|_| rng.randbelow(10)).collect();
+        let mut reference = PyRandom::seed_i64(7);
+        let expected: Vec<u32> = (0..5)
+            .map(|_| {
+                loop {
+                    let candidate = reference.genrand_uint32() >> 28;
+                    if candidate < 10 {
+                        break candidate;
+                    }
+                }
+            })
+            .collect();
+        assert_eq!(draws, expected);
+
+        let cases = [
+            (1.0, 0.1, 9.0),
+            (-1.0, 0.1, -10.0),
+            (7.0, 2.0, 3.0),
+            (-7.0, 2.0, -4.0),
+            (5.5, -2.0, -3.0),
+        ];
+        for (a, b, expected) in cases {
+            assert_eq!(py_floordiv(a, b), expected, "{a} // {b}");
+        }
+        assert!(py_floordiv(0.0, -1.0).is_sign_negative());
+    }
 
     #[test]
     fn mt19937_matches_cpython_reference_values() {

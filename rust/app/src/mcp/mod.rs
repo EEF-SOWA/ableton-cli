@@ -2,63 +2,33 @@ pub mod guide;
 pub mod server;
 pub mod tools;
 
-use serde::Serialize;
-use serde_json::ser::{Formatter, PrettyFormatter};
-use serde_json::{Serializer, Value};
+use serde_json::Value;
 
-/// Python's default `json.dumps` separators (`", "` and `": "`).
-struct SpacedFormatter;
+pub use crate::pyjson::{dumps, dumps_ascii, dumps_indented};
 
-impl Formatter for SpacedFormatter {
-    fn begin_array_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
-        if first {
-            Ok(())
-        } else {
-            writer.write_all(b", ")
+/// Python `repr()` of a decoded JSON value.
+pub fn py_value_repr(value: &Value) -> String {
+    match value {
+        Value::Null => "None".to_string(),
+        Value::Bool(true) => "True".to_string(),
+        Value::Bool(false) => "False".to_string(),
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if !n.is_i64() && !n.is_u64() => crate::pyjson::py_float_repr(f),
+            _ => n.to_string(),
+        },
+        Value::String(s) => py_repr(s),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(py_value_repr).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .map(|(key, item)| format!("{}: {}", py_repr(key), py_value_repr(item)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
         }
     }
-
-    fn begin_object_key<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> std::io::Result<()> {
-        if first {
-            Ok(())
-        } else {
-            writer.write_all(b", ")
-        }
-    }
-
-    fn begin_object_value<W: ?Sized + std::io::Write>(
-        &mut self,
-        writer: &mut W,
-    ) -> std::io::Result<()> {
-        writer.write_all(b": ")
-    }
-}
-
-fn serialize_with(value: &Value, formatter: impl Formatter) -> String {
-    let mut buffer = Vec::new();
-    let mut serializer = Serializer::with_formatter(&mut buffer, formatter);
-    // INFALLIBLE: a `Value` always serializes, and a `Vec` never fails to write.
-    value.serialize(&mut serializer).unwrap();
-    // INFALLIBLE: serde_json writes UTF-8.
-    String::from_utf8(buffer).unwrap()
-}
-
-/// `json.dumps(value, ensure_ascii=False)`.
-pub fn dumps(value: &Value) -> String {
-    serialize_with(value, SpacedFormatter)
-}
-
-/// `json.dumps(value, ensure_ascii=False, indent=2)`.
-pub fn dumps_indented(value: &Value) -> String {
-    serialize_with(value, PrettyFormatter::with_indent(b"  "))
 }
 
 pub fn py_truthy(value: &Value) -> bool {

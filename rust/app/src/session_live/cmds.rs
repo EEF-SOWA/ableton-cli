@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, Stop};
+use crate::interrupt;
 use crate::output::{self, OutputMode};
 use crate::pystr;
 use crate::remote::{executed, parse_int_arg, parse_signed_float_arg, require_non_negative};
@@ -373,6 +374,12 @@ fn emit_app_error(runtime: &Runtime, command: &str, args: Value, error: &AppErro
 
 pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> {
     match command {
+        SessionLiveCmd::Watch { .. } | SessionLiveCmd::Events { .. } => {
+            interrupt::exit_success_on_interrupt()
+        }
+        _ => interrupt::record_on_interrupt(),
+    }
+    match command {
         SessionLiveCmd::Capture {
             track_index,
             slot,
@@ -401,7 +408,7 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     "Use a non-negative --start value in beats.",
                 )?;
                 let mut client = runtime.client()?;
-                executed(capture_session(
+                let captured = capture_session(
                     &mut client,
                     valid_track,
                     valid_slot,
@@ -409,7 +416,9 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     valid_start,
                     *set_routing,
                     qa_project.as_deref(),
-                )?)
+                );
+                interrupt::exit_if_interrupted();
+                executed(captured?)
             })
         }
         SessionLiveCmd::CaptureTracks {
@@ -440,13 +449,15 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     "Use a non-negative --start value in beats.",
                 )?;
                 let mut client = runtime.client()?;
-                executed(capture_tracks(
+                let captured = capture_tracks(
                     &mut client,
                     &valid_tracks,
                     valid_bars,
                     valid_start,
                     *bypass_main_devices,
-                )?)
+                );
+                interrupt::exit_if_interrupted();
+                executed(captured?)
             })
         }
         SessionLiveCmd::CaptureDirect {
@@ -474,13 +485,10 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     "Use a non-negative --start value in beats.",
                 )?;
                 let mut client = runtime.client()?;
-                executed(capture_direct(
-                    &mut client,
-                    valid_track,
-                    tap,
-                    valid_bars,
-                    valid_start,
-                )?)
+                let captured =
+                    capture_direct(&mut client, valid_track, tap, valid_bars, valid_start);
+                interrupt::exit_if_interrupted();
+                executed(captured?)
             })
         }
         SessionLiveCmd::CaptureMix {
@@ -505,12 +513,10 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     "Use a non-negative --start value in beats.",
                 )?;
                 let mut client = runtime.client()?;
-                executed(capture_mix(
-                    &mut client,
-                    valid_bars,
-                    valid_start,
-                    *bypass_main_devices,
-                )?)
+                let captured =
+                    capture_mix(&mut client, valid_bars, valid_start, *bypass_main_devices);
+                interrupt::exit_if_interrupted();
+                executed(captured?)
             })
         }
         SessionLiveCmd::Watch {

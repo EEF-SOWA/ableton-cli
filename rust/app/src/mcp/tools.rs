@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::command_registry::{COMMAND_DESCRIPTORS, SideEffectKind};
 
-use super::{dumps, py_truthy};
+use super::{dumps, py_truthy, py_value_repr};
 
 const COMMAND_SURFACE_SNAPSHOT: &str =
     include_str!("../../../../tests/snapshots/command_surface_snapshot.json");
@@ -404,6 +404,146 @@ pub fn command_argv(spec: &ToolSpec, arguments: &Map<String, Value>) -> Vec<Stri
     argv.push("--".to_string());
     argv.extend(positionals);
     argv
+}
+
+/// jsonschema's `is_type` for the types the tool schemas use.
+fn schema_type_matches(value: &Value, expected: &str) -> bool {
+    match expected {
+        "boolean" => value.is_boolean(),
+        "integer" => {
+            value.is_i64() || value.is_u64() || value.as_f64().is_some_and(|f| f.fract() == 0.0)
+        }
+        "number" => value.is_number(),
+        "string" => value.is_string(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        _ => true,
+    }
+}
+
+/// One step of jsonschema's `error.path`; a position never mixes keys and indexes.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PathItem {
+    Index(usize),
+    Key(String),
+}
+
+struct SchemaError {
+    path: Vec<PathItem>,
+    type_mismatch: bool,
+    message: String,
+}
+
+fn collect_value_errors(
+    schema: &Value,
+    value: &Value,
+    path: &[PathItem],
+    errors: &mut Vec<SchemaError>,
+) {
+    let type_mismatch = schema
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|expected| !schema_type_matches(value, expected));
+    let Some(keywords) = schema.as_object() else {
+        return;
+    };
+    for (keyword, rule) in keywords {
+        let message = match keyword.as_str() {
+            "type" if type_mismatch => Some(format!(
+                "{} is not of type {}",
+                py_value_repr(value),
+                py_value_repr(rule)
+            )),
+            "enum"
+                if rule
+                    .as_array()
+                    .is_some_and(|choices| !choices.contains(value)) =>
+            {
+                Some(format!(
+                    "{} is not one of {}",
+                    py_value_repr(value),
+                    py_value_repr(rule)
+                ))
+            }
+            "minimum" if value.is_number() && value.as_f64() < rule.as_f64() => Some(format!(
+                "{} is less than the minimum of {}",
+                py_value_repr(value),
+                py_value_repr(rule)
+            )),
+            "maximum" if value.is_number() && value.as_f64() > rule.as_f64() => Some(format!(
+                "{} is greater than the maximum of {}",
+                py_value_repr(value),
+                py_value_repr(rule)
+            )),
+            "items" => {
+                for (index, item) in value.as_array().into_iter().flatten().enumerate() {
+                    let item_path = [path, &[PathItem::Index(index)]].concat();
+                    collect_value_errors(rule, item, &item_path, errors);
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(message) = message {
+            errors.push(SchemaError {
+                path: path.to_vec(),
+                type_mismatch,
+                message,
+            });
+        }
+    }
+}
+
+/// The message `jsonschema.validate` raises for tool arguments, which the Python MCP server checks before every call.
+pub fn validate_arguments(schema: &Value, arguments: &Map<String, Value>) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for (name, property_schema) in schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(value) = arguments.get(name) {
+            collect_value_errors(
+                property_schema,
+                value,
+                &[PathItem::Key(name.clone())],
+                &mut errors,
+            );
+        }
+    }
+    for name in schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(name) = name.as_str().filter(|name| !arguments.contains_key(*name)) {
+            errors.push(SchemaError {
+                path: Vec::new(),
+                type_mismatch: false,
+                message: format!("{} is a required property", super::py_repr(name)),
+            });
+        }
+    }
+    // jsonschema's `best_match` takes the max of (shallowest path, greatest path, type mismatch); ties keep the first.
+    let relevance = |error: &SchemaError| {
+        (
+            std::cmp::Reverse(error.path.len()),
+            error.path.clone(),
+            error.type_mismatch,
+        )
+    };
+    let mut best: Option<SchemaError> = None;
+    for error in errors {
+        let better = best
+            .as_ref()
+            .is_none_or(|current| relevance(&error) > relevance(current));
+        if better {
+            best = Some(error);
+        }
+    }
+    best.map_or(Ok(()), |error| Err(error.message))
 }
 
 #[cfg(test)]

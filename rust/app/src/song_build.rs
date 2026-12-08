@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+use crate::clip_theory::pattern::{MAX_NATIVE_NESTING, MAX_NATIVE_REPEAT};
 use crate::errors::{AppError, Stop};
 use crate::pystr;
 use crate::remix::harmony::{self, HarmonyFailure};
@@ -527,12 +528,12 @@ fn compile_clip_notes(clip_spec: &Map<String, Value>) -> Result<Vec<Value>, Stop
     }
     if let Some(prog_val) = clip_spec.get("progression") {
         let prog_text = py_str(prog_val);
+        // Python parses only string keys; other values never reach `parse_key`.
         let key_opt = match clip_spec.get("key") {
-            None | Some(Value::Null) => None,
-            Some(v) => {
-                let parsed = harmony::parse_key(&py_str(v)).map_err(map_progression_err)?;
-                Some(parsed)
+            Some(Value::String(text)) => {
+                Some(harmony::parse_key(text).map_err(map_progression_err)?)
             }
+            _ => None,
         };
         let chords = harmony::parse_progression(&prog_text, key_opt.as_ref())
             .map_err(map_progression_err)?;
@@ -609,6 +610,7 @@ enum PatternNode {
 struct PatternParser {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
 
 impl PatternParser {
@@ -616,6 +618,7 @@ impl PatternParser {
         Self {
             chars: text.chars().collect(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -685,6 +688,13 @@ impl PatternParser {
         let count = self.parse_int()?;
         if count < 1 {
             return Err(self.err(format!("repeat count must be >= 1, got {count}"), column));
+        }
+        // The original would run out of memory; `song build` cannot fall back to it.
+        if count > MAX_NATIVE_REPEAT {
+            return Err(self.err(
+                format!("repeat count must be <= {MAX_NATIVE_REPEAT}, got {count}"),
+                column,
+            ));
         }
         Ok(PatternNode::Repeat {
             node: Box::new(node),
@@ -808,6 +818,14 @@ impl PatternParser {
         column: usize,
         label: &str,
     ) -> Result<Vec<PatternNode>, PatternSyntaxError> {
+        // The original would hit RecursionError; `song build` cannot fall back to it.
+        if self.depth >= MAX_NATIVE_NESTING {
+            return Err(self.err(
+                format!("pattern nesting is deeper than {MAX_NATIVE_NESTING} levels"),
+                column,
+            ));
+        }
+        self.depth += 1;
         let opener = self.chars[self.pos];
         self.pos += 1;
         self.skip_ws();
@@ -826,6 +844,7 @@ impl PatternParser {
         if steps.is_empty() {
             return Err(self.err(format!("empty {label} '{opener}{closing}'"), column));
         }
+        self.depth -= 1;
         Ok(steps)
     }
 
@@ -906,17 +925,24 @@ impl PatternParser {
             return Err(self.err(format!("missing octave at column {column}"), column));
         }
         let oct_slice: String = self.chars[octave_start..self.pos].iter().collect();
-        let octave: i64 = oct_slice
-            .parse()
-            .map_err(|_| self.err(format!("missing octave at column {column}"), column))?;
-        let midi = (octave + OCTAVE_OFFSET) * 12 + pitch_class;
-        if !(0..=127).contains(&midi) {
+        if oct_slice == "-" {
+            return Err(self.err(format!("missing octave at column {column}"), column));
+        }
+        // A failed parse here is an octave beyond i64, which is out of MIDI range too.
+        let midi = oct_slice
+            .parse::<i64>()
+            .ok()
+            .and_then(|octave| octave.checked_add(OCTAVE_OFFSET))
+            .and_then(|shifted| shifted.checked_mul(12))
+            .and_then(|base| base.checked_add(pitch_class))
+            .filter(|midi| (0..=127).contains(midi));
+        let Some(midi) = midi else {
             let token: String = self.chars[start..self.pos].iter().collect();
             return Err(self.err(
                 format!("pitch out of MIDI range: {}", pystr::repr_str(&token)),
                 column,
             ));
-        }
+        };
         Ok(midi)
     }
 
@@ -1126,6 +1152,25 @@ fn compile_node(
 mod tests {
     use super::*;
     use crate::output;
+
+    #[test]
+    fn extreme_patterns_fail_with_syntax_errors() {
+        let nested = format!("{}c3{}", "[".repeat(5000), "]".repeat(5000));
+        let message = |pattern: &str| parse_pattern(pattern).unwrap_err().message;
+        assert_eq!(
+            message(&nested),
+            "pattern nesting is deeper than 100 levels"
+        );
+        assert_eq!(
+            message("c3*100000000000"),
+            "repeat count must be <= 65536, got 100000000000"
+        );
+        assert_eq!(
+            message("c9223372036854775806"),
+            "pitch out of MIDI range: 'c9223372036854775806'"
+        );
+        assert_eq!(message("c-"), "missing octave at column 1");
+    }
 
     #[test]
     fn compile_plan_is_idempotent_when_session_matches() {
