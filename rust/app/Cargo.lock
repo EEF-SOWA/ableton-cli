@@ -6,6 +6,7 @@ version = 4
 name = "ableton-cli"
 version = "0.1.0"
 dependencies = [
+ "audio-analysis-rs",
  "clap",
  "flate2",
  "quick-xml",
@@ -68,6 +69,14 @@ dependencies = [
  "anstyle",
  "once_cell_polyfill",
  "windows-sys",
+]
+
+[[package]]
+name = "audio-analysis-rs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

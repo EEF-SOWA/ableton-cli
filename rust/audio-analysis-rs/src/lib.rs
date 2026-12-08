@@ -5,16 +5,19 @@
 // Without the module (a front door links the crate as a plain library) nothing calls these.
 #![cfg_attr(not(feature = "python-module"), allow(dead_code, unused_imports))]
 
+#[cfg(feature = "python-module")]
 use pyo3::prelude::*;
 
 pub mod js;
 pub mod port;
+#[cfg(feature = "python-module")]
 pub mod pyconv;
 pub mod pynum;
 
 #[allow(unused_imports)]
 use pynum::Num;
 
+#[cfg(feature = "python-module")]
 fn error(message: String) -> PyErr {
     use pyo3::exceptions as e;
     const ORIGINAL_PACKAGES: &[&str] = &["ableton_cli"];
@@ -81,6 +84,7 @@ fn error(message: String) -> PyErr {
     }
 }
 
+#[cfg(feature = "python-module")]
 fn onset_candidates_inner(
     frames: Bound<'_, PyAny>,
     channels: i64,
@@ -109,6 +113,7 @@ fn onset_candidates_inner(
     Ok(out)
 }
 
+#[cfg(feature = "python-module")]
 /// `onset_candidates`.
 #[pyfunction]
 #[pyo3(name = "onset_candidates", signature = (frames, channels, sample_width, sample_rate, bpm, window_ms, hop_ms, smooth_hops, local_window_ms, threshold_scale))]
