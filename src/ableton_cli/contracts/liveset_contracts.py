@@ -76,6 +76,7 @@ LIVESET_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
                 "track_name": _NULLABLE_STRING,
                 "scene": _NULLABLE_INTEGER,
                 "start": _NULLABLE_NUMBER,
+                "clamp_markers": _BOOLEAN,
             }
         ),
         "result": _object(

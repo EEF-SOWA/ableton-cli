@@ -9,8 +9,10 @@ rewritten from the new WAV header so Live does not keep the old file's metadata.
 
 from __future__ import annotations
 
+import math
 import struct
 import xml.etree.ElementTree as ET
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +95,47 @@ def _wav_frames_and_rate(path: Path) -> tuple[int, int]:
     raise not_wav
 
 
+def _clamp_markers(clip: ET.Element, duration: float) -> None:
+    error = _invalid(
+        "Cannot clamp clip markers with missing or invalid timing data",
+        "Check the clip's warp and loop markers in Live, or omit --clamp-markers.",
+    )
+    try:
+        points = [
+            (float(marker.attrib["SecTime"]), float(marker.attrib["BeatTime"]))
+            for marker in clip.findall("WarpMarkers/WarpMarker")
+        ]
+        if (
+            len(points) < 2
+            or any(not math.isfinite(value) for point in points for value in point)
+            or any(s2 <= s1 or b2 <= b1 for (s1, b1), (s2, b2) in pairwise(points))
+        ):
+            raise error
+        for segment in pairwise(points):
+            if duration <= segment[1][0]:
+                break
+        (s1, b1), (s2, b2) = segment
+        end_beat = b1 + (duration - s1) * (b2 - b1) / (s2 - s1)
+        loop_limit = duration
+        warped = clip.find("IsWarped")
+        if warped is not None and warped.get("Value") == "true":
+            loop_limit = end_beat
+        for end, start, limit in (
+            ("LoopEnd", "LoopStart", loop_limit),
+            ("HiddenLoopEnd", "HiddenLoopStart", loop_limit),
+            ("OutMarker", None, end_beat),
+        ):
+            marker = clip.find(f"Loop/{end}")
+            if marker is None or float(marker.attrib["Value"]) <= limit:
+                continue
+            start_marker = clip.find(f"Loop/{start}") if start else None
+            if start_marker is not None and float(start_marker.attrib["Value"]) >= limit:
+                raise error
+            marker.set("Value", str(limit))
+    except (ValueError, KeyError) as exc:
+        raise error from exc
+
+
 def replace_clip_audio(
     document: LiveSetDocument,
     scope: AutomationScope,
@@ -101,6 +144,7 @@ def replace_clip_audio(
     start: float | None,
     audio_path: Path,
     output_path: Path,
+    clamp_markers: bool = False,
 ) -> dict[str, Any]:
     """Swap an AudioClip's FileRef to ``audio_path`` while preserving warp, gain, and envelopes."""
     resolved_audio = audio_path.expanduser().resolve()
@@ -121,6 +165,9 @@ def replace_clip_audio(
     sample_ref = require(document, clip, "SampleRef", where="AudioClip")
     file_ref = require(document, sample_ref, "FileRef", where="SampleRef")
     frames, sample_rate = _wav_frames_and_rate(resolved_audio)
+
+    if clamp_markers:
+        _clamp_markers(clip, frames / sample_rate)
 
     prev_path_el = file_ref.find("Path")
     prev_rel_el = file_ref.find("RelativePath")

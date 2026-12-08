@@ -44124,14 +44124,16 @@
         " Replace an audio clip's source file offline, preserving warp markers, gain, and envelopes.",
         "",
         "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-        "\u2502 *  --path               PATH                  Live Set (.als) path [required]                    \u2502",
-        "\u2502 *  --out                PATH                  New Live Set (.als) path to write [required]       \u2502",
-        "\u2502 *  --audio-path         PATH                  Replacement audio file path [required]             \u2502",
-        "\u2502    --track-index        INTEGER RANGE [x>=0]  Regular audio track index                          \u2502",
-        "\u2502    --track-name         TEXT                  Track name                                         \u2502",
-        "\u2502    --scene              INTEGER RANGE [x>=0]  Session clip scene index                           \u2502",
-        "\u2502    --start              FLOAT RANGE [x>=0]    Arrangement clip start in beats                    \u2502",
-        "\u2502    --help                                     Show this message and exit.                        \u2502",
+        "\u2502 *  --path                 PATH                  Live Set (.als) path [required]                  \u2502",
+        "\u2502 *  --out                  PATH                  New Live Set (.als) path to write [required]     \u2502",
+        "\u2502 *  --audio-path           PATH                  Replacement audio file path [required]           \u2502",
+        "\u2502    --track-index          INTEGER RANGE [x>=0]  Regular audio track index                        \u2502",
+        "\u2502    --track-name           TEXT                  Track name                                       \u2502",
+        "\u2502    --scene                INTEGER RANGE [x>=0]  Session clip scene index                         \u2502",
+        "\u2502    --start                FLOAT RANGE [x>=0]    Arrangement clip start in beats                  \u2502",
+        "\u2502    --clamp-markers                              Cap clip end and loop end markers at the new WAV \u2502",
+        "\u2502                                                 length                                           \u2502",
+        "\u2502    --help                                       Show this message and exit.                      \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
       "hidden": false,
@@ -44321,6 +44323,32 @@
             "class": "FloatRange",
             "min": 0,
             "name": "float range"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Cap clip end and loop end markers at the new WAV length",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "clamp_markers",
+          "nargs": 1,
+          "opts": [
+            "--clamp-markers"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
           }
         }
       ],

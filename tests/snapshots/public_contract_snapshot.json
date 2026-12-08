@@ -21351,6 +21351,9 @@
           "audio_path": {
             "type": "string"
           },
+          "clamp_markers": {
+            "type": "boolean"
+          },
           "out": {
             "type": "string"
           },
@@ -21389,7 +21392,8 @@
           "track_index",
           "track_name",
           "scene",
-          "start"
+          "start",
+          "clamp_markers"
         ],
         "type": "object"
       },

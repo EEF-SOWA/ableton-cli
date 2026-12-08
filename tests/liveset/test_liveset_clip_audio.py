@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 import wave
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,45 @@ def test_replace_audio_session_clip_preserves_warp_markers_and_sets_relative_pat
     assert clip.find("SampleRef/DefaultSampleRate").get("Value") == "44100"
     assert clip.find("SampleRef/LastModDate").get("Value") == str(int(new_wav.stat().st_mtime))
     # Warp markers stay intact.
+    assert len(clip.findall("WarpMarkers/WarpMarker")) == 2
+
+
+@pytest.mark.parametrize(("warped", "expected_end"), [("true", 0.2), ("false", 0.1)])
+def test_replace_audio_clamps_end_markers(runner, cli_app, tmp_path, warped, expected_end):
+    src = _audio_set(tmp_path)
+    root = read_live_set_xml(src)
+    clip = root.find(".//AudioClip")
+    ET.SubElement(clip, "IsWarped", Value=warped)
+    loop = ET.SubElement(clip, "Loop")
+    ET.SubElement(loop, "LoopStart", Value="0")
+    ET.SubElement(loop, "LoopEnd", Value="2")
+    ET.SubElement(loop, "OutMarker", Value="4")
+    write_live_set(src, root)
+    audio = _write_wav(tmp_path / "short.wav")
+    out = tmp_path / "replaced.als"
+    result = runner.invoke(
+        cli_app,
+        [
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(audio),
+            "--clamp-markers",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    clip = read_live_set_xml(out).find(".//AudioClip")
+    assert float(clip.find("Loop/LoopEnd").attrib["Value"]) == pytest.approx(expected_end)
+    assert float(clip.find("Loop/OutMarker").attrib["Value"]) == pytest.approx(0.2)
     assert len(clip.findall("WarpMarkers/WarpMarker")) == 2
 
 

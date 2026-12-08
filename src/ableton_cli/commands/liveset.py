@@ -306,6 +306,12 @@ def set_clip_replace_audio(
     start: Annotated[
         float | None, typer.Option("--start", min=0, help="Arrangement clip start in beats")
     ] = None,
+    clamp_markers: Annotated[
+        bool,
+        typer.Option(
+            "--clamp-markers", help="Cap clip end and loop end markers at the new WAV length"
+        ),
+    ] = False,
 ) -> None:
     """Replace an audio clip's source file offline, preserving warp markers, gain, and envelopes."""
     command = "set clip replace-audio"
@@ -332,6 +338,7 @@ def set_clip_replace_audio(
             start=start,
             audio_path=audio_path,
             output_path=out,
+            clamp_markers=clamp_markers,
         )
         save_live_set(document, out)
         return {"path": str(path), "out": str(out), **summary}
@@ -347,6 +354,7 @@ def set_clip_replace_audio(
             "track_name": track_name,
             "scene": scene,
             "start": start,
+            "clamp_markers": clamp_markers,
         },
         action=_run,
     )
