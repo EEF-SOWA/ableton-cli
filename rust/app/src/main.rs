@@ -1,5 +1,6 @@
 mod arrangement_cmds;
 mod assets;
+mod audio_engine;
 mod batch_cmds;
 mod browser_cmds;
 mod capabilities;
@@ -30,6 +31,8 @@ mod platform_paths;
 mod plugins;
 mod pystr;
 mod refs;
+mod remix;
+mod remix_cmds;
 mod remote;
 mod return_tracks_cmds;
 mod runtime;

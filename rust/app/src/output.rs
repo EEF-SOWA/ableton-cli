@@ -88,7 +88,7 @@ pub fn dumps(value: &Value) -> String {
 }
 
 /// `json.dumps(value, ensure_ascii=False, indent=2)`.
-fn dumps_indented(value: &Value) -> String {
+pub(crate) fn dumps_indented(value: &Value) -> String {
     serialize_with(value, PrettyFormatter::with_indent(b"  "))
 }
 

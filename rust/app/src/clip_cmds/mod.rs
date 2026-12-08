@@ -56,6 +56,7 @@ pub enum Clip {
         clip: i64,
         scenes: String,
     },
+    CutToDrumRack(crate::audio_engine::cut_to_drum_rack::CutToDrumRackCmd),
     ActiveGet {
         track: i64,
         clip: i64,
@@ -354,6 +355,9 @@ pub fn parse(args: &[String]) -> Option<Clip> {
         "duplicate" => parse_duplicate(tail),
         "duplicate-many" => parse_duplicate_many(tail),
         "place-pattern" => parse_place_pattern(tail),
+        "cut-to-drum-rack" => {
+            crate::audio_engine::cmds::parse_cut_to_drum_rack(tail).map(Clip::CutToDrumRack)
+        }
         "active" => match tail.split_first()? {
             (sub, rest) if sub == "get" => {
                 let (track, clip) = parse_track_clip_pos(rest)?;
@@ -877,6 +881,9 @@ pub fn execute(command: &Clip, runtime: &Runtime) -> Option<ExitCode> {
                 )?)
             },
         ),
+        Clip::CutToDrumRack(cmd) => {
+            crate::audio_engine::cmds::execute_cut_to_drum_rack(cmd, runtime)
+        }
         Clip::ActiveGet { track, clip } => {
             run_track_clip(runtime, "clip active get", "clip_active_get", *track, *clip)
         }
@@ -1108,17 +1115,23 @@ mod tests {
                 value
             }) if value == 0.6
         ));
+        assert!(matches!(
+            parse(&words(
+                "cut-to-drum-rack --source-track 1 --source-clip 0 --slice-count 8"
+            )),
+            Some(Clip::CutToDrumRack(_))
+        ));
     }
 
     #[test]
-    fn parse_defers_cut_chords_melody_and_usage_errors() {
+    fn parse_defers_chords_melody_and_usage_errors() {
         for line in [
             "",
             "create --help",
             "create -1 0",
             "duplicate-many 0 0",
             "place-pattern 0 --clip 0",
-            "cut-to-drum-rack --source-track 1 --source-clip 0 --slice-count 8",
+            "cut-to-drum-rack --help",
             "chords set 0 0 --progression I|V",
             "melody set 0 0 --text c3:4",
             "notes add 0 0 --pattern c3",
