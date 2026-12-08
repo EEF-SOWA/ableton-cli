@@ -105,6 +105,7 @@ pub enum Clip {
     Props(props::PropsCmd),
     Notes(notes::NotesCmd),
     Envelope(envelope::EnvelopeCmd),
+    Theory(crate::clip_theory::cmds::ClipTheoryCmd),
 }
 
 pub(crate) fn split_flag(token: &str) -> (&str, Option<&str>) {
@@ -442,6 +443,18 @@ pub fn parse(args: &[String]) -> Option<Clip> {
         },
         "notes" => notes::parse(tail).map(Clip::Notes),
         "envelope" => envelope::parse(tail).map(Clip::Envelope),
+        "chords" => match tail.split_first()? {
+            (sub, rest) if sub == "set" => {
+                crate::clip_theory::cmds::parse_chords_set(rest).map(Clip::Theory)
+            }
+            _ => None,
+        },
+        "melody" => match tail.split_first()? {
+            (sub, rest) if sub == "set" => {
+                crate::clip_theory::cmds::parse_melody_set(rest).map(Clip::Theory)
+            }
+            _ => None,
+        },
         _ => props::parse(args).map(Clip::Props),
     }
 }
@@ -1018,6 +1031,7 @@ pub fn execute(command: &Clip, runtime: &Runtime) -> Option<ExitCode> {
         Clip::Props(cmd) => props::execute(cmd, runtime),
         Clip::Notes(cmd) => notes::execute(cmd, runtime),
         Clip::Envelope(cmd) => envelope::execute(cmd, runtime),
+        Clip::Theory(cmd) => crate::clip_theory::cmds::execute_clip_theory(cmd, runtime),
     }
 }
 
@@ -1124,7 +1138,41 @@ mod tests {
     }
 
     #[test]
-    fn parse_defers_chords_melody_and_usage_errors() {
+    fn parse_covers_chords_melody_and_defers_usage_errors() {
+        assert!(matches!(
+            parse(&words("chords set 0 0 --progression I|V")),
+            Some(Clip::Theory(_))
+        ));
+        assert!(matches!(
+            parse(&words("melody set 0 0 --text c3:4")),
+            Some(Clip::Theory(_))
+        ));
+        assert!(matches!(
+            parse(&words("notes add 0 0 --pattern c3")),
+            Some(Clip::Notes(_))
+        ));
+        assert!(matches!(
+            parse(&words("notes import-midi 0 0 --file a.mid")),
+            Some(Clip::Notes(_))
+        ));
+        assert!(matches!(
+            parse(&words("notes export-midi 0 0 --out a.mid")),
+            Some(Clip::Notes(_))
+        ));
+        assert!(matches!(
+            parse(&words("notes groove extract 0 0")),
+            Some(Clip::Notes(_))
+        ));
+        assert!(matches!(
+            parse(&words("notes analyze 0 0")),
+            Some(Clip::Notes(_))
+        ));
+        assert!(matches!(
+            parse(&words(
+                "notes transpose-in-scale 0 0 --root C --scale major --degrees 1"
+            )),
+            Some(Clip::Notes(_))
+        ));
         for line in [
             "",
             "create --help",
@@ -1132,14 +1180,8 @@ mod tests {
             "duplicate-many 0 0",
             "place-pattern 0 --clip 0",
             "cut-to-drum-rack --help",
-            "chords set 0 0 --progression I|V",
-            "melody set 0 0 --text c3:4",
-            "notes add 0 0 --pattern c3",
-            "notes import-midi 0 0 --file a.mid",
-            "notes export-midi 0 0 --out a.mid",
-            "notes groove extract 0 0",
-            "notes analyze 0 0",
-            "notes transpose-in-scale 0 0 --root C --scale major --degrees 1",
+            "chords set --help",
+            "melody set 0 0 --unknown x",
         ] {
             assert!(parse(&words(line)).is_none(), "{line}");
         }

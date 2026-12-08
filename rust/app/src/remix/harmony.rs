@@ -675,12 +675,51 @@ pub fn voice_lead(previous: &[i64], candidate: &[i64]) -> Vec<i64> {
         .unwrap()
 }
 
-pub fn progression_notes(
+fn clean_rhythm(rhythm: &str) -> Result<String, HarmonyFailure> {
+    let cleaned: String = pystr::strip(rhythm)
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return Err(HarmonyFailure::Error(
+            "rhythm must not be empty".to_string(),
+        ));
+    }
+    if let Some(invalid) = cleaned
+        .chars()
+        .find(|ch| !matches!(ch, 'x' | 'X' | '~' | '.'))
+    {
+        return Err(HarmonyFailure::Error(format!(
+            "unsupported rhythm symbol {}; use x, ~, or .",
+            pystr::repr_str(&invalid.to_string())
+        )));
+    }
+    Ok(cleaned)
+}
+
+fn parse_rhythm_slots(rhythm: Option<&str>) -> Result<Vec<bool>, HarmonyFailure> {
+    let Some(raw) = rhythm else {
+        return Ok(vec![true]);
+    };
+    let slots: Vec<bool> = clean_rhythm(raw)?
+        .chars()
+        .map(|ch| matches!(ch, 'x' | 'X'))
+        .collect();
+    if !slots.iter().any(|&hit| hit) {
+        return Err(HarmonyFailure::Error(
+            "rhythm must contain at least one hit (x)".to_string(),
+        ));
+    }
+    Ok(slots)
+}
+
+pub fn progression_notes_with_rhythm(
     chords: &[Chord],
     beats_per_chord: f64,
     base_pitch: i64,
     voicing: &str,
     voice_leading: bool,
+    rhythm: Option<&str>,
 ) -> Result<Vec<Note>, HarmonyFailure> {
     let velocity: i64 = 90;
     let gate: f64 = 0.98;
@@ -695,8 +734,9 @@ pub fn progression_notes(
             "velocity {velocity} is outside [{NOTE_VELOCITY_MIN}, {NOTE_VELOCITY_MAX}]"
         )));
     }
+    let slots = parse_rhythm_slots(rhythm)?;
+    let slot_beats = beats_per_chord / (slots.len() as f64);
 
-    let slot_beats = beats_per_chord;
     let mut notes = Vec::new();
     let mut previous: Vec<i64> = Vec::new();
     for (index, chord) in chords.iter().enumerate() {
@@ -706,17 +746,40 @@ pub fn progression_notes(
         }
         previous = pitches.clone();
         let chord_start = start_time + (index as f64) * beats_per_chord;
-        for pitch in pitches {
-            let mut note = Map::new();
-            note.insert("pitch".to_string(), json!(pitch));
-            note.insert("start_time".to_string(), json!(round6(chord_start)));
-            note.insert("duration".to_string(), json!(round6(slot_beats * gate)));
-            note.insert("velocity".to_string(), json!(velocity));
-            note.insert("mute".to_string(), json!(false));
-            notes.push(note);
+        for (slot_idx, &hit) in slots.iter().enumerate() {
+            if !hit {
+                continue;
+            }
+            let hit_start = chord_start + (slot_idx as f64) * slot_beats;
+            for &pitch in &pitches {
+                let mut note = Map::new();
+                note.insert("pitch".to_string(), json!(pitch));
+                note.insert("start_time".to_string(), json!(round6(hit_start)));
+                note.insert("duration".to_string(), json!(round6(slot_beats * gate)));
+                note.insert("velocity".to_string(), json!(velocity));
+                note.insert("mute".to_string(), json!(false));
+                notes.push(note);
+            }
         }
     }
     Ok(notes)
+}
+
+pub fn progression_notes(
+    chords: &[Chord],
+    beats_per_chord: f64,
+    base_pitch: i64,
+    voicing: &str,
+    voice_leading: bool,
+) -> Result<Vec<Note>, HarmonyFailure> {
+    progression_notes_with_rhythm(
+        chords,
+        beats_per_chord,
+        base_pitch,
+        voicing,
+        voice_leading,
+        None,
+    )
 }
 
 #[cfg(test)]

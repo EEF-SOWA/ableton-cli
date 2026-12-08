@@ -1,6 +1,5 @@
-//! The `session` command group (`info`, `snapshot`, `stop-all-clips`, `diff`), as in
-//! `commands/session.py` and `session_diff.py`. Multi-step `capture*`, `watch`, and `events`
-//! stay with the original per ADR-009.
+//! The `session` command group (`info`, `snapshot`, `stop-all-clips`, `diff`), plus
+//! `session_live` (`capture`, `capture-tracks`, `capture-direct`, `capture-mix`, `watch`, `events`).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -18,6 +17,7 @@ pub enum Session {
     Snapshot,
     StopAllClips,
     Diff { from_path: String, to_path: String },
+    Live(crate::session_live::cmds::SessionLiveCmd),
 }
 
 pub fn parse(args: &[String]) -> Option<Session> {
@@ -36,7 +36,7 @@ pub fn parse(args: &[String]) -> Option<Session> {
                 to_path: to_path.clone(),
             })
         }
-        _ => None,
+        _ => crate::session_live::cmds::parse(args).map(Session::Live),
     }
 }
 
@@ -226,6 +226,7 @@ pub fn execute(command: &Session, runtime: &Runtime) -> Option<ExitCode> {
                 executed(out)
             },
         ),
+        Session::Live(cmd) => crate::session_live::cmds::execute(cmd, runtime),
     }
 }
 
@@ -238,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_covers_rpc_and_diff_and_declines_streaming_or_capture() {
+    fn parse_covers_rpc_diff_and_live_and_declines_invalid_usage() {
         assert!(matches!(parse(&words("info")), Some(Session::Info)));
         assert!(matches!(parse(&words("snapshot")), Some(Session::Snapshot)));
         assert!(matches!(
@@ -249,13 +250,15 @@ mod tests {
             parse(&words("diff --from ./a.json --to=./b.json")),
             Some(Session::Diff { from_path, to_path }) if from_path == "./a.json" && to_path == "./b.json"
         ));
+        assert!(matches!(parse(&words("watch")), Some(Session::Live(_))));
+        assert!(matches!(parse(&words("events")), Some(Session::Live(_))));
         for line in [
             "",
             "diff --from a.json",
             "diff extra --from a.json --to b.json",
             "capture --track-index 0 --slot 0 --bars 8",
-            "watch",
-            "events",
+            "watch --unknown",
+            "events --help",
         ] {
             assert!(parse(&words(line)).is_none(), "{line}");
         }

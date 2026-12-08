@@ -1,14 +1,17 @@
-//! The `song` command group, as in `commands/song.py`. `song build` (spec file compiler) and
-//! `song undo-step` (Python omits `method_kwargs`, raising `TypeError` -> exit 99 in
-//! `example-253/254-song`) stay with the original.
+//! The `song` command group, as in `commands/song.py`. `song undo-step` (Python omits
+//! `method_kwargs`, raising `TypeError` -> exit 99 in `example-253/254-song`) stays with the
+//! original.
 
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
+use crate::commands::Executed;
 use crate::errors::AppError;
+use crate::pystr;
 use crate::remote::{call, executed, is_plain_text, parse_int_arg, parse_value_options, py_strip};
 use crate::runtime::{Runtime, execute_command};
+use crate::song_build;
 
 const ROOT_HINT: &str = "Use a pitch class 0..11 (0 = C) or a note name such as C, F#, Bb.";
 
@@ -26,6 +29,36 @@ pub enum Song {
         name: Option<String>,
         mode: Option<bool>,
     },
+    Build {
+        spec: String,
+        plan: bool,
+    },
+}
+
+fn parse_build(args: &[String]) -> Option<Song> {
+    let mut spec: Option<String> = None;
+    let mut plan = false;
+    let mut after_double_dash = false;
+    for token in args {
+        if after_double_dash {
+            if spec.is_some() {
+                return None;
+            }
+            spec = Some(token.clone());
+        } else if token == "--" {
+            after_double_dash = true;
+        } else if token == "--plan" {
+            if plan {
+                return None;
+            }
+            plan = true;
+        } else if token.starts_with('-') || spec.is_some() {
+            return None;
+        } else {
+            spec = Some(token.clone());
+        }
+    }
+    Some(Song::Build { spec: spec?, plan })
 }
 
 /// The `--path` option; a leading `-` would make click read the value as an option.
@@ -85,6 +118,7 @@ pub fn parse(args: &[String]) -> Option<Song> {
         ["export", "audio", ..] => path_arg(&args[2..]).map(Song::ExportAudio),
         ["scale", "get"] => Some(Song::ScaleGet),
         ["scale", "set", ..] => parse_scale_set(&args[2..]),
+        ["build", ..] => parse_build(&args[1..]),
         _ => None,
     }
 }
@@ -101,6 +135,7 @@ impl Song {
             Self::ExportAudio(_) => "song export audio",
             Self::ScaleGet => "song scale get",
             Self::ScaleSet { .. } => "song scale set",
+            Self::Build { .. } => "song build",
         }
     }
 
@@ -109,6 +144,9 @@ impl Song {
             Self::Save(path) | Self::ExportAudio(path) => json!({ "path": path }),
             Self::ScaleSet { root, name, mode } => {
                 json!({ "root": root, "name": name, "mode": mode })
+            }
+            Self::Build { spec, plan } => {
+                json!({ "spec": pystr::path_str(spec), "plan": plan })
             }
             _ => json!({}),
         }
@@ -165,6 +203,44 @@ fn parse_root_note(root: &str) -> Result<i64, AppError> {
 
 pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
     execute_command(runtime, command.name(), command.args(), || {
+        if let Song::Build { spec, plan } = command {
+            let loaded = song_build::load_song_spec(spec)?;
+            let mut client = runtime.client()?;
+            let song_info = call(&mut client, "song_info", json!({}))?;
+            let tracks_payload = call(&mut client, "tracks_list", json!({}))?;
+            let scenes_payload = call(&mut client, "scenes_list", json!({}))?;
+            let built = song_build::compile_song_build_plan(
+                &loaded,
+                &song_info,
+                &tracks_payload,
+                &scenes_payload,
+            )?;
+            let in_sync = built
+                .get("in_sync")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mut out = Map::new();
+            out.insert("spec".to_string(), Value::String(pystr::path_str(spec)));
+            if *plan || in_sync {
+                out.insert("applied".to_string(), Value::Bool(false));
+                for (k, v) in built {
+                    out.insert(k, v);
+                }
+            } else {
+                out.insert("applied".to_string(), Value::Bool(true));
+                let steps = built.get("steps").cloned().unwrap_or_else(|| json!([]));
+                for (k, v) in built {
+                    out.insert(k, v);
+                }
+                let batch = call(&mut client, "execute_batch", json!({ "steps": steps }))?;
+                out.insert("batch".to_string(), Value::Object(batch));
+            }
+            return Ok(Executed {
+                result: out,
+                human: None,
+            });
+        }
+
         let mut client = runtime.client()?;
         let client = &mut client;
         let result = match command {
@@ -208,6 +284,7 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
                     json!({ "root_note": root_note, "scale_name": scale_name, "scale_mode": mode }),
                 )?
             }
+            Song::Build { .. } => unreachable!("handled above"),
         };
         executed(result)
     })
@@ -235,9 +312,30 @@ mod tests {
             parse(&words("scale set --no-mode --root -3 --name=Minor")),
             Some(Song::ScaleSet { root: Some(r), name: Some(n), mode: Some(false) }) if r == "-3" && n == "Minor"
         ));
+        assert!(matches!(
+            parse(&words("build ./song.toml --plan")),
+            Some(Song::Build { spec, plan: true }) if spec == "./song.toml"
+        ));
+        assert!(matches!(
+            parse(&words("build --plan spec.json")),
+            Some(Song::Build { spec, plan: true }) if spec == "spec.json"
+        ));
+        assert!(matches!(
+            parse(&words("build spec.json")),
+            Some(Song::Build { spec, plan: false }) if spec == "spec.json"
+        ));
+        assert!(matches!(
+            parse(&words("build -- -spec.json")),
+            Some(Song::Build { spec, plan: false }) if spec == "-spec.json"
+        ));
         for line in [
             "",
-            "build spec.json",
+            "build",
+            "build --help",
+            "build spec.json --help",
+            "build spec.json extra",
+            "build --plan --plan spec.json",
+            "build -spec.json",
             "info now",
             "undo-step begin",
             "undo-step end",

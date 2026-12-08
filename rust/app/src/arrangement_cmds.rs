@@ -45,6 +45,10 @@ pub enum Arrangement {
         audio_path: Option<String>,
         notes_json: Option<String>,
         notes_file: Option<String>,
+        pattern: Option<String>,
+        pattern_length: f64,
+        velocity: i64,
+        gate: f64,
     },
     ClipDelete {
         track: i64,
@@ -266,6 +270,7 @@ fn parse_clip_create(rest: &[String]) -> Option<Arrangement> {
             "--audio-path",
             "--notes-json",
             "--notes-file",
+            "--pattern",
             "--pattern-length",
             "--velocity",
             "--gate",
@@ -279,15 +284,18 @@ fn parse_clip_create(rest: &[String]) -> Option<Arrangement> {
     let track = track_arg.as_int()?;
     let start = parse_signed_float_arg(scanned.value("--start")?)?;
     let length = parse_signed_float_arg(scanned.value("--length")?)?;
-    if let Some(pl) = scanned.value("--pattern-length") {
-        parse_signed_float_arg(pl)?;
-    }
-    if let Some(vel) = scanned.value("--velocity") {
-        parse_int_arg(vel, true)?;
-    }
-    if let Some(g) = scanned.value("--gate") {
-        parse_signed_float_arg(g)?;
-    }
+    let pattern_length = match scanned.value("--pattern-length") {
+        Some(pl) => parse_signed_float_arg(pl)?,
+        None => 4.0,
+    };
+    let velocity = match scanned.value("--velocity") {
+        Some(vel) => parse_int_arg(vel, true)?,
+        None => 100,
+    };
+    let gate = match scanned.value("--gate") {
+        Some(g) => parse_signed_float_arg(g)?,
+        None => 1.0,
+    };
     Some(Arrangement::ClipCreate {
         track,
         start,
@@ -295,6 +303,10 @@ fn parse_clip_create(rest: &[String]) -> Option<Arrangement> {
         audio_path: scanned.value("--audio-path").map(str::to_string),
         notes_json: scanned.value("--notes-json").map(str::to_string),
         notes_file: scanned.value("--notes-file").map(str::to_string),
+        pattern: scanned.value("--pattern").map(str::to_string),
+        pattern_length,
+        velocity,
+        gate,
     })
 }
 
@@ -632,12 +644,14 @@ impl Arrangement {
                 audio_path,
                 notes_json,
                 notes_file,
+                pattern,
+                ..
             } => json!({
                 "track": track,
                 "start_time": start,
                 "length": length,
                 "audio_path": audio_path,
-                "notes": notes_json.is_some() || notes_file.is_some(),
+                "notes": notes_json.is_some() || notes_file.is_some() || pattern.is_some(),
             }),
             Self::ClipDelete {
                 track,
@@ -948,6 +962,10 @@ fn build_wire_call(command: &Arrangement) -> Result<(&'static str, Value), Stop>
             audio_path,
             notes_json,
             notes_file,
+            pattern,
+            pattern_length,
+            velocity,
+            gate,
         } => {
             let valid_track = require_track_index(*track)?;
             let valid_start = require_non_negative_float(
@@ -971,9 +989,18 @@ fn build_wire_call(command: &Arrangement) -> Result<(&'static str, Value), Stop>
             require_mutually_exclusive_note_sources(
                 notes_json.as_deref(),
                 notes_file.as_deref(),
-                None,
+                pattern.as_deref(),
             )?;
-            let notes = if notes_json.is_some() || notes_file.is_some() {
+            let notes = if let Some(pat) = pattern.as_deref() {
+                Some(crate::clip_theory::pattern::parse_pattern_notes(
+                    pat,
+                    *pattern_length,
+                    *velocity,
+                    *gate,
+                    1,
+                    None,
+                )?)
+            } else if notes_json.is_some() || notes_file.is_some() {
                 Some(parse_notes_input(
                     notes_json.as_deref(),
                     notes_file.as_deref(),
@@ -1448,10 +1475,17 @@ mod tests {
 
     #[test]
     fn parse_declines_pattern_help_and_usage_errors() {
+        assert!(matches!(
+            parse(&words("clip create 0 --start 0 --length 4 --pattern c3")),
+            Some(Arrangement::ClipCreate {
+                track: 0,
+                pattern: Some(_),
+                ..
+            })
+        ));
         for line in [
             "",
             "--help",
-            "clip create 0 --start 0 --length 4 --pattern c3",
             "clip create 0 --start 0 --length 4 --help",
             "clip props get -1 0",
             "from-session --scenes",

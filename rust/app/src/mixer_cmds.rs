@@ -1,10 +1,11 @@
-//! The `mixer` command group, as in `commands/mixer.py` (`mixer audit` stays with the original:
-//! its `mix_audit` analysis is not ported).
+//! The `mixer` command group, as in `commands/mixer.py`.
 
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
+use crate::commands::Executed;
+use crate::mix_audit::{self, DEFAULT_TOLERANCE, UNITY_VOLUME};
 use crate::pystr;
 use crate::remote::{call, executed, parse_float_arg, parse_signed_float_arg};
 use crate::runtime::{Runtime, execute_command};
@@ -16,11 +17,56 @@ pub enum Mixer {
     CueVolumeSet(f64),
     CueRoutingGet,
     CueRoutingSet(String),
+    Audit { unity_volume: f64, tolerance: f64 },
+}
+
+fn split_option(token: &str) -> (&str, Option<&str>) {
+    match token.split_once('=') {
+        Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+        _ => (token, None),
+    }
+}
+
+fn parse_audit(args: &[String]) -> Option<Mixer> {
+    let mut unity_volume = None;
+    let mut tolerance = None;
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        let (name, inline) = split_option(token);
+        match name {
+            "--unity-volume" => {
+                if unity_volume.is_some() {
+                    return None;
+                }
+                let raw = match inline {
+                    Some(v) => v,
+                    None => tokens.next()?.as_str(),
+                };
+                unity_volume = Some(parse_signed_float_arg(raw)?);
+            }
+            "--tolerance" => {
+                if tolerance.is_some() {
+                    return None;
+                }
+                let raw = match inline {
+                    Some(v) => v,
+                    None => tokens.next()?.as_str(),
+                };
+                tolerance = Some(parse_signed_float_arg(raw)?);
+            }
+            _ => return None,
+        }
+    }
+    Some(Mixer::Audit {
+        unity_volume: unity_volume.unwrap_or(UNITY_VOLUME),
+        tolerance: tolerance.unwrap_or(DEFAULT_TOLERANCE),
+    })
 }
 
 pub fn parse(args: &[String]) -> Option<Mixer> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
+        ["audit", ..] => parse_audit(&args[1..]),
         ["crossfader", "get"] => Some(Mixer::CrossfaderGet),
         ["crossfader", "set", value] => parse_float_arg(value).map(Mixer::CrossfaderSet),
         ["crossfader", "set", "--", value] => {
@@ -50,6 +96,7 @@ impl Mixer {
             Self::CueVolumeSet(_) => "mixer cue-volume set",
             Self::CueRoutingGet => "mixer cue-routing get",
             Self::CueRoutingSet(_) => "mixer cue-routing set",
+            Self::Audit { .. } => "mixer audit",
         }
     }
 
@@ -61,6 +108,7 @@ impl Mixer {
             Self::CueVolumeSet(_) => "mixer_cue_volume_set",
             Self::CueRoutingGet => "mixer_cue_routing_get",
             Self::CueRoutingSet(_) => "mixer_cue_routing_set",
+            Self::Audit { .. } => "mixer_audit",
         }
     }
 
@@ -68,15 +116,35 @@ impl Mixer {
         match self {
             Self::CrossfaderSet(value) | Self::CueVolumeSet(value) => json!({ "value": value }),
             Self::CueRoutingSet(routing) => json!({ "routing": routing }),
+            Self::Audit {
+                unity_volume,
+                tolerance,
+            } => json!({ "unity_volume": unity_volume, "tolerance": tolerance }),
             _ => json!({}),
         }
     }
 }
 
 pub fn execute(command: &Mixer, runtime: &Runtime) -> Option<ExitCode> {
-    execute_command(runtime, command.name(), command.args(), || {
-        let mut client = runtime.client()?;
-        executed(call(&mut client, command.remote(), command.args())?)
+    execute_command(runtime, command.name(), command.args(), || match command {
+        Mixer::Audit {
+            unity_volume,
+            tolerance,
+        } => {
+            mix_audit::validate_reference(*unity_volume, *tolerance)?;
+            let mut client = runtime.client()?;
+            let payload = call(&mut client, "mixer_audit", json!({}))?;
+            let audited = mix_audit::audit_mix(&payload, *unity_volume, *tolerance)?;
+            let human = mix_audit::format_mix_audit(&audited);
+            Ok(Executed {
+                result: audited,
+                human: Some(human),
+            })
+        }
+        _ => {
+            let mut client = runtime.client()?;
+            executed(call(&mut client, command.remote(), command.args())?)
+        }
     })
 }
 
@@ -91,6 +159,21 @@ mod tests {
     #[test]
     fn parse_covers_the_group_and_declines_the_rest() {
         assert!(matches!(
+            parse(&words("audit")),
+            Some(Mixer::Audit { unity_volume, tolerance })
+                if (unity_volume - UNITY_VOLUME).abs() < 1e-12
+                    && (tolerance - DEFAULT_TOLERANCE).abs() < 1e-12
+        ));
+        assert!(matches!(
+            parse(&words("audit --unity-volume 0.9 --tolerance=0.05")),
+            Some(Mixer::Audit { unity_volume, tolerance })
+                if (unity_volume - 0.9).abs() < 1e-12 && (tolerance - 0.05).abs() < 1e-12
+        ));
+        assert!(matches!(
+            parse(&words("audit --unity-volume -0.1")),
+            Some(Mixer::Audit { unity_volume, .. }) if (unity_volume + 0.1).abs() < 1e-12
+        ));
+        assert!(matches!(
             parse(&words("crossfader set 0.5")),
             Some(Mixer::CrossfaderSet(v)) if v == 0.5
         ));
@@ -104,7 +187,11 @@ mod tests {
         ));
         for line in [
             "",
-            "audit",
+            "audit --help",
+            "audit extra",
+            "audit --unity-volume",
+            "audit --unity-volume abc",
+            "audit --unity-volume 0.8 --unity-volume 0.9",
             "crossfader set -0.5",
             "crossfader set",
             "cue-volume set 1e3",

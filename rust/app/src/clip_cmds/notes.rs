@@ -35,6 +35,12 @@ pub enum NotesCmd {
         clip: i64,
         notes_json: Option<String>,
         notes_file: Option<String>,
+        pattern: Option<String>,
+        pattern_length: f64,
+        velocity: i64,
+        gate: f64,
+        cycles: i64,
+        seed: Option<i64>,
     },
     Get {
         track: i64,
@@ -94,9 +100,10 @@ pub enum NotesCmd {
         semitones: i64,
         filters: NoteFilterOpts,
     },
+    Theory(crate::clip_theory::cmds::NotesTheoryCmd),
 }
 
-fn apply_filter_opt<'a>(
+pub(crate) fn apply_filter_opt<'a>(
     filters: &mut NoteFilterOpts,
     name: &str,
     inline: Option<&'a str>,
@@ -131,6 +138,12 @@ fn apply_filter_opt<'a>(
 fn parse_add(rest: &[String]) -> Option<NotesCmd> {
     let mut notes_json: Option<String> = None;
     let mut notes_file: Option<String> = None;
+    let mut pattern: Option<String> = None;
+    let mut pattern_length: Option<f64> = None;
+    let mut velocity: Option<i64> = None;
+    let mut gate: Option<f64> = None;
+    let mut cycles: Option<i64> = None;
+    let mut seed: Option<i64> = None;
     let pos = parse_mixed_args(rest, 2, |name, inline, iter| match name {
         "--notes-json" if notes_json.is_none() => {
             notes_json = Some(take_val(inline, iter)?.to_string());
@@ -140,8 +153,30 @@ fn parse_add(rest: &[String]) -> Option<NotesCmd> {
             notes_file = Some(take_val(inline, iter)?.to_string());
             Some(())
         }
-        // Defer --pattern and its companion options cleanly per ADR-009.
-        "--pattern" | "--pattern-length" | "--velocity" | "--gate" | "--cycles" | "--seed" => None,
+        "--pattern" if pattern.is_none() => {
+            pattern = Some(take_val(inline, iter)?.to_string());
+            Some(())
+        }
+        "--pattern-length" if pattern_length.is_none() => {
+            pattern_length = Some(parse_signed_float_arg(take_val(inline, iter)?)?);
+            Some(())
+        }
+        "--velocity" if velocity.is_none() => {
+            velocity = Some(parse_int_arg(take_val(inline, iter)?, true)?);
+            Some(())
+        }
+        "--gate" if gate.is_none() => {
+            gate = Some(parse_signed_float_arg(take_val(inline, iter)?)?);
+            Some(())
+        }
+        "--cycles" if cycles.is_none() => {
+            cycles = Some(parse_int_arg(take_val(inline, iter)?, true)?);
+            Some(())
+        }
+        "--seed" if seed.is_none() => {
+            seed = Some(parse_int_arg(take_val(inline, iter)?, true)?);
+            Some(())
+        }
         _ => None,
     })?;
     let (track, clip) = parse_track_clip_from_pos(&pos)?;
@@ -150,6 +185,12 @@ fn parse_add(rest: &[String]) -> Option<NotesCmd> {
         clip,
         notes_json,
         notes_file,
+        pattern,
+        pattern_length: pattern_length.unwrap_or(4.0),
+        velocity: velocity.unwrap_or(100),
+        gate: gate.unwrap_or(1.0),
+        cycles: cycles.unwrap_or(1),
+        seed,
     })
 }
 
@@ -422,11 +463,11 @@ pub fn parse(tail: &[String]) -> Option<NotesCmd> {
         "humanize" => parse_humanize(rest),
         "velocity-scale" => parse_velocity_scale(rest),
         "transpose" => parse_transpose(rest),
-        _ => None,
+        other => crate::clip_theory::cmds::parse_notes_theory(other, rest).map(NotesCmd::Theory),
     }
 }
 
-fn validate_transform_filters(
+pub(crate) fn validate_transform_filters(
     track: i64,
     clip: i64,
     filters: NoteFilterOpts,
@@ -435,7 +476,7 @@ fn validate_transform_filters(
     validate_clip_note_filters(filters.start_time, filters.end_time, filters.pitch)
 }
 
-fn build_note_wire(
+pub(crate) fn build_note_wire(
     track: i64,
     clip: i64,
     filters: Option<&Value>,
@@ -466,6 +507,12 @@ pub fn execute(cmd: &NotesCmd, runtime: &Runtime) -> Option<ExitCode> {
             clip,
             notes_json,
             notes_file,
+            pattern,
+            pattern_length,
+            velocity,
+            gate,
+            cycles,
+            seed,
         } => execute_command(
             runtime,
             "clip notes add",
@@ -475,9 +522,19 @@ pub fn execute(cmd: &NotesCmd, runtime: &Runtime) -> Option<ExitCode> {
                 require_mutually_exclusive_note_sources(
                     notes_json.as_deref(),
                     notes_file.as_deref(),
-                    None,
+                    pattern.as_deref(),
                 )?;
-                let notes = parse_notes_input(notes_json.as_deref(), notes_file.as_deref(), false)?;
+                let notes = match pattern.as_deref() {
+                    Some(pat) => crate::clip_theory::pattern::parse_pattern_notes(
+                        pat,
+                        *pattern_length,
+                        *velocity,
+                        *gate,
+                        *cycles,
+                        *seed,
+                    )?,
+                    None => parse_notes_input(notes_json.as_deref(), notes_file.as_deref(), false)?,
+                };
                 let mut client = runtime.client()?;
                 executed(call(
                     &mut client,
@@ -814,6 +871,7 @@ pub fn execute(cmd: &NotesCmd, runtime: &Runtime) -> Option<ExitCode> {
                 )?)
             },
         ),
+        NotesCmd::Theory(cmd) => crate::clip_theory::cmds::execute_notes_theory(cmd, runtime),
     }
 }
 
@@ -826,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_covers_notes_commands_and_defers_pattern_and_theory() {
+    fn parse_covers_notes_and_theory_commands_and_defers_usage_errors() {
         assert!(matches!(
             parse(&words("add 0 0 --notes-json []")),
             Some(NotesCmd::Add {
@@ -834,6 +892,18 @@ mod tests {
                 clip: 0,
                 notes_json: Some(_),
                 notes_file: None,
+                pattern: None,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&words("add 0 0 --pattern c3 --seed 1")),
+            Some(NotesCmd::Add {
+                track: 0,
+                clip: 0,
+                pattern: Some(_),
+                seed: Some(1),
+                ..
             })
         ));
         assert!(matches!(
@@ -869,8 +939,6 @@ mod tests {
             Some(NotesCmd::VelocityScale { offset: -3, .. })
         ));
         for line in [
-            "add 0 0 --pattern c3",
-            "add 0 0 --notes-json [] --seed 1",
             "import-midi 0 0 --file a.mid",
             "export-midi 0 0 --out a.mid",
             "groove extract 0 0",
@@ -881,6 +949,18 @@ mod tests {
             "retrograde 0 0 --loop-length 4",
             "apply-groove 0 0 --groove-file g.json",
             "analyze 0 0",
+        ] {
+            assert!(
+                matches!(parse(&words(line)), Some(NotesCmd::Theory(_))),
+                "{line}"
+            );
+        }
+        for line in [
+            "",
+            "add 0 0 --help",
+            "import-midi 0 0",
+            "groove other 0 0",
+            "analyze 0 0 --unknown 1",
         ] {
             assert!(parse(&words(line)).is_none(), "{line}");
         }
