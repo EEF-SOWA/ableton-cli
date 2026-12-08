@@ -110,6 +110,8 @@ def test_replace_audio_clamps_end_markers(runner, cli_app, tmp_path, warped, exp
     loop = ET.SubElement(clip, "Loop")
     ET.SubElement(loop, "LoopStart", Value="0")
     ET.SubElement(loop, "LoopEnd", Value="2")
+    ET.SubElement(loop, "HiddenLoopStart", Value="0")
+    ET.SubElement(loop, "HiddenLoopEnd", Value="2")
     ET.SubElement(loop, "OutMarker", Value="4")
     write_live_set(src, root)
     audio = _write_wav(tmp_path / "short.wav")
@@ -136,8 +138,101 @@ def test_replace_audio_clamps_end_markers(runner, cli_app, tmp_path, warped, exp
     assert result.exit_code == 0, result.output
     clip = read_live_set_xml(out).find(".//AudioClip")
     assert float(clip.find("Loop/LoopEnd").attrib["Value"]) == pytest.approx(expected_end)
+    assert float(clip.find("Loop/HiddenLoopEnd").attrib["Value"]) == pytest.approx(expected_end)
     assert float(clip.find("Loop/OutMarker").attrib["Value"]) == pytest.approx(0.2)
     assert len(clip.findall("WarpMarkers/WarpMarker")) == 2
+
+
+def test_replace_audio_clamp_markers_uses_matching_warp_segment(runner, cli_app, tmp_path: Path):
+    src = _audio_set(tmp_path)
+    root = read_live_set_xml(src)
+    clip = root.find(".//AudioClip")
+    ET.SubElement(clip, "IsWarped", Value="true")
+    markers = clip.find("WarpMarkers")
+    markers.clear()
+    ET.SubElement(markers, "WarpMarker", Id="0", SecTime="0", BeatTime="0")
+    ET.SubElement(markers, "WarpMarker", Id="1", SecTime="1", BeatTime="2")
+    ET.SubElement(markers, "WarpMarker", Id="2", SecTime="3", BeatTime="10")
+    loop = ET.SubElement(clip, "Loop")
+    ET.SubElement(loop, "LoopStart", Value="0")
+    ET.SubElement(loop, "LoopEnd", Value="12")
+    ET.SubElement(loop, "OutMarker", Value="12")
+    write_live_set(src, root)
+    audio = _write_wav(tmp_path / "two_sec.wav", frames=88200, rate=44100)
+    out = tmp_path / "replaced.als"
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(audio),
+            "--clamp-markers",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    clip = read_live_set_xml(out).find(".//AudioClip")
+    assert float(clip.find("Loop/LoopEnd").attrib["Value"]) == pytest.approx(6.0)
+    assert float(clip.find("Loop/OutMarker").attrib["Value"]) == pytest.approx(6.0)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["loop_start_after_end", "too_few_markers", "non_monotonic_markers"],
+)
+def test_replace_audio_clamp_markers_rejects_invalid_timing(
+    runner, cli_app, tmp_path: Path, case: str
+) -> None:
+    src = _audio_set(tmp_path)
+    root = read_live_set_xml(src)
+    clip = root.find(".//AudioClip")
+    ET.SubElement(clip, "IsWarped", Value="true")
+    loop = ET.SubElement(clip, "Loop")
+    ET.SubElement(loop, "LoopStart", Value="1" if case == "loop_start_after_end" else "0")
+    ET.SubElement(loop, "LoopEnd", Value="2")
+    if case == "too_few_markers":
+        markers = clip.find("WarpMarkers")
+        markers.remove(markers.findall("WarpMarker")[1])
+    elif case == "non_monotonic_markers":
+        clip.find("WarpMarkers").findall("WarpMarker")[1].set("SecTime", "0")
+    write_live_set(src, root)
+    audio = _write_wav(tmp_path / "short.wav")
+    out = tmp_path / "should_not_exist.als"
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "set",
+            "clip",
+            "replace-audio",
+            "--path",
+            str(src),
+            "--out",
+            str(out),
+            "--track-index",
+            "0",
+            "--scene",
+            "0",
+            "--audio-path",
+            str(audio),
+            "--clamp-markers",
+        ],
+    )
+    assert result.exit_code == ExitCode.INVALID_ARGUMENT.value, result.stdout
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+    assert not out.exists()
 
 
 def test_replace_audio_arrangement_clip_external_path(runner, cli_app, tmp_path: Path) -> None:
