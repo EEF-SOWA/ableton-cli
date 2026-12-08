@@ -26,12 +26,13 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 | Background research (`rust/research/*.md`) | `done` (2026-12-09) | 4 primary-source research docs (`platformdirs`, `macos-automation`, `liveset-xml`, `mcp`) |
 | Whole-app recording (`rust/app-cases/`) | `done` (2026-12-09) | 810/810 cases recorded via `./rust/safe-env.sh`, 0 unstable, 0 line/order noise |
 | Rust front door (`rust/app`) | `done` (2026-12-09) | `rust/app` built & replayed: **810/810 passed, 100.0% fallback** |
+| Wave 1 routes in `rust/app` | `partial` (2026-12-09) | `--version`, `shortcuts`, `config init`, `config show`, `config set` run natively: 18/18 recorded cases answered by Rust, fallback **97.8% (792/810)**, replay **809/810** (`example-210-screenshot` also fails on the unmodified original: no on-screen Live window on this machine) |
 
 ## Porting Waves (In Scope)
 | Wave | Unit / Group | LOC (approx) | State | Notes |
 |---|---|---|---|---|
 | 0 | `src/ableton_cli/audio_analysis/` (`onset_candidates`) | 483 | `done` (`rust/audio-analysis-rs`, gate 18/18, 432/432) | Remaining `transient.py` / `io.py` / `groove.py` wire into `rust/app` in Wave 1 |
-| 1 | Core runtime: `errors`, `output`, `config`, `runtime`, `shortcuts`, `device_profiles` | ~2,500 | `open` | Lowest-dependency foundation for all CLI commands |
+| 1 | Core runtime: `errors`, `output`, `config`, `runtime`, `shortcuts`, `device_profiles` | ~2,500 | `claimed by codex 2026-12-09` (open) | Landed in `rust/app` (ADR-009): `errors`, `output`, `config`, `shortcuts`, and the root-option/bootstrap part of `runtime`, serving `--version`, `shortcuts`, `config init`, `config show`, `config set`. Left: `device_profiles` (no ported route uses it yet), the command-table part of `runtime` (`--plan`, `--dry-run`, `--require-confirmation`), `--compact`, log files, help and usage-error text |
 | 2 | TCP JSONL v3 client: `src/ableton_cli/client/` + `contracts/` + `installer` (`doctor`, `ping`, `wait-ready`, `install-*`) | ~4,500 | `open` | Enables all 214 remote commands via one typed/generic TCP dispatcher |
 | 3 | Offline `.als` engine: `src/ableton_cli/liveset/` + `liveset/ops/` + `commands/liveset.py` | ~2,174 | `open` | Gzip + XML DOM (`inspect`, `lint`, `diff`, `tempo`, `automation`, `follow-actions`, `clip replace-audio`) |
 | 4 | Audio analysis + Remix engine: `src/ableton_cli/audio_analysis/` (full) + `src/ableton_cli/remix/` + `commands/audio.py`, `commands/remix.py` | ~2,600 | `open` | Reuses `audio-analysis-rs`, calls `ffmpeg`/`ffprobe` subprocess where required |
@@ -46,4 +47,4 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 - `src/ableton_cli/plugin_api/` and dynamic Python plugin loading in `src/ableton_cli/plugins/` (ADR-003)
 
 ## Open Questions
-- None (temporary `rust/liveset-rs/` probe cleaned up; ready to start Wave 1).
+- `example-210-screenshot` recorded a Live window on screen and now fails on the original too (`no on-screen window matches 'Live'`). Replay is 809/810 until Live shows a window again. Decide whether the case should stay in the suite.

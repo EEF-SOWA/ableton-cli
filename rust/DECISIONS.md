@@ -54,3 +54,9 @@ Status: accepted (2026-12-09)
 Context: `rust-anything analyze` flagged `src/ableton_cli/` and `src/ableton_cli/audio_analysis/` as `blocked` due to `importlib.import_module` in `app_factory.py:117` (lazy subcommand loading) and `transient.py:380` (loading `audio_analysis_rs`).
 Decision: Replace dynamic subcommand module imports with static `clap` subcommand registration in `rust/app`, and call `audio_analysis_rs::port` directly as a Rust library dependency.
 Consequences: Both `blocked` flags are resolved cleanly with zero dynamic code loading.
+
+## ADR-009: Wave 1 Core Runtime Lives In `rust/app`; Unmodeled Input Falls Back
+Status: accepted (2026-12-09)
+Context: `analyze` marks `src/ableton_cli/` (errors, output, config, shortcuts, runtime) as one `blocked` unit, so there is no bridgeable unit crate or `port.rs` for `app wire` to attach. `units/mod.rs` is rewritten by every `app wire`.
+Decision: Port `errors`, `output`, `config`, `shortcuts` and the root option flow as modules of `rust/app` (`src/{errors,output,config,shortcuts,runtime,commands,pystr}.rs`) and call `runtime::run` from `main.rs` before the clap front door. `runtime::run` handles an argv only when the original's parser would accept it and every value stays inside what the port models. Everything else (help, usage errors, `--plan`, `--dry-run`, `--compact` over 20 rows, log files, non-ASCII or oversized integers, floats/dates/tables in config files, I/O failures) returns `None` and the original answers. `RUST_ANYTHING_UNIT_CORE=original` sends every ported route back to the original.
+Consequences: `app wire` is not used for Wave 1. The original stays the oracle for each declined case, so parity holds by construction there. The ported set grows by removing a decline once the code behind it is ported.
