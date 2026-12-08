@@ -478,6 +478,22 @@ def flatten_track(
     """Edit > Flatten on a frozen track; waits until Live reports the track no longer frozen."""
     _require_macos()
     _select_frozen_track(client, track, osascript=osascript, click=click, sleep=sleep)
+    try:
+        flatten_exists = osascript(
+            f'tell application "System Events" to exists {_menu_item("Edit", "Flatten")}'
+        )
+    except OSError as error:
+        if not _is_assistive_denied(error):
+            raise
+        # shortcut: the menu is unreadable without the grant; click_menu's fallback reports it
+        flatten_exists = "true"
+    if flatten_exists.strip() == "false":
+        # Live 12.4.6 has no Edit > Flatten; Bounce Track in Place renders a frozen track instead.
+        raise _fail(
+            "This Live version has no Edit > Flatten",
+            f"Bounce the frozen track instead: ableton-cli live-menu bounce {track} --yes",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     click_menu("Edit", "Flatten", osascript)
     if _wait_frozen(
         client,

@@ -44,10 +44,12 @@ INTENT_ROUTES: tuple[IntentRoute, ...] = (
     IntentRoute(
         topic="freeze_unfreeze_flatten",
         keywords=("freeze", "unfreeze", "flatten", "프리즈", "플래튼"),
-        tools=("live_menu_freeze", "live_menu_unfreeze", "live_menu_flatten"),
+        tools=("live_menu_freeze", "live_menu_unfreeze", "live_menu_flatten", "live_menu_bounce"),
         guidance=(
             "Live API has no freeze/flatten method. Use live_menu_freeze(track), "
-            "live_menu_unfreeze(track), and live_menu_flatten(track, confirm=True)."
+            "live_menu_unfreeze(track), and live_menu_flatten(track, confirm=True). "
+            "Live 12.4.6 has no Edit > Flatten: live_menu_bounce(track, confirm=True) on the "
+            "frozen track renders it to audio instead."
         ),
     ),
     IntentRoute(

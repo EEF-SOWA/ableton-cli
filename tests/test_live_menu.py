@@ -395,6 +395,25 @@ def test_flatten_and_unfreeze_reject_unfrozen_track_before_touching_ui() -> None
     assert clicks == []
 
 
+def test_flatten_points_to_bounce_when_live_has_no_flatten_item() -> None:
+    from ableton_cli.live_menu import flatten_track
+
+    client = _FakeLive(["Kick"], frozen_on_poll=0)
+    answer = _live(client)
+    scripts: list[str] = []
+
+    def live_without_flatten(script: str) -> str:
+        scripts.append(script)
+        return "false" if 'exists menu item "Flatten"' in script else answer(script)
+
+    with pytest.raises(AppError) as exc:
+        flatten_track(client, 0, osascript=live_without_flatten, click=_no_click, sleep=_no_wait)
+    assert exc.value.exit_code == ExitCode.INVALID_ARGUMENT
+    assert exc.value.error_code == "INVALID_ARGUMENT"
+    assert "live-menu bounce 0 --yes" in (exc.value.hint or "")
+    assert not any("click menu item" in s for s in scripts)
+
+
 def test_flatten_counts_slow_polls_against_wall_clock_deadline() -> None:
     from ableton_cli.live_menu import flatten_track
 

@@ -15,7 +15,7 @@ If the terminal lacks the Accessibility grant for `osascript`, the dialog read a
 | --- | --- | --- |
 | Freeze a track | CLI: `live-menu freeze N` | `Track.is_frozen` is read-only and Live exposes no freeze method |
 | Unfreeze a track | CLI: `live-menu unfreeze N` | Same. Polls until `is_frozen` becomes false |
-| Flatten a frozen track | CLI: `live-menu flatten N --yes` | Live exposes no flatten method |
+| Flatten a frozen track | CLI: `live-menu flatten N --yes`. Live 12.4.6 has no Edit > Flatten: `live-menu bounce N --yes` on the frozen track instead | Live exposes no flatten method. Bounce also unfreezes the track, appends " (Bounce)" to its name and writes the audio to `Samples/Processed/Bounce` |
 | Bounce a track in place | CLI: `live-menu bounce N --yes` | No API method |
 | Save the set | CLI: `live-set save` | `song save` fails with `not_supported_by_live_api`; the menu route works |
 | Back to arrangement | CLI: `lom set song back_to_arranger false`. Per track: `lom set track back_to_arranger false --track N` (needs a Live restart after updating the Remote Script). Menu fallback: `live-menu run Playback "Back to Arrangement"` | `session capture` lights the button and the take keeps playing over the arrangement; `session stop-all-clips` only stops the take. Setting the song property is not yet verified in Live |

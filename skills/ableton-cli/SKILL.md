@@ -50,7 +50,7 @@ ableton-cli live-menu group 0 2     # macOS: Edit > Group Tracks. Brings Live fo
 ableton-cli live-menu ungroup 3     # macOS: Edit > Ungroup Tracks. Moves the pointer.
 ableton-cli live-menu freeze 1      # macOS: Edit > Freeze Track. Waits until frozen.
 ableton-cli live-menu unfreeze 1    # macOS: Edit > Unfreeze Track. Waits until unfrozen.
-ableton-cli live-menu flatten 1 --yes  # macOS: Edit > Flatten on a frozen track. Needs --yes.
+ableton-cli live-menu flatten 1 --yes  # macOS: Edit > Flatten on a frozen track. Needs --yes. Live 12.4.6 has no Flatten: bounce the frozen track.
 ableton-cli live-menu bounce 1 --yes   # macOS: Edit > Bounce Track in Place. Needs --yes.
 ableton-cli live-menu to-midi slice 1 0   # macOS: Create > Slice to New MIDI Track. Kinds: slice, melody, harmony, drums.
 ableton-cli live-menu list [Edit]   # macOS: every Live menu item with its enabled state (read-only). Names change with state (Freeze/Unfreeze).
