@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] Could not locate Live-plugins-*.db in Ableton Live Database directory
+Hint: Open Ableton Live once to scan plug-ins, or pass --db <path>.

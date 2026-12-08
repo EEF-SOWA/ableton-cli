@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["master", "effect", "eq8", "set", "0.42", "--device-query", "EQ Eight", "--parameter-key", "band1_gain"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["plugin-window", "héllo wörld", "--device", "Silk", "--app", "Ableton Live 12 Suite"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["return-track", "volume", "set", "0", "0.5"]
+status.code = 10
+fs.sandbox = true

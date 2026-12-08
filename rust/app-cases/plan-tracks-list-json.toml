@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "--config", "missing/config.toml", "--plan", "tracks", "list"]
+status.code = 0
+fs.sandbox = true

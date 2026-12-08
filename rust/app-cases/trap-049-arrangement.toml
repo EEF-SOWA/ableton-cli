@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrangement", "héllo wörld", "notes", "import-browser", "0", "0", "sounds/Bass Loop.alc", "--mode", "replace", "--import-length", "--import-groove"]
+status.code = 2
+fs.sandbox = true

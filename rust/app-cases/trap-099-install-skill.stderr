@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] target must be one of: codex, claude, cursor (got 'héllo wörld')
+Hint: Use --target codex, --target claude, or --target cursor.

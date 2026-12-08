@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "héllo wörld", "device", "parameter", "set-display", "--main", "--device-name", "Utility", "--parameter-name", "Gain", "--", "-1.5"]
+status.code = 2
+fs.sandbox = true

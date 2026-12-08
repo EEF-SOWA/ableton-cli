@@ -1,0 +1,26 @@
+OK: remix init
+{
+  "project": "proj/remix_project.json",
+  "schema_version": 2,
+  "source_audio_path": "/abs/anime_song.wav",
+  "rights_status": "unspecified",
+  "asset_count": 0,
+  "stem_count": 0,
+  "section_count": 0,
+  "has_arrangement_plan": false,
+  "target_bpm": null,
+  "target_key": null,
+  "mastering_targets": {
+    "crest_db_min": 6.0,
+    "integrated_lufs": null,
+    "lra_lu_max": null,
+    "lra_lu_min": null,
+    "notes": "",
+    "profile": "anime-club-demo",
+    "spectrum_profile": "anime-club-balanced",
+    "true_peak_dbtp_max": -1.0
+  },
+  "reference_track_count": 0,
+  "analysis_report_count": 0,
+  "has_master_chain_plan": false
+}

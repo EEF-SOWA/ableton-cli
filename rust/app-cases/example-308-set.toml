@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "locators", "replace", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-loc.als", "--locators-json", '[{"time":0,"name":"Intro"},{"time":32,"name":"Drop"}]']
+status.code = 2
+fs.sandbox = true

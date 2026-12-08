@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "automation", "shape", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-curve.als", "--main", "--target", "mixer.tempo", "--shape", "scurve", "--from", "120", "--to", "132", "--start", "0", "--length", "32", "--resolution", "8"]
+status.code = 2
+fs.sandbox = true

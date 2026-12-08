@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "héllo wörld", "analysis", "loudness", "analyze", "--path", "./renders/remix_mastered.wav", "--report-out", "./proj/reports/remix_mastered_loudness.json"]
+status.code = 2
+fs.sandbox = true

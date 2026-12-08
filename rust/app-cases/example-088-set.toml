@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "inspect", "--path", "./Song Project/Song.als"]
+status.code = 2
+fs.sandbox = true

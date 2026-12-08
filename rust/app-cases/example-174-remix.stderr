@@ -1,0 +1,5 @@
+Usage: ableton-cli remix device-chain apply [OPTIONS]
+Try 'ableton-cli remix device-chain apply --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Missing option '--project'.                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯

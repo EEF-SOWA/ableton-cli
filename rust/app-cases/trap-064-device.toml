@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "héllo wörld", "list", "--track-name", "Vox", "--device-name", "Auto Shift"]
+status.code = 2
+fs.sandbox = true

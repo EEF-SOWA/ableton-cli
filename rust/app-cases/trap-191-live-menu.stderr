@@ -1,0 +1,5 @@
+Usage: ableton-cli live-menu unfreeze [OPTIONS] TRACK
+Try 'ableton-cli live-menu unfreeze --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such option: -7                                                           │
+╰──────────────────────────────────────────────────────────────────────────────╯

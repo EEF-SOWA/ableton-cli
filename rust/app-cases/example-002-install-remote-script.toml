@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["install-remote-script", "--yes", "--restart-live"]
+status.code = 20
+fs.sandbox = true

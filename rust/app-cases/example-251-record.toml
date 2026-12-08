@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["record", "capture-midi"]
+status.code = 10
+fs.sandbox = true

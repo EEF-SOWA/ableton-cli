@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["lom", "call", "song", "jump_to_next_cue"]
+status.code = 10
+fs.sandbox = true

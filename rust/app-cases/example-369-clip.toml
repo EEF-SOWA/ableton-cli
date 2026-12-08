@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "melody", "set", "0", "0", "--notation", "compact", "--text", "c3:8 e3:8 g3:4. r:8 c4:4"]
+status.code = 99
+fs.sandbox = true

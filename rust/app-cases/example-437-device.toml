@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "parameters", "list", "--return-track-name", "A-Reverb", "--device-index", "0"]
+status.code = 10
+fs.sandbox = true

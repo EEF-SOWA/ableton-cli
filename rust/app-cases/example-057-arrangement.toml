@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrangement", "from-session", "--scenes", "0:24,1:48"]
+status.code = 10
+fs.sandbox = true

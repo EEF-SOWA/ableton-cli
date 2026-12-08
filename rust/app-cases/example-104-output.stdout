@@ -1,0 +1,1 @@
+{"ok": false, "command": "batch run", "args": {"steps_file": "./steps.json", "steps_json": null, "steps_stdin": false, "continue_on_error": true}, "result": null, "error": {"code": "INVALID_ARGUMENT", "message": "steps file could not be read: steps.json", "hint": "Pass a readable UTF-8 JSON file path for --steps-file.", "details": null}}

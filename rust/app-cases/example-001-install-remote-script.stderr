@@ -1,0 +1,4 @@
+ERROR [INSTALL_TARGET_NOT_FOUND] Could not locate Ableton Remote Scripts directory
+Hint: Create one of these directories or set up Ableton User Library:
+/tmp/ableton-cli-isolated-home/Music/Ableton/User Library/Remote Scripts
+/tmp/ableton-cli-isolated-home/Documents/Ableton/User Library/Remote Scripts

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["session", "stop-all-clips"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["audio", "héllo wörld", "analyze", "--path", "./loops/drum-break.wav", "--bpm", "174", "--max-slices", "16"]
+status.code = 2
+fs.sandbox = true

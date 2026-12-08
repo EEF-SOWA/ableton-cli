@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["batch", "run", "--steps-json", '{"steps":[{"name":"song_info","args":{}}]}']
+status.code = 10
+fs.sandbox = true

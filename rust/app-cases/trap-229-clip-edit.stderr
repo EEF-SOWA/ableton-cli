@@ -1,0 +1,5 @@
+Usage: ableton-cli clip-edit crop [OPTIONS] TRACK CLIP
+Try 'ableton-cli clip-edit crop --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such option: -7                                                           │
+╰──────────────────────────────────────────────────────────────────────────────╯

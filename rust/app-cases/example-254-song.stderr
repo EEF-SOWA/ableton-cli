@@ -1,0 +1,13 @@
+ERROR: Unhandled command failure
+Traceback (most recent call last):
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/runtime.py", line 186, in execute_command
+    result = action()
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/commands/_client_command_runner.py", line 47, in <lambda>
+    "action": lambda: fn(get_client_fn(ctx)),
+                      ~~^^^^^^^^^^^^^^^^^^^^
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/commands/_client_command_runner.py", line 70, in <lambda>
+    getattr(client, spec.client_method)(**_resolve_method_kwargs(method_kwargs)),
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: _AbletonClientGeneratedMixin.song_undo_step() missing 1 required positional argument: 'action'
+ERROR [INTERNAL_ERROR] Unexpected internal error
+Hint: Run with --verbose and check stderr/log-file for details.

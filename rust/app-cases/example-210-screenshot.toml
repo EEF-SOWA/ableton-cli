@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["screenshot", "--window", "Live", "--path", "/tmp/live-window.png"]
+status.code = 20
+fs.sandbox = true

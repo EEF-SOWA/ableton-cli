@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["transport", "tap-tempo"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,21 @@
+Doctor Results
+PASS=3 WARN=7 FAIL=1
+[PASS] config_file
+[PASS] host_port
+[WARN] timeout_ms
+hint: Configured timeout is low for heavy/batch workflows. Use --timeout-ms >= 5000 or run 'ableton-cli config set timeout_ms 15000'.
+[WARN] remote_script_files
+hint: Run 'ableton-cli install-remote-script --yes' to install the Remote Script.
+[WARN] remote_script_entrypoint
+hint: Entrypoint check skipped because Remote Script files were not found.
+[WARN] remote_script_up_to_date
+hint: Freshness check skipped because Remote Script files were not found.
+[PASS] plugins
+[FAIL] remote_ping
+hint: Start Ableton Live and enable the Remote Script.
+[WARN] protocol_version
+hint: Protocol check skipped because remote endpoint was unreachable.
+[WARN] remote_script_version
+hint: Version check skipped because remote endpoint was unreachable.
+[WARN] remote_capabilities
+hint: Capability check skipped because remote endpoint was unreachable.

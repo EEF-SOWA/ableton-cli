@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--timeout-ms", "-7", "--output", "json", "browser", "search", "Drum Rack", "--path", "drums", "--item-type", "loadable", "--limit", "10"]
+status.code = 3
+fs.sandbox = true

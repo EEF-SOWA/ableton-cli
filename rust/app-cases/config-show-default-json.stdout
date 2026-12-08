@@ -1,0 +1,1 @@
+{"ok": true, "command": "config show", "args": {}, "result": {"host": "127.0.0.1", "port": 8765, "timeout_ms": 15000, "log_level": "INFO", "log_file": null, "protocol_version": 3, "config_path": "missing/config.toml", "auth_token": null}, "error": null}

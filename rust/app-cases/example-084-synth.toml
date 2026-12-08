@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["synth", "wavetable", "set", "0.6", "--selected-track", "--selected-device", "--parameter-key", "filter_cutoff"]
+status.code = 10
+fs.sandbox = true

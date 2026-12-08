@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["return-track", "meter", "get", "0", "--samples", "20", "--interval-ms", "50"]
+status.code = 10
+fs.sandbox = true

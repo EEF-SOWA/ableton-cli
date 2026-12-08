@@ -1,0 +1,2 @@
+ERROR [INTERNAL_ERROR] Could not read Live's menus
+Hint: osascript disabled in isolated test harness. Is Live running?

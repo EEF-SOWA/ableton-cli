@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrangement", "héllo wörld", "create", "1", "--start", "16", "--length", "8", "--audio-path", "/tmp/loop.wav"]
+status.code = 2
+fs.sandbox = true

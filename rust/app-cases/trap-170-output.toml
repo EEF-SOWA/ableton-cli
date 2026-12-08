@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "héllo wörld", "remix", "mastering", "profile", "list"]
+status.code = 2
+fs.sandbox = true

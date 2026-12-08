@@ -1,0 +1,5 @@
+Usage: ableton-cli record [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli record --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command '👍🏽 thumbs'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

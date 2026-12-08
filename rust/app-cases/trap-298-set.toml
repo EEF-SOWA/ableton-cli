@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "héllo wörld", "replace-audio", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-swap.als", "--track-index", "0", "--scene", "0", "--audio-path", "./Samples/Vocal-v2.wav"]
+status.code = 2
+fs.sandbox = true

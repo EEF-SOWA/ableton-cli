@@ -1,0 +1,5 @@
+Usage: ableton-cli plugin-window [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli plugin-window --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

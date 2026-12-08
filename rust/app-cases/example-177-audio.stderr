@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] remix manifest not found: proj/remix_project.json
+Hint: Run 'ableton-cli remix init' first or pass the manifest JSON path.

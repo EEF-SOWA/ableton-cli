@@ -1,0 +1,7 @@
+OK: plugins list
+{
+  "enabled": true,
+  "api_version": 1,
+  "manifest_path": "/tmp/ableton-cli-isolated-home/Library/Application Support/ableton-cli/plugins.toml",
+  "plugins": []
+}

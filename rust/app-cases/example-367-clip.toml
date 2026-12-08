@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "groove", "extract", "0", "0", "--grid", "1/16", "--out", "groove.json"]
+status.code = 10
+fs.sandbox = true

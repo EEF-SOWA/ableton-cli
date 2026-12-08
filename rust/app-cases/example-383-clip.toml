@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "envelope", "set", "0", "0", "--points-json", '[{"time":0.0,"value":0.1},{"time":4.0,"value":0.9}]', "--device-index", "0", "--parameter-key", "filter_cutoff"]
+status.code = 10
+fs.sandbox = true

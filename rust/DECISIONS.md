@@ -1,0 +1,56 @@
+# Architectural Decision Records — ableton-cli Rust Port
+
+## ADR-001: Keep Remote Script in Python, Bundle as Static Assets
+Status: accepted (2026-12-09)
+Context: `remote_script/AbletonCliRemote/` (13,311 LOC) executes inside Ableton Live's embedded Python 3.11 host environment (`import Live`). Live discovers and loads MIDI Remote Scripts as Python packages under `User Library/Remote Scripts/AbletonCliRemote`.
+Decision: Keep `remote_script/AbletonCliRemote/` in Python 3.11. Embed its files (along with `skills/ableton-cli/` and `docs/shortcuts.md`) into the Rust binary (e.g., via `include_dir` or build-script manifest) so `install-remote-script`, `install-skill`, and `shortcuts` work from a standalone binary with zero Python runtime dependency.
+Consequences: `remote_script/` is out of scope for Rust porting. `ableton-cli` requires zero Python/uv runtime to run, while Live's own embedded Python continues to execute the Remote Script.
+
+## ADR-002: Port CLI and MCP Entry Points; Keep Dev/CI Tooling in Python
+Status: accepted (2026-12-09)
+Context: `pyproject.toml` defines two user-facing entry points (`ableton-cli` and optional `ableton-cli-mcp`) alongside internal dev/CI tools (`tools/`, `dev_checks.py`, `dev_checks_enforce.py`, `quality_harness/`, `contract_checks.py`, `ci_summary.py`).
+Decision: Port `ableton-cli` first (Phase 1) and `ableton-cli-mcp` second (Phase 2) into the standalone Rust app (`rust/app`). Keep `tools/` and `dev_checks`/`quality_harness` as Python dev scripts.
+Consequences: Users and agents get standalone native binaries with instant startup; repo CI/snapshot maintenance scripts do not bloat the migration.
+
+## ADR-003: Exclude Dynamic Python Plugin Loading in Phase 1
+Status: accepted (2026-12-09)
+Context: `src/ableton_cli/plugins/` loads external Python packages via `importlib.metadata.entry_points(group="ableton_cli.plugins")`. A standalone Rust binary has no embedded Python interpreter, and `doctor` currently reports 0 installed plugins.
+Decision: Exclude dynamic Python `entry_points` plugin loading in Phase 1. Preserve the `plugins list` / `doctor` plugins JSON shape (returning empty loaded/failed/out_of_sync lists) so contracts stay valid. Revisit an out-of-process plugin protocol only if needed later.
+Consequences: Eliminates `importlib.metadata` and `uv` environment inspection dependencies from the Rust binary.
+
+## ADR-004: Equivalence Bar and Contract Compatibility
+Status: accepted (2026-12-09)
+Context: `ableton-cli` exposes a strict machine contract (`--output json` envelope `{ok, command, args, result, error}`, fixed `ExitCode` values `0, 2, 3, 10, 11, 12, 13, 20, 99`, `ErrorCode` strings, and TCP JSONL protocol v3) alongside human-readable CLI text (`--help`, Rich tables) and numeric audio/XML calculations.
+Decision: Match `--output json` envelopes, exit codes, error codes, config files (`config.toml`), `ABLETON_CLI_*` env vars, and TCP JSONL v3 wire format strictly. Allow normalized comparison for human-facing text wrapping/table borders and float comparisons within `--float-tolerance 1e-9`.
+Consequences: Automation and agent callers experience drop-in compatibility; `clap` help formatting differences do not block migration.
+
+## ADR-005: Target Platform, Edition, and Cutover Strategy
+Status: accepted (2026-12-09)
+Context: Primary user environment is macOS Apple Silicon (`aarch64-apple-darwin`), with x86_64 macOS compatibility desirable. Existing `rust/audio-analysis-rs` uses Rust edition `2024`.
+Decision: Target `aarch64-apple-darwin` first (portable Rust with `#[cfg(target_os = "macos")]` guards for macOS GUI/CoreGraphics helpers, compatible with `x86_64-apple-darwin`). Use Rust edition `2024` and keep the original Python `ableton-cli` alongside `rust/app` until `app lift` passes 100% replay with 0% fallback. Stop for user review at each wave checkpoint.
+Consequences: Safe incremental cutover with `RUST_ANYTHING_UNIT_<NAME>=original` kill switches per wired unit.
+
+## ADR-006: Dependency Replacements
+Status: accepted (2026-12-09)
+Context: `ableton-cli` runtime depends on `typer`, `click`, `platformdirs`, stdlib (`xml.etree.ElementTree`, `gzip`, `tomllib`, `socket`, `wave`, `subprocess`), macOS `ctypes` (`CoreGraphics`, `CoreFoundation`, `ApplicationServices`), and optional `mcp`.
+Decision:
+- `typer` / `click` -> `clap` (derive + builder where needed)
+- `platformdirs` -> exact `platformdirs`-compatible config path helper (see `rust/research/platformdirs.md`)
+- `tomllib` -> `toml` + `serde`
+- `gzip` + `xml.etree.ElementTree` -> `flate2` + `quick-xml` / DOM helper (see `rust/research/liveset-xml.md`)
+- macOS `osascript` / `screencapture` -> `std::process::Command`; `CoreGraphics`/`ApplicationServices` -> isolated `extern "C"` FFI with `// SAFETY:` comments (see `rust/research/macos-automation.md`)
+- `audio_analysis` -> reuse existing gated `rust/audio-analysis-rs` crate directly
+- `mcp` (Phase 2) -> JSON-RPC 2.0 over stdio or `rmcp` (see `rust/research/mcp.md`)
+Consequences: Zero Python runtime dependencies in the final binary; external OS binaries (`ffmpeg`, `ffprobe`, `osascript`, `screencapture`) remain explicit runtime prerequisites matching original behavior.
+
+## ADR-007: Whole-App Recording Safety Against Running Ableton Live
+Status: accepted (2026-12-09)
+Context: Ableton Live may be running locally on the user's configured port (e.g. `127.0.0.1:8766`). Scraping `README.md` commands blindly during `app record` would execute destructive commands (`install-remote-script --yes --restart-live`, `transport play`, `tempo set 128`) against the user's live session and real `$HOME`.
+Decision: Record `rust/app-cases/` using `--sandbox` and an isolated curated input suite (`rust/app-inputs.jsonl`) with `--name ableton-cli-recorded`, explicit `--config` / isolated `ABLETON_CLI_PORT=19999` / `ABLETON_CLI_TIMEOUT_MS=200` for unreachable-Live cases, and fixture files for offline commands (`config`, `shortcuts`, `set`, `audio`, `remix`). Never hit the user's running Ableton Live instance or `$HOME` during `app record` / `app replay`.
+Consequences: Recordings are 100% deterministic, repeatable, and safe to run while Ableton Live is open.
+
+## ADR-008: Static Subcommand Dispatch Replaces Dynamic Imports
+Status: accepted (2026-12-09)
+Context: `rust-anything analyze` flagged `src/ableton_cli/` and `src/ableton_cli/audio_analysis/` as `blocked` due to `importlib.import_module` in `app_factory.py:117` (lazy subcommand loading) and `transient.py:380` (loading `audio_analysis_rs`).
+Decision: Replace dynamic subcommand module imports with static `clap` subcommand registration in `rust/app`, and call `audio_analysis_rs::port` directly as a Rust library dependency.
+Consequences: Both `blocked` flags are resolved cleanly with zero dynamic code loading.

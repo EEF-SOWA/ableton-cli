@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "master", "panning", "set", "--", "0.0"]
+status.code = 10
+fs.sandbox = true

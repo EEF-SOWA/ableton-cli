@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["synth", "find", "--track", "0", "--type", "wavetable"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["live-menu", "héllo wörld", "Edit", "Unfreeze Track", "--track", "1"]
+status.code = 2
+fs.sandbox = true

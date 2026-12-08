@@ -1,0 +1,1 @@
+{"ok": false, "command": "browser search", "args": {"query": "Operator", "path": "instruments", "item_type": "loadable", "limit": 10, "offset": 0, "exact": false, "case_sensitive": false}, "result": null, "error": {"code": "ABLETON_NOT_REACHABLE", "message": "Unable to connect to 127.0.0.1:19999", "hint": "Start Ableton Live and enable the Remote Script.", "details": null}}

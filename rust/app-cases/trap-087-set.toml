@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "héllo wörld", "set", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-124.als", "--bpm", "124", "--keep-seconds", "--anchor-beat", "64"]
+status.code = 2
+fs.sandbox = true

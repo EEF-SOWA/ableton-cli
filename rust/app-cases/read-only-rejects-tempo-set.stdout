@@ -1,0 +1,1 @@
+{"ok": false, "command": "transport tempo set", "args": {"bpm": 128.0}, "result": null, "error": {"code": "READ_ONLY_VIOLATION", "message": "Command 'transport_tempo_set' is blocked in read-only mode", "hint": "Run without --read-only to execute write commands.", "details": {"command": "transport_tempo_set"}}}

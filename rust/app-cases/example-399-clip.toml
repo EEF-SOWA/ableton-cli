@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "duplicate-many", "0", "0", "--to", "2,4,5,6"]
+status.code = 10
+fs.sandbox = true

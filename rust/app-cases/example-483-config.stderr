@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] Config file already exists: /tmp/ableton-cli-isolated-home/Library/Application Support/ableton-cli/config.toml
+Hint: Change values with 'ableton-cli config set', or delete the file first.

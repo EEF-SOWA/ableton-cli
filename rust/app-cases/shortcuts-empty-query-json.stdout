@@ -1,0 +1,1 @@
+{"ok": true, "command": "shortcuts", "args": {"query": "zzzz-nonexistent-999", "section": null, "limit": null}, "result": {"query": "zzzz-nonexistent-999", "section": null, "total_matches": 0, "returned": 0, "has_more": false, "shortcuts": []}, "error": null}

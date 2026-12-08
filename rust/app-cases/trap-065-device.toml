@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "héllo wörld", "set-display", "--track-name", "Bass", "--device-name", "Compressor", "--parameter-name", "Threshold", "--", "-18"]
+status.code = 2
+fs.sandbox = true

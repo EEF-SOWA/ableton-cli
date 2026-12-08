@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["track", "routing", "input", "get", "--selected-track"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,5 @@
+Usage: ableton-cli audio stems split [OPTIONS]
+Try 'ableton-cli audio stems split --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Missing option '--project'.                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯

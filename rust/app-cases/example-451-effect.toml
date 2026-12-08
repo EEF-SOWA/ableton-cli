@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["effect", "find"]
+status.code = 10
+fs.sandbox = true

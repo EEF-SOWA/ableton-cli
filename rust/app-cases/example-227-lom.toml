@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["lom", "call", "clip", "duplicate_notes_by_id", "[3,4]", "8", "12", "--track", "0", "--clip", "1"]
+status.code = 10
+fs.sandbox = true

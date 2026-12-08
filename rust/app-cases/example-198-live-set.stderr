@@ -1,0 +1,20 @@
+ERROR: Unhandled command failure
+Traceback (most recent call last):
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/runtime.py", line 186, in execute_command
+    result = action()
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/commands/live_set.py", line 110, in _run
+    return restart_set(
+        ping=_ping, save=save, path=path, unsaved=unsaved, recover=recover, app=app
+    )
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_set.py", line 210, in restart_set
+    saved = save_set(osascript, sleep)
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_set.py", line 112, in save_set
+    path = document_path(osascript)
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_set.py", line 76, in document_path
+    for line in osascript(_DOCUMENTS_SCRIPT).splitlines():
+                ~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_dialog.py", line 79, in _osascript
+    raise OSError(result.stderr.strip() or "osascript failed")
+OSError: osascript disabled in isolated test harness
+ERROR [INTERNAL_ERROR] Unexpected internal error
+Hint: Run with --verbose and check stderr/log-file for details.

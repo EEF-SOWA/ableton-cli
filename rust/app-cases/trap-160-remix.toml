@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "héllo wörld"]
+status.code = 2
+fs.sandbox = true

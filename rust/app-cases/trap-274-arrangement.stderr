@@ -1,0 +1,5 @@
+Usage: ableton-cli arrangement [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli arrangement --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

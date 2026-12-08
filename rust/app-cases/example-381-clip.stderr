@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] groove_file could not be read: groove.json
+Hint: Pass a path produced by 'audio groove extract --out'.

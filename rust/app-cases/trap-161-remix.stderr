@@ -1,0 +1,5 @@
+Usage: ableton-cli remix [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli remix --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command '👍🏽 thumbs'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

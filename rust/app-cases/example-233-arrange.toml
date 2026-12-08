@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrange", "duplicate-track", "2"]
+status.code = 10
+fs.sandbox = true

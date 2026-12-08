@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] Output directory does not exist: Song Project
+Hint: Create the directory first, normally the set's project folder.

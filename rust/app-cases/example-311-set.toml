@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "follow-action", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-fa.als", "--track-name", "Keys", "--scene", "0", "--action-a", "stop", "--chance-a", "50"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "export-midi", "0", "0", "--out", "/tmp/riff.mid"]
+status.code = 10
+fs.sandbox = true

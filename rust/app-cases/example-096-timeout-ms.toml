@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--timeout-ms", "15000", "--output", "json", "tracks", "list"]
+status.code = 10
+fs.sandbox = true

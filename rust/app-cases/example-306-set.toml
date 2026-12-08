@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "automation", "write", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-tempo.als", "--main", "--target", "mixer.tempo", "--points-json", '[{"time":0,"value":120},{"time":128,"value":132}]']
+status.code = 2
+fs.sandbox = true

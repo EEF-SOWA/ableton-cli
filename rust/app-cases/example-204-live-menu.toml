@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["live-menu", "bounce", "1", "--yes"]
+status.code = 10
+fs.sandbox = true

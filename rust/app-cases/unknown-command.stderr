@@ -1,0 +1,5 @@
+Usage: ableton-cli [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'does-not-exist'.                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯

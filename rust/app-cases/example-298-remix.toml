@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "mastering", "reference", "remove", "--project", "./proj/remix_project.json", "--id", "ref-main"]
+status.code = 2
+fs.sandbox = true

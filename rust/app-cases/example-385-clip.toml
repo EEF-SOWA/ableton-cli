@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "envelope", "clear", "0", "0", "--device-index", "0", "--parameter-key", "filter_cutoff"]
+status.code = 10
+fs.sandbox = true

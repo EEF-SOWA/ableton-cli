@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["session", "events", "--idle-timeout-ms", "5000"]
+status.code = 10
+fs.sandbox = true

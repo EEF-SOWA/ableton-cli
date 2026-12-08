@@ -1,0 +1,5 @@
+Usage: ableton-cli remix init [OPTIONS]
+Try 'ableton-cli remix init --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Got unexpected extra arguments ([--rights-status private_test])              │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "mastering", "target", "set", "--project", "./proj/remix_project.json", "--profile", "anime-club-demo", "--true-peak-dbtp-max", "-1.0"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,1 @@
+{"ok": false, "command": "session capture-tracks", "args": {"track_indexes": [0, 4, 9], "bars": 8.0, "start": 304.0, "bypass_main_devices": true}, "result": null, "error": {"code": "ABLETON_NOT_REACHABLE", "message": "Unable to connect to 127.0.0.1:19999", "hint": "Start Ableton Live and enable the Remote Script.", "details": null}}

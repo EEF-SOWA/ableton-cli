@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "héllo wörld", "0", "0", "--length", "4"]
+status.code = 2
+fs.sandbox = true

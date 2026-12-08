@@ -1,0 +1,5 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "--config", "missing/config.toml", "config", "show"]
+env.add.ABLETON_CLI_PORT = "99999"
+status.code = 3
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["song", "undo-step", "end"]
+status.code = 99
+fs.sandbox = true

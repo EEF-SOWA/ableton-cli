@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrangement", "record", "start"]
+status.code = 10
+fs.sandbox = true

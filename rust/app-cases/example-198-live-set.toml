@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["live-set", "restart", "--save", "--yes"]
+status.code = 99
+fs.sandbox = true

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REAL_HOME="${HOME}"
+ISO_HOME="/tmp/ableton-cli-isolated-home"
+CFG_DIR="$ISO_HOME/Library/Application Support/ableton-cli"
+mkdir -p "$CFG_DIR"
+cat > "$CFG_DIR/config.toml" <<'EOF'
+host = "127.0.0.1"
+port = 19999
+timeout_ms = 150
+log_level = "INFO"
+protocol_version = 3
+EOF
+exec env \
+  -u CODEX_HOME \
+  HOME="$ISO_HOME" \
+  CARGO_HOME="${CARGO_HOME:-$REAL_HOME/.cargo}" \
+  RUSTUP_HOME="${RUSTUP_HOME:-$REAL_HOME/.rustup}" \
+  ABLETON_CLI_HOST="127.0.0.1" \
+  ABLETON_CLI_PORT="19999" \
+  ABLETON_CLI_TIMEOUT_MS="150" \
+  PATH="$ROOT/rust/isolated-bin:$PATH" \
+  "$@"

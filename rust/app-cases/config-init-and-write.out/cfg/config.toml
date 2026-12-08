@@ -1,0 +1,5 @@
+host = "127.0.0.1"
+port = 8765
+timeout_ms = 15000
+log_level = "INFO"
+protocol_version = 3

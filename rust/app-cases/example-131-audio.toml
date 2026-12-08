@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["audio", "asset", "remove", "--project", "./proj/remix_project.json", "--role", "vocal", "--path", "/abs/vocal.wav"]
+status.code = 2
+fs.sandbox = true

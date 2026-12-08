@@ -1,0 +1,2 @@
+ERROR [INTERNAL_ERROR] could not bring 'Ableton Live 12 Suite' to the front: Command '['open', '-a', 'Ableton Live 12 Suite']' returned non-zero exit status 1.
+Hint: Check the app name with --app, for example 'Ableton Live 12 Suite'.

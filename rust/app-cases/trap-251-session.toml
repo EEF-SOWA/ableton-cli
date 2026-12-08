@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["session", "héllo wörld", "--events", "tempo,is_playing", "--count", "5"]
+status.code = 2
+fs.sandbox = true

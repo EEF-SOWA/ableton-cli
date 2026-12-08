@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["live-set", "héllo wörld", "~/Music/Idea.als"]
+status.code = 2
+fs.sandbox = true

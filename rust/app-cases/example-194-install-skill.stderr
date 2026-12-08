@@ -1,0 +1,2 @@
+ERROR [CONFIG_INVALID] CODEX_HOME is not set
+Hint: Set CODEX_HOME before running install-skill.

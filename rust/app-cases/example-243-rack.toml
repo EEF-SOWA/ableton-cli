@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["rack", "variation", "1", "0", "store"]
+status.code = 10
+fs.sandbox = true

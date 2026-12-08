@@ -1,0 +1,5 @@
+Usage: ableton-cli live-set [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli live-set --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

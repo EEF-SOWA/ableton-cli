@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["lom", "héllo wörld", "clip", "audio_to_midi_clip", "melody_to_midi", "--track", "2", "--clip", "0"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,1 @@
+{"ok": false, "command": "set tempo set", "args": {"path": "rust/fixtures/Song.als", "out": "rust/fixtures/Song-out.als", "bpm": 9999.0, "keep_seconds": false, "anchor_beat": null, "anchor_to": null}, "result": null, "error": {"code": "INVALID_ARGUMENT", "message": "bpm must be in [20, 999], got 9999", "hint": "Pass a tempo inside Live's supported range.", "details": null}}

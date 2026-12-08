@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["track", "send", "get", "1", "--track-index", "0"]
+status.code = 10
+fs.sandbox = true

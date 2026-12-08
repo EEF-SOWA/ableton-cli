@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["lom", "set", "clip", "launch_mode", "trigger", "--track", "0", "--clip", "1"]
+status.code = 10
+fs.sandbox = true

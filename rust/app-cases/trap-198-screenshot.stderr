@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] no on-screen window matches 'héllo wörld'
+Hint: Open the plug-in window in Live with the wrench icon in the device title bar, then retry. Screen Recording permission is needed to read window titles.

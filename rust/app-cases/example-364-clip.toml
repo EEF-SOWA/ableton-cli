@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "import-browser", "0", "1", "sounds/Bass Loop.alc", "--mode", "replace", "--import-length", "--import-groove"]
+status.code = 10
+fs.sandbox = true

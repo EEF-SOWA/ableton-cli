@@ -1,0 +1,5 @@
+Usage: ableton-cli transport tempo [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli transport tempo --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

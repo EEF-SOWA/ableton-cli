@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "parameter", "select", "1/32", "--track-name", "Drums", "--device-name", "Beat Repeat", "--parameter-name", "Grid"]
+status.code = 10
+fs.sandbox = true

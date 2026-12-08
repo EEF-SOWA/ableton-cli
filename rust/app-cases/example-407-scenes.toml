@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["scenes", "name", "set", "1", "Build"]
+status.code = 10
+fs.sandbox = true

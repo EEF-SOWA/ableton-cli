@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "groove", "set", "0", "0", "grooves/Hip Hop Boom Bap 16ths 90 bpm.agr"]
+status.code = 10
+fs.sandbox = true

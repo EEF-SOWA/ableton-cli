@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["mixer", "cue-routing", "set", "Ext. Out"]
+status.code = 10
+fs.sandbox = true

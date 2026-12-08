@@ -1,0 +1,5 @@
+Usage: ableton-cli session [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli session --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command '👍🏽 thumbs'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

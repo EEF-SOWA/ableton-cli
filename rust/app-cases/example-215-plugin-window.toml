@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["plugin-window", "open", "--track-index", "2", "--device-index", "1"]
+status.code = 10
+fs.sandbox = true

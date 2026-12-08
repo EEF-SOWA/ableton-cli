@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "song", "export", "audio", "--path", "./renders/remix_mastered.wav"]
+status.code = 10
+fs.sandbox = true

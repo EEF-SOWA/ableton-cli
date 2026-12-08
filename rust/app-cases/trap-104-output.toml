@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "héllo wörld", "analysis", "spectrum", "analyze", "--path", "./renders/remix.wav", "--profile", "anime-club", "--report-out", "./proj/reports/remix_spectrum.json"]
+status.code = 2
+fs.sandbox = true

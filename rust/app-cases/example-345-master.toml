@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["master", "effect", "eq8", "observe", "--device-query", "EQ Eight"]
+status.code = 10
+fs.sandbox = true

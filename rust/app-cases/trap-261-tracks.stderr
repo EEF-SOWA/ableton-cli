@@ -1,0 +1,5 @@
+Usage: ableton-cli tracks [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli tracks --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

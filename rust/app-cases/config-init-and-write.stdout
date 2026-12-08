@@ -1,0 +1,1 @@
+{"ok": true, "command": "config init", "args": {"path": "cfg/config.toml", "dry_run": false}, "result": {"path": "cfg/config.toml", "existed": false, "written": true, "dry_run": false}, "error": null}

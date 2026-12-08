@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "clear", "0", "0", "--start-time", "0.0", "--end-time", "1.0"]
+status.code = 10
+fs.sandbox = true

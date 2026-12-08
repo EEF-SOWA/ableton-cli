@@ -1,0 +1,1 @@
+{"ok": true, "command": "set lint", "args": {"path": "rust/fixtures/Song.als"}, "result": {"path": "rust/fixtures/Song.als", "version": {"major": "5", "minor": "12.0_12402", "creator": "Ableton Live 12.4.6"}, "error_count": 0, "warning_count": 0, "findings": [], "media": {"checked_count": 1, "unchecked_count": 0, "unchecked_by_relative_path_type": {}}}, "error": null}

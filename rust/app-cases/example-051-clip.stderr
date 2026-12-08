@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] audio file not found: loops/drum-break.wav
+Hint: Pass an existing PCM WAV file.

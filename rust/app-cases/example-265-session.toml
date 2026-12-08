@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["session", "capture", "--track-index", "0", "--slot", "0", "--bars", "8", "--start", "32", "--set-routing"]
+status.code = 10
+fs.sandbox = true

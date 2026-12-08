@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "velocity-scale", "0", "0", "--scale", "1.1", "--offset", "-3"]
+status.code = 10
+fs.sandbox = true

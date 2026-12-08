@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["master", "effect", "compressor", "observe", "--device-query", "Compressor"]
+status.code = 10
+fs.sandbox = true

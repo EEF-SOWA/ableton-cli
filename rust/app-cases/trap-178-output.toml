@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "héllo wörld", "song", "export", "audio", "--path", "./renders/remix_mastered.wav"]
+status.code = 2
+fs.sandbox = true

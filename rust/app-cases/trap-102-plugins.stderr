@@ -1,0 +1,5 @@
+Usage: ableton-cli plugins [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli plugins --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command '👍🏽 thumbs'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

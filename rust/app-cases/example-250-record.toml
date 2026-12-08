@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["record", "set", "--session-record", "--count-in", "1"]
+status.code = 10
+fs.sandbox = true

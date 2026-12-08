@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["mixer", "héllo wörld", "set", "--", "-0.2"]
+status.code = 2
+fs.sandbox = true

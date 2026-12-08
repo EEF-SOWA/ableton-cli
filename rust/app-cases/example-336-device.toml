@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "insert", "Limiter", "--main"]
+status.code = 10
+fs.sandbox = true

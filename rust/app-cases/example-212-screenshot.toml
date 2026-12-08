@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["screenshot", "--region", "0,0,1440,900", "--path", "/tmp/live-region.png"]
+status.code = 20
+fs.sandbox = true

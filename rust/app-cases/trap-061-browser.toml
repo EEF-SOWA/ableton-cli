@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["browser", "héllo wörld", "query:Plugins#VST3:<vendor>:<plugin>"]
+status.code = 2
+fs.sandbox = true

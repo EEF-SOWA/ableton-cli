@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "héllo wörld", "write", "--path", "./Song Project/Song.als", "--out", "./Song Project/Song-sends.als", "--track-name", "Keys", "--target", "send.0", "--points-json", '[{"time":0,"value":0.1},{"time":32,"value":0.6}]']
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,5 @@
+Usage: ableton-cli lom [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli lom --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

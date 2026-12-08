@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["tracks", "create", "midi"]
+status.code = 10
+fs.sandbox = true

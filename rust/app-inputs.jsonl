@@ -1,0 +1,24 @@
+{"name": "version", "args": ["--version"]}
+{"name": "config_init_dry_run_json", "args": ["--output", "json", "--config", "cfg/config.toml", "config", "init", "--dry-run"]}
+{"name": "config_init_and_write", "args": ["--output", "json", "--config", "cfg/config.toml", "config", "init"]}
+{"name": "config_show_default_json", "args": ["--output", "json", "--config", "missing/config.toml", "config", "show"], "env": {"ABLETON_CLI_HOST": "127.0.0.1", "ABLETON_CLI_PORT": "8765", "ABLETON_CLI_TIMEOUT_MS": "15000"}}
+{"name": "config_set_port_json", "args": ["--output", "json", "--config", "cfg/config.toml", "config", "set", "port", "9000"]}
+{"name": "config_set_invalid_key", "args": ["--output", "json", "--config", "cfg/config.toml", "config", "set", "nope", "1"]}
+{"name": "config_invalid_port_env", "args": ["--output", "json", "--config", "missing/config.toml", "config", "show"], "env": {"ABLETON_CLI_PORT": "99999"}}
+{"name": "shortcuts_query_json", "args": ["--output", "json", "shortcuts", "--query", "play", "--limit", "5"]}
+{"name": "shortcuts_section_json", "args": ["--output", "json", "shortcuts", "--section", "Transport", "--limit", "3"]}
+{"name": "shortcuts_empty_query_json", "args": ["--output", "json", "shortcuts", "--query", "zzzz-nonexistent-999"]}
+{"name": "plan_tracks_list_json", "args": ["--output", "json", "--config", "missing/config.toml", "--plan", "tracks", "list"]}
+{"name": "dry_run_tempo_set_json", "args": ["--output", "json", "--config", "missing/config.toml", "--dry-run", "transport", "tempo", "set", "128"]}
+{"name": "read_only_rejects_tempo_set", "args": ["--output", "json", "--config", "missing/config.toml", "--read-only", "transport", "tempo", "set", "128"]}
+{"name": "confirmation_required_song_new", "args": ["--output", "json", "--config", "missing/config.toml", "--require-confirmation", "song", "new"]}
+{"name": "ping_unreachable_port", "args": ["--output", "json", "--config", "missing/config.toml", "--port", "19999", "--timeout-ms", "150", "ping"]}
+{"name": "set_inspect_json", "args": ["--output", "json", "set", "inspect", "--path", "rust/fixtures/Song.als"]}
+{"name": "set_lint_json", "args": ["--output", "json", "set", "lint", "--path", "rust/fixtures/Song.als"]}
+{"name": "set_inspect_missing_file", "args": ["--output", "json", "set", "inspect", "--path", "rust/fixtures/nope.als"]}
+{"name": "set_tempo_set_out_of_range", "args": ["--output", "json", "set", "tempo", "set", "--path", "rust/fixtures/Song.als", "--out", "rust/fixtures/Song-out.als", "--bpm", "9999"]}
+{"name": "set_diff_same_json", "args": ["--output", "json", "set", "diff", "--before", "rust/fixtures/Song.als", "--after", "rust/fixtures/Song.als"]}
+{"name": "set_clip_replace_audio_missing_wav", "args": ["--output", "json", "set", "clip", "replace-audio", "--path", "rust/fixtures/Song.als", "--out", "rust/fixtures/Song-out.als", "--track-index", "0", "--scene", "0", "--audio-path", "rust/fixtures/Samples/nope.wav", "--clamp-markers"]}
+{"name": "set_clip_replace_audio_read_only", "args": ["--read-only", "--output", "json", "set", "clip", "replace-audio", "--path", "rust/fixtures/Song.als", "--out", "rust/fixtures/Song-out.als", "--track-index", "0", "--scene", "0", "--audio-path", "rust/fixtures/Samples/short.wav", "--clamp-markers"]}
+{"name": "audio_transients_json", "args": ["--output", "json", "audio", "transients", "--path", "rust/fixtures/Samples/short.wav", "--bpm", "120", "--max-slices", "16"]}
+{"name": "unknown_command", "args": ["--output", "json", "does-not-exist"]}

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "set", "clip", "replace-audio", "--path", "rust/fixtures/Song.als", "--out", "rust/fixtures/Song-out.als", "--track-index", "0", "--scene", "0", "--audio-path", "rust/fixtures/Samples/nope.wav", "--clamp-markers"]
+status.code = 2
+fs.sandbox = true

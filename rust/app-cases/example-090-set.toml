@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["set", "diff", "--from", "./Song Project/Song.als", "--to", "./Song Project/Song-v2.als"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] notes_file could not be read: notes.json
+Hint: Pass a readable UTF-8 JSON file path for --notes-file.

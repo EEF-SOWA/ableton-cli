@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["song", "scale", "set", "--root", "A", "--name", "Minor", "--mode"]
+status.code = 10
+fs.sandbox = true

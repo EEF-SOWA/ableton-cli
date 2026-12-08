@@ -1,0 +1,1 @@
+{"ok": true, "command": "config set", "args": {"key": "port", "value": "9000"}, "result": {"path": "cfg/config.toml", "key": "port", "value": 9000, "settings": {"host": "127.0.0.1", "port": 9000, "timeout_ms": 15000, "log_level": "INFO", "log_file": null, "protocol_version": 3, "config_path": "cfg/config.toml", "auth_token": null}}, "error": null}

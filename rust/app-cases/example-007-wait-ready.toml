@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["wait-ready"]
+status.code = 12
+fs.sandbox = true

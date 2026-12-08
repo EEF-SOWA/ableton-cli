@@ -1,0 +1,5 @@
+Usage: ableton-cli audio stems [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli audio stems --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

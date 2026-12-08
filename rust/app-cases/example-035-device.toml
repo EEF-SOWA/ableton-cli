@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "parameter", "set-display", "--main", "--device-name", "Glue Compressor", "--parameter-name", "Threshold", "--", "-10"]
+status.code = 10
+fs.sandbox = true

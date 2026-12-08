@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "setup-sound"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,5 @@
+Usage: ableton-cli effect compressor set [OPTIONS] VALUE
+Try 'ableton-cli effect compressor set --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Got unexpected extra arguments (0 ratio 0.5)                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

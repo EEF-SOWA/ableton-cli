@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["rack", "param-reset", "1", "0", "3"]
+status.code = 10
+fs.sandbox = true

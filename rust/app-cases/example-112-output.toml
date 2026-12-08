@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "analysis", "loudness", "analyze", "--path", "./renders/remix.wav", "--report-out", "./proj/reports/remix_loudness.json"]
+status.code = 2
+fs.sandbox = true

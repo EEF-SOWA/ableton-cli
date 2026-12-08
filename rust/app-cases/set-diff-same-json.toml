@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "set", "diff", "--before", "rust/fixtures/Song.als", "--after", "rust/fixtures/Song.als"]
+status.code = 2
+fs.sandbox = true

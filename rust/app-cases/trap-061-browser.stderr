@@ -1,0 +1,5 @@
+Usage: ableton-cli browser [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli browser --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

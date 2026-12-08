@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "héllo wörld", "set-display", "4.5", "--return-track-index", "0", "--device-index", "0", "--parameter-name", "Decay"]
+status.code = 2
+fs.sandbox = true

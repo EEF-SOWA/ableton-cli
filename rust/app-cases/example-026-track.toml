@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["track", "routing", "output", "set", "--type", "Master", "--channel", "3/4", "--track-name", "Bass"]
+status.code = 10
+fs.sandbox = true

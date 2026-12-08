@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["install-skill", "--target", "cursor", "--yes"]
+status.code = 0
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["audio", "héllo wörld", "--spec", "./kick.toml", "--out", "/tmp/kick.wav", "--seed", "42"]
+status.code = 2
+fs.sandbox = true

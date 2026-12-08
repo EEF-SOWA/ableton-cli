@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrange", "reenable-automation"]
+status.code = 10
+fs.sandbox = true

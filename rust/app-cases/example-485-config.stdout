@@ -1,0 +1,11 @@
+OK: config show
+{
+  "host": "127.0.0.1",
+  "port": 19999,
+  "timeout_ms": 150,
+  "log_level": "INFO",
+  "log_file": null,
+  "protocol_version": 3,
+  "config_path": "/tmp/ableton-cli-isolated-home/Library/Application Support/ableton-cli/config.toml",
+  "auth_token": null
+}

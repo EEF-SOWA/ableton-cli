@@ -1,0 +1,5 @@
+Usage: ableton-cli return-tracks [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli return-tracks --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

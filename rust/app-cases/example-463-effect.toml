@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["effect", "compressor", "set", "0", "0", "ratio", "0.5"]
+status.code = 2
+fs.sandbox = true

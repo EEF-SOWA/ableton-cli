@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["browser", "items-at-path", "drums/Kits"]
+status.code = 10
+fs.sandbox = true

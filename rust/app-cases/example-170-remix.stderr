@@ -1,0 +1,5 @@
+Usage: ableton-cli remix mix-macro [OPTIONS]
+Try 'ableton-cli remix mix-macro --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Missing option '--project'.                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["live-menu", "run", "Edit", "Unfreeze Track", "--track", "1"]
+status.code = 10
+fs.sandbox = true

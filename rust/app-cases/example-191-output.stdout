@@ -1,0 +1,1 @@
+{"ok": false, "command": "remix qa", "args": {"project": "proj/remix_project.json", "include_mastering": true, "render": "renders/remix_mastered.wav"}, "result": null, "error": {"code": "INVALID_ARGUMENT", "message": "remix manifest not found: proj/remix_project.json", "hint": "Run 'ableton-cli remix init' first or pass the manifest JSON path.", "details": null}}

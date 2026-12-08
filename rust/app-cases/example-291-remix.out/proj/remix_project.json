@@ -1,0 +1,29 @@
+{
+  "ableton_track_refs": {},
+  "analysis_reports": [],
+  "arrangement_plan": null,
+  "assets": [],
+  "detected_bpm": null,
+  "detected_key": null,
+  "generated_assets": [],
+  "master_chain_plan": null,
+  "mastering_targets": {
+    "crest_db_min": 6.0,
+    "integrated_lufs": null,
+    "lra_lu_max": null,
+    "lra_lu_min": null,
+    "notes": "",
+    "profile": "anime-club-demo",
+    "spectrum_profile": "anime-club-balanced",
+    "true_peak_dbtp_max": -1.0
+  },
+  "reference_tracks": [],
+  "rights_status": "private_test",
+  "schema_version": 2,
+  "sections": [],
+  "source_audio_path": "/abs/anime_song.wav",
+  "stems": [],
+  "target_bpm": null,
+  "target_key": null,
+  "time_signature": "4/4"
+}

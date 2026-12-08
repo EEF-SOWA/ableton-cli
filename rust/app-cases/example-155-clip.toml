@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "warp-marker", "add", "0", "0", "--beat-time", "33.0", "--sample-time", "12.345"]
+status.code = 10
+fs.sandbox = true

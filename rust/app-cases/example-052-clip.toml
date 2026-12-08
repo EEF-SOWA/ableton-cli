@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "cut-to-drum-rack", "--source-track", "1", "--source-clip", "0", "--slice-count", "8", "--create-trigger-clip", "--trigger-clip-slot", "1"]
+status.code = 10
+fs.sandbox = true

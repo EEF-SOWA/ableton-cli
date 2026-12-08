@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "update", "0", "0", "--notes-json", '[{"note_id":3,"velocity":90,"probability":0.75}]']
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["browser", "héllo wörld", "Kit", "--path", "drums", "--item-type", "loadable", "--limit", "10"]
+status.code = 2
+fs.sandbox = true

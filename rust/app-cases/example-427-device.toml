@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["device", "parameter", "set", "0.5", "--track-index", "0", "--device-ref", "device:12", "--parameter-index", "0"]
+status.code = 10
+fs.sandbox = true

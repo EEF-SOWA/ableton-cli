@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--show-completion"]
+status.code = 1
+fs.sandbox = true

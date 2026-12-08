@@ -1,0 +1,5 @@
+Usage: ableton-cli set diff [OPTIONS]
+Try 'ableton-cli set diff --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such option: --before                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯

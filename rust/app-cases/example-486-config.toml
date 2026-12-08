@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["config", "set", "protocol_version", "3"]
+status.code = 0
+fs.sandbox = true

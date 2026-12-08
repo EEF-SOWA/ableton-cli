@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] song spec could not be read: song.toml
+Hint: Pass a valid JSON or TOML song spec.

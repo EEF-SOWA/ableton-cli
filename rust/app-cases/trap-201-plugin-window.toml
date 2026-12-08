@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["plugin-window", "héllo wörld", "--device", "Silk"]
+status.code = 2
+fs.sandbox = true

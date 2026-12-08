@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["screenshot", "--window", "Serum", "--path", "/tmp/serum.png"]
+status.code = 2
+fs.sandbox = true

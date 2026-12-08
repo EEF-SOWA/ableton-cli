@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "héllo wörld", "batch", "run", "--continue-on-error", "--steps-file", "./steps.json"]
+status.code = 2
+fs.sandbox = true

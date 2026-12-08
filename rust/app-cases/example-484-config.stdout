@@ -1,0 +1,7 @@
+OK: config init
+{
+  "path": "/tmp/ableton-cli-isolated-home/Library/Application Support/ableton-cli/config.toml",
+  "existed": true,
+  "written": false,
+  "dry_run": true
+}

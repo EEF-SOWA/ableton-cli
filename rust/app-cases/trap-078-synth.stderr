@@ -1,0 +1,5 @@
+Usage: ableton-cli synth [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli synth --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

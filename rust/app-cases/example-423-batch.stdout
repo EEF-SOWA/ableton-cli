@@ -1,0 +1,1 @@
+{"id": "req-1", "ok": false, "result": null, "error": {"code": "ABLETON_NOT_REACHABLE", "message": "Unable to connect to 127.0.0.1:19999", "hint": "Start Ableton Live and enable the Remote Script.", "details": {"step_index": 0, "step_name": "song_info", "completed_steps": 0, "results": []}}}

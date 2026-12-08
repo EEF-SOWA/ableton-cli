@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "héllo wörld", "--source-file", "./loops/drum-break.wav", "--transient", "--bpm", "174", "--max-slices", "16", "--create-trigger-clip", "--trigger-clip-slot", "1"]
+status.code = 2
+fs.sandbox = true

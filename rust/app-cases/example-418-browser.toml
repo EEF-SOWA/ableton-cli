@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["browser", "load", "0", "instruments/Drift"]
+status.code = 10
+fs.sandbox = true

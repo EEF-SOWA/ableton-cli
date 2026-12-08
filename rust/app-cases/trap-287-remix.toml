@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "héllo wörld", "plan", "--project", "./proj/remix_project.json", "--target", "anime-club-demo", "--chain", "utility,eq8,compressor,limiter"]
+status.code = 2
+fs.sandbox = true

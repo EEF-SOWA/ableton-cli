@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["song", "save", "--path", "/tmp/demo.als"]
+status.code = 10
+fs.sandbox = true

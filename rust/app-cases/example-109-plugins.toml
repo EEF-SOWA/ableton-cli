@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["plugins", "list"]
+status.code = 0
+fs.sandbox = true

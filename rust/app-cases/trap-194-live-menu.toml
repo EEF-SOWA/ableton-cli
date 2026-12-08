@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["live-menu", "héllo wörld", "slice", "1", "0"]
+status.code = 2
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["lom", "query", "clip", "get_all_notes_extended", "--track", "0", "--clip", "1"]
+status.code = 10
+fs.sandbox = true

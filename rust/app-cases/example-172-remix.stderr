@@ -1,0 +1,5 @@
+Usage: ableton-cli remix setup-returns [OPTIONS]
+Try 'ableton-cli remix setup-returns --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Missing option '--project'.                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯

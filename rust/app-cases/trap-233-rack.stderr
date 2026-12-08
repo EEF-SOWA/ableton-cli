@@ -1,0 +1,5 @@
+Usage: ableton-cli rack [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli rack --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

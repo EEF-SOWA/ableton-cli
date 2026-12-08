@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["config", "init", "--dry-run"]
+status.code = 0
+fs.sandbox = true

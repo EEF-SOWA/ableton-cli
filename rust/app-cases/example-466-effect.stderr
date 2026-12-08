@@ -1,0 +1,5 @@
+Usage: ableton-cli effect auto-filter set [OPTIONS] VALUE
+Try 'ableton-cli effect auto-filter set --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Got unexpected extra arguments (0 lfo_rate 0.25)                             │
+╰──────────────────────────────────────────────────────────────────────────────╯

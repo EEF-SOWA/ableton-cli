@@ -1,0 +1,5 @@
+Usage: ableton-cli effect compressor observe [OPTIONS]
+Try 'ableton-cli effect compressor observe --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Got unexpected extra arguments (0 0)                                         │
+╰──────────────────────────────────────────────────────────────────────────────╯

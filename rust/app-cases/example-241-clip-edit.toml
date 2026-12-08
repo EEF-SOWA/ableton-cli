@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip-edit", "crop", "0", "1"]
+status.code = 10
+fs.sandbox = true

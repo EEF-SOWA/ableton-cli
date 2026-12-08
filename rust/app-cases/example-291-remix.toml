@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "init", "--source", "/abs/anime_song.wav", "--project", "./proj", "--rights-status", "private_test"]
+status.code = 0
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["master", "effect", "limiter", "set", "0.4", "--device-query", "Limiter", "--parameter-key", "ceiling"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,5 @@
+Usage: ableton-cli audio [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli audio --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

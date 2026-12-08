@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["master", "héllo wörld", "get", "--samples", "20", "--interval-ms", "50"]
+status.code = 2
+fs.sandbox = true

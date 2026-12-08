@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["audio", "groove", "extract", "--path", "./loops/drum-break.wav", "--bpm", "174", "--grid", "1/16", "--out", "groove.json"]
+status.code = 2
+fs.sandbox = true

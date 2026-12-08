@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["view", "select", "--track", "0", "--scene", "2"]
+status.code = 10
+fs.sandbox = true

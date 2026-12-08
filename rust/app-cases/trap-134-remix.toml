@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "héllo wörld", "chords", "--project", "./proj/remix_project.json", "--progression", "Cmaj7 A7 Dm7 G7", "--apply", "--track", "2", "--clip", "0"]
+status.code = 2
+fs.sandbox = true

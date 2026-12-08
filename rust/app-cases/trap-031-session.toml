@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["session", "héllo wörld", "--start", "4", "--bars", "8", "--bypass-main-devices"]
+status.code = 2
+fs.sandbox = true

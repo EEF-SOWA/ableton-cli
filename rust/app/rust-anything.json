@@ -1,0 +1,16 @@
+{
+  "schema": "rust-anything/front-door@1",
+  "name": "ableton-cli",
+  "commands": [
+    "batch",
+    "completion",
+    "config",
+    "doctor",
+    "install-skill",
+    "live-dialog",
+    "plugins",
+    "remix",
+    "shortcuts"
+  ],
+  "units": []
+}

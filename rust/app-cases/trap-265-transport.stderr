@@ -1,0 +1,5 @@
+Usage: ableton-cli transport metronome [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli transport metronome --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

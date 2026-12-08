@@ -1,0 +1,5 @@
+Usage: ableton-cli view [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli view --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

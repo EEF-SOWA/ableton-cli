@@ -1,0 +1,5 @@
+Usage: ableton-cli scenes [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli scenes --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

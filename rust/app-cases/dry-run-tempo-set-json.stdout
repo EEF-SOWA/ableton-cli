@@ -1,0 +1,1 @@
+{"ok": true, "command": "transport tempo set", "args": {"bpm": 128.0}, "result": {"command": "transport tempo set", "remote_command": "transport_tempo_set", "args": {"bpm": 128.0}, "side_effect": {"kind": "write", "idempotent": false, "requires_confirmation": false}, "requires_confirmation": false, "dry_run": true, "will_dispatch": false}, "error": null}

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["install-skill", "--target", "👍🏽 thumbs", "--yes"]
+status.code = 2
+fs.sandbox = true

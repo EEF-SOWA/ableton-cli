@@ -1,0 +1,5 @@
+Usage: ableton-cli doctor [OPTIONS]
+Try 'ableton-cli doctor --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such option: --output                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯

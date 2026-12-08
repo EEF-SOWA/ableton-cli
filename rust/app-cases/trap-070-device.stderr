@@ -1,0 +1,5 @@
+Usage: ableton-cli device [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli device --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,1 @@
+{"ok": true, "command": "tracks list", "args": {}, "result": {"command": "tracks list", "remote_command": "tracks_list", "args": {}, "side_effect": {"kind": "read", "idempotent": true, "requires_confirmation": false}, "requires_confirmation": false, "dry_run": false, "will_dispatch": false}, "error": null}

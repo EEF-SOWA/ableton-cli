@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["mixer", "crossfader", "set", "--", "-0.2"]
+status.code = 10
+fs.sandbox = true

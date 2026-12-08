@@ -1,0 +1,5 @@
+Usage: ableton-cli clip warp [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli clip warp --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

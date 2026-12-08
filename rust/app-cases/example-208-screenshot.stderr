@@ -1,0 +1,2 @@
+ERROR [INTERNAL_ERROR] screencapture failed with exit code 1: screencapture disabled in isolated test harness
+Hint: Grant Screen Recording permission to the terminal running ableton-cli in System Settings > Privacy & Security > Screen Recording.

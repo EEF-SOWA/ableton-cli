@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "héllo wörld", "--source-track", "1", "--source-clip", "0", "--slice-count", "8", "--create-trigger-clip", "--trigger-clip-slot", "1"]
+status.code = 2
+fs.sandbox = true

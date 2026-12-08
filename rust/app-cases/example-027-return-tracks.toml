@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["return-tracks", "rename", "0", "Vocal Reverb"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["effect", "héllo wörld", "set", "0.6", "--track-query", "Bass", "--device-query", "EQ", "--parameter-key", "band1_freq"]
+status.code = 2
+fs.sandbox = true

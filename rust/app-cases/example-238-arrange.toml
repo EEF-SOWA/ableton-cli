@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrange", "jump-by", "-4"]
+status.code = 10
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["remix", "generate", "chords", "--project", "./proj/remix_project.json", "--progression", "i-VI-III-VII", "--key", "F minor", "--voicing", "drop2"]
+status.code = 2
+fs.sandbox = true

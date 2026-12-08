@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "warp", "conform", "0", "0", "--source-bpm", "174", "--target-bpm", "168", "--profile", "full-mix", "--verify"]
+status.code = 10
+fs.sandbox = true

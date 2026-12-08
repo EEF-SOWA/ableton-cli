@@ -1,0 +1,5 @@
+Usage: ableton-cli live-dialog [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli live-dialog --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command '👍🏽 thumbs'.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

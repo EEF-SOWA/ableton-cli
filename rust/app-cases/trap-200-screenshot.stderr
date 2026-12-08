@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] region must be four integers x,y,w,h, got 'héllo wörld'
+Hint: Pass a region such as '0,0,1440,900'.

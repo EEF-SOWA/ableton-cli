@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "notes", "ratchet", "0", "0", "--division", "4", "--probability", "0.6", "--seed", "42"]
+status.code = 10
+fs.sandbox = true

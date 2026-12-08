@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["--output", "json", "audio", "transients", "--path", "rust/fixtures/Samples/short.wav", "--bpm", "120", "--max-slices", "16"]
+status.code = 2
+fs.sandbox = true

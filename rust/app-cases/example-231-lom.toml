@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["lom", "call", "browser", "preview_item", "query:Synths#Drift"]
+status.code = 10
+fs.sandbox = true

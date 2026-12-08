@@ -1,0 +1,5 @@
+Usage: ableton-cli transport [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli transport --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command '日本語'.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯

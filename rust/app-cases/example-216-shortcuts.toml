@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["shortcuts", "--query", "option b", "--limit", "5"]
+status.code = 0
+fs.sandbox = true

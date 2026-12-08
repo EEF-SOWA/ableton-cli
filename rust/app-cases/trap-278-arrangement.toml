@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["arrangement", "héllo wörld", "file", "replace", "0", "0", "--audio-path", "/tmp/replacement.wav"]
+status.code = 2
+fs.sandbox = true

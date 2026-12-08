@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["audio", "héllo wörld", "import", "--project", "./proj/remix_project.json", "--downbeats", "0.0,1.395,2.790"]
+status.code = 2
+fs.sandbox = true

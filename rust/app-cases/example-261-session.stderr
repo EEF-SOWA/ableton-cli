@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] --from file could not be read: snapshot-before.json
+Hint: Provide a readable UTF-8 JSON file for --from.

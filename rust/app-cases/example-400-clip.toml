@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["clip", "place-pattern", "0", "--clip", "0", "--scenes", "Intro,Drop,Peak"]
+status.code = 10
+fs.sandbox = true

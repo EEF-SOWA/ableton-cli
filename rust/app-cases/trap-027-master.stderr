@@ -1,0 +1,5 @@
+Usage: ableton-cli master [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli master --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

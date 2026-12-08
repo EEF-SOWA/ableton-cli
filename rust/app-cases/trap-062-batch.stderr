@@ -1,0 +1,5 @@
+Usage: ableton-cli batch [OPTIONS] COMMAND [ARGS]...
+Try 'ableton-cli batch --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'héllo wörld'.                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

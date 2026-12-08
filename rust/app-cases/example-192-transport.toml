@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["transport", "stop"]
+status.code = 10
+fs.sandbox = true

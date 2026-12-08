@@ -1,0 +1,4 @@
+bin.name = "ableton-cli"
+args = ["audio", "sections", "import", "--project", "./proj/remix_project.json", "--sections", "intro:1-8,chorus:33-48"]
+status.code = 2
+fs.sandbox = true

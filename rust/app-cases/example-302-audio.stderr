@@ -1,0 +1,2 @@
+ERROR [INVALID_ARGUMENT] spec file could not be read: kick.toml
+Hint: Check --spec and --out.

@@ -1,0 +1,5 @@
+Usage: ableton-cli remix setup-sidechain [OPTIONS]
+Try 'ableton-cli remix setup-sidechain --help' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ Missing option '--project'.                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
