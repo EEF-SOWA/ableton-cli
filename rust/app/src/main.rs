@@ -15,6 +15,7 @@ mod installer;
 mod lom_cmds;
 mod master_cmds;
 mod mixer_cmds;
+mod notes;
 mod original;
 mod output;
 mod platform_paths;
