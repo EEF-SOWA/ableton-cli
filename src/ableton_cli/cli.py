@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import signal
 import sys
 
 from .app_factory import create_app
@@ -19,4 +20,7 @@ def __getattr__(name: str):  # noqa: ANN202
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        # The MCP server stops a timed-out run with Ctrl+Break; make it a KeyboardInterrupt.
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     create_app(argv=sys.argv[1:])()

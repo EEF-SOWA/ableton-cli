@@ -542,22 +542,6 @@ def _m(
     return ClientMethodSpec(remote_command=remote_command, params=params, returns=returns)
 
 
-#: Optional target selectors shared by the lom_* client methods.
-_LOM_TARGET_PARAMS = tuple(
-    _p(name, f"{kind} | None", default="None")
-    for name, kind in (
-        ("track", "int"),
-        ("clip", "int"),
-        ("scene", "int"),
-        ("track_ref", "RefPayload"),
-        ("device_ref", "RefPayload"),
-        ("chain", "int"),
-        ("note", "int"),
-        ("parameter", "int"),
-        ("index", "int"),
-    )
-)
-
 #: Every pass-through client method, sorted by name. Transcribed from the
 #: hand-written mixins by AST, not by hand. ``tools/generate_client_methods.py``
 #: turns this into ``client/_client_generated.py``.
@@ -757,41 +741,6 @@ CLIENT_METHOD_SPECS: tuple[ClientMethodSpec, ...] = (
     _m("locator_add", (_p("time", "float"), _p("name", "str"))),
     _m("locator_delete", (_p("index", "int"),)),
     _m("locators_list", ()),
-    _m(
-        "lom_call",
-        (
-            _p("kind", "str"),
-            _p("method", "str"),
-            _p("args", "list[Any]"),
-            *_LOM_TARGET_PARAMS,
-        ),
-    ),
-    _m("lom_describe", (_p("kind", "str"), *_LOM_TARGET_PARAMS)),
-    _m(
-        "lom_get",
-        (
-            _p("kind", "str"),
-            *_LOM_TARGET_PARAMS,
-        ),
-    ),
-    _m(
-        "lom_query",
-        (
-            _p("kind", "str"),
-            _p("method", "str"),
-            _p("args", "list[Any]"),
-            *_LOM_TARGET_PARAMS,
-        ),
-    ),
-    _m(
-        "lom_set",
-        (
-            _p("kind", "str"),
-            _p("prop", "str"),
-            _p("value", "Any"),
-            *_LOM_TARGET_PARAMS,
-        ),
-    ),
     _m("master_devices_list", ()),
     _m("master_effect_keys", (_p("effect_type", "str"),)),
     _m("master_effect_observe", (_p("effect_type", "str"), _p("device_ref", "dict[str, Any]"))),

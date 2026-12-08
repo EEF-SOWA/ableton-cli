@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +24,7 @@ def _fake_screencapture(monkeypatch, calls: list[list[str]], *, returncode: int 
         return _Completed(returncode=returncode, stderr="boom" if returncode else "")
 
     monkeypatch.setattr("ableton_cli.screenshot.subprocess.run", run)
-    monkeypatch.setattr("ableton_cli.screenshot.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.screenshot.sys", SimpleNamespace(platform="darwin"))
 
 
 def test_capture_screenshot_writes_png_and_reports_size(monkeypatch, tmp_path: Path) -> None:
@@ -67,7 +68,7 @@ def test_capture_screenshot_reports_screencapture_failure(monkeypatch, tmp_path:
 
 
 def test_capture_screenshot_rejects_other_platforms(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("ableton_cli.screenshot.sys.platform", "linux")
+    monkeypatch.setattr("ableton_cli.screenshot.sys", SimpleNamespace(platform="linux"))
 
     with pytest.raises(AppError) as excinfo:
         capture_screenshot(path=tmp_path / "shot.png")
@@ -80,7 +81,7 @@ def test_screencapture_timeout_is_reported(monkeypatch, tmp_path: Path) -> None:
         raise subprocess.TimeoutExpired(cmd=command, timeout=30)
 
     monkeypatch.setattr("ableton_cli.screenshot.subprocess.run", run)
-    monkeypatch.setattr("ableton_cli.screenshot.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.screenshot.sys", SimpleNamespace(platform="darwin"))
 
     with pytest.raises(AppError) as excinfo:
         capture_screenshot(path=tmp_path / "shot.png")

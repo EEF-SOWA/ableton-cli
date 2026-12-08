@@ -819,3 +819,24 @@ def test_command_without_an_idempotency_key_sends_no_key(monkeypatch) -> None:
     client.execute_remote_command("add_notes_to_clip", {})
 
     assert "idempotency_key" not in requests[0]["meta"]
+
+
+def test_lom_client_methods_flatten_target_into_remote_payload(monkeypatch) -> None:
+    client = AbletonClient(_settings())
+    requests = _capture_requests(monkeypatch, client)
+    target = {"kind": "track", "track": 2}
+
+    client.lom_get(target)
+    client.lom_describe(target)
+    client.lom_set(target, "mute", True)
+    client.lom_call(target, "stop_all_clips", [False])
+    client.lom_query(target, "str_for_value", [0.5])
+
+    assert [(req["name"], req["args"]) for req in requests] == [
+        ("lom_get", {"kind": "track", "track": 2}),
+        ("lom_describe", {"kind": "track", "track": 2}),
+        ("lom_set", {"kind": "track", "track": 2, "prop": "mute", "value": True}),
+        ("lom_call", {"kind": "track", "track": 2, "method": "stop_all_clips", "args": [False]}),
+        ("lom_query", {"kind": "track", "track": 2, "method": "str_for_value", "args": [0.5]}),
+    ]
+    assert target == {"kind": "track", "track": 2}

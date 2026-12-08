@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,8 +21,8 @@ _SNARE = (150.0, 168.0)
 
 @pytest.fixture(autouse=True)
 def _macos(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ableton_cli.live_menu.sys.platform", "darwin")
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_menu.sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
 
 
 class _Recorder:

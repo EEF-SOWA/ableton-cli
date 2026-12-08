@@ -61,14 +61,20 @@ def resolve_groups(
 def _run(
     argv: list[str], timeout: float, grace: float = _INTERRUPT_GRACE_S
 ) -> subprocess.CompletedProcess[str]:
+    # Windows cannot send SIGINT to one child; Ctrl+Break reaches it in its own process group.
+    windows = sys.platform == "win32"
     with subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0,
     ) as process:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             # SIGINT, not SIGKILL: the CLI's finally blocks undo solo, bypass and temp tracks.
-            process.send_signal(signal.SIGINT)
+            process.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
             try:
                 stdout, stderr = process.communicate(timeout=grace)
             except subprocess.TimeoutExpired:

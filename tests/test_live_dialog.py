@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from ableton_cli.errors import AppError
@@ -37,7 +39,7 @@ def test_non_recovery_dialog_is_not_recovery() -> None:
 
 
 def test_click_recover_clicks_yes_only_for_recovery_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
     scripts: list[str] = []
 
     def osascript(script: str) -> str:
@@ -49,7 +51,7 @@ def test_click_recover_clicks_yes_only_for_recovery_dialog(monkeypatch: pytest.M
 
 
 def test_click_recover_leaves_other_dialogs_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
     scripts: list[str] = []
 
     def osascript(script: str) -> str:
@@ -80,7 +82,7 @@ def test_wait_and_recover_gives_up_after_the_wait() -> None:
 
 
 def test_read_live_dialog_skips_osascript_off_macos(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "linux")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="linux"))
 
     def osascript(_script: str) -> str:
         raise AssertionError("osascript must not run off macOS")
@@ -92,7 +94,7 @@ def test_read_live_dialog_skips_osascript_off_macos(monkeypatch: pytest.MonkeyPa
 def test_click_recover_can_decline_and_close_single_button_dialogs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
     scripts: list[str] = []
     shown = [_RECOVERY]
 

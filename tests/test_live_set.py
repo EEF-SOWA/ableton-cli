@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,11 +11,16 @@ from ableton_cli.live_set import document_path, open_set, restart_set, save_set
 
 _SAVE_CHANGES = "T|Save changes to 'Untitled'?\nB|Yes\nB|No\nB|Cancel\n"
 
+# These fake Live's AXDocument as file://<tmp_path>, a URL only a POSIX path makes.
+_posix_tmp_path = pytest.mark.skipif(
+    sys.platform == "win32", reason="live-set is macOS only and reads POSIX file URLs"
+)
+
 
 @pytest.fixture(autouse=True)
 def _macos(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ableton_cli.live_set.sys.platform", "darwin")
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.live_set.sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
 
 
 def test_document_path_reads_the_file_url() -> None:
@@ -51,6 +58,7 @@ def test_save_refuses_a_set_without_a_file_and_clicks_save_otherwise() -> None:
     assert any('menu item "Save Live Set"' in s for s in scripts)
 
 
+@_posix_tmp_path
 def test_open_fails_on_the_save_changes_dialog_unless_told_what_to_do(tmp_path: Path) -> None:
     target = tmp_path / "Idea.als"
     target.write_bytes(b"x")
@@ -96,6 +104,7 @@ def test_open_fails_on_the_save_changes_dialog_unless_told_what_to_do(tmp_path: 
     assert 'description is "No"' in clicks[0]
 
 
+@_posix_tmp_path
 def test_open_without_a_dialog_returns_an_empty_list(tmp_path: Path) -> None:
     target = tmp_path / "Idea.als"
     target.write_bytes(b"x")
@@ -117,6 +126,7 @@ def test_open_rejects_a_missing_or_non_als_file(tmp_path: Path) -> None:
         assert exc.value.exit_code == ExitCode.INVALID_ARGUMENT
 
 
+@_posix_tmp_path
 def test_restart_saves_quits_answers_dialogs_reopens_and_waits_for_ping(tmp_path: Path) -> None:
     target = tmp_path / "Idea.als"
     target.write_bytes(b"x")
@@ -216,6 +226,7 @@ def test_restart_does_not_ping_while_the_set_is_still_loading(tmp_path: Path) ->
     assert pings == ["ping"]  # only the wait before the open
 
 
+@_posix_tmp_path
 def test_open_matches_symlinked_document_path(tmp_path: Path) -> None:
     real_dir = tmp_path / "real"
     real_dir.mkdir()

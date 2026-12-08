@@ -5,12 +5,19 @@ from typing import Any
 
 import pytest
 
+from ableton_cli.client._client_lom import _AbletonClientLomMixin
 
-class _RecordingClient:
+
+class _RecordingClient(_AbletonClientLomMixin):
     """Records the kwargs every client method receives and echoes them back."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _call(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        payload = dict(args or {})
+        self.calls.append((name, payload))
+        return {"echo": payload}
 
     def __getattr__(self, name: str):  # noqa: ANN204
         def _method(**kwargs: Any) -> dict[str, Any]:

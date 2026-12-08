@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +11,15 @@ from ableton_cli.errors import AppError
 from ableton_cli.live_dialog import click_button, read_live_dialog
 from ableton_cli.live_menu import click_menu, freeze_track, group_tracks, ungroup_track
 from ableton_cli.live_set import open_set
+
+
+@pytest.fixture(autouse=True)
+def _macos(monkeypatch: pytest.MonkeyPatch) -> None:
+    darwin = SimpleNamespace(platform="darwin")
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", darwin)
+    monkeypatch.setattr("ableton_cli.live_menu.sys", darwin)
+    monkeypatch.setattr("ableton_cli.live_set.sys", darwin)
+
 
 _DENIED = OSError("execution error: osascript is not allowed assistive access. (1719)")
 
@@ -53,8 +61,7 @@ def _desktop_with(trees: dict[str, dict[str, Any]], clicks: list[list[str]]):
     return desktop
 
 
-def test_read_live_dialog_falls_back_to_agent_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
+def test_read_live_dialog_falls_back_to_agent_desktop() -> None:
     clicks: list[list[str]] = []
     dialog = read_live_dialog(_osascript_denied, _desktop_with({"alert": _RECOVERY_TREE}, clicks))
 
@@ -64,11 +71,7 @@ def test_read_live_dialog_falls_back_to_agent_desktop(monkeypatch: pytest.Monkey
     assert clicks == []
 
 
-def test_read_live_dialog_stays_none_when_agent_desktop_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
-
+def test_read_live_dialog_stays_none_when_agent_desktop_fails() -> None:
     assert read_live_dialog(_osascript_denied, _desktop_with({}, [])) is None
 
 
@@ -115,7 +118,7 @@ class _Client:
         self.selected.append(track_ref)
         return {}
 
-    def lom_get(self, **_: object) -> dict[str, Any]:
+    def lom_get(self, _target: dict[str, object]) -> dict[str, Any]:
         return {"values": {"is_frozen": True, "is_foldable": True}}
 
 
@@ -141,7 +144,6 @@ def _osascript_denied_for_system_events(script: str) -> str:
 def test_freeze_without_accessibility_selects_by_view_select_then_clicks_the_menu(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
     clicks: list[list[str]] = []
     trees = {"menubar": _MENU_BAR_TREE, "menu": _EDIT_MENU_TREE}
     _run_agent_desktop_as(_desktop_with(trees, clicks), monkeypatch)
@@ -165,7 +167,6 @@ def test_freeze_without_accessibility_selects_by_view_select_then_clicks_the_men
 def test_ungroup_without_accessibility_selects_by_view_select_then_clicks_the_menu(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
     clicks: list[list[str]] = []
     menu = {
         "role": "menu",
@@ -192,7 +193,6 @@ def test_ungroup_without_accessibility_selects_by_view_select_then_clicks_the_me
 def test_group_without_accessibility_says_it_needs_the_grant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
     _run_agent_desktop_as(_desktop_with({}, []), monkeypatch)
 
     with pytest.raises(AppError, match="needs Accessibility permission"):
@@ -209,7 +209,6 @@ def test_group_without_accessibility_says_it_needs_the_grant(
 def test_freeze_does_not_fall_back_on_other_header_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
     clicks: list[list[str]] = []
     _run_agent_desktop_as(_desktop_with({}, clicks), monkeypatch)
 
@@ -230,9 +229,8 @@ def test_freeze_does_not_fall_back_on_other_header_errors(
     [("Idea", True), ("Ideas", False), ("Idea [Song Project]", False), ("Serum", False)],
 )
 def test_open_set_fallback_matches_the_window_title(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, title: str, opened: bool
+    tmp_path: Path, title: str, opened: bool
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
     target = tmp_path / "Idea.als"
     target.write_bytes(b"x")
 

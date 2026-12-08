@@ -69,8 +69,8 @@ def _parse_value(raw: str) -> Any:
         return raw
 
 
-def _lom_kwargs(params: dict[str, Any]) -> dict[str, Any]:
-    """Target payload from the shared lom options in click's ctx.params."""
+def _lom_target(params: dict[str, Any]) -> dict[str, Any]:
+    """Target from the shared lom options in click's ctx.params."""
     return {
         "kind": params["kind"],
         "track": params["track"],
@@ -100,8 +100,8 @@ def lom_get(
     index: IndexOpt = None,
 ) -> None:
     """Read the whitelisted properties of one Live object."""
-    kwargs = _lom_kwargs(ctx.params)
-    _run(ctx, "lom get", kwargs, lambda c: c.lom_get(**kwargs))
+    target = _lom_target(ctx.params)
+    _run(ctx, "lom get", target, lambda c: c.lom_get(target))
 
 
 # Negative values such as -10 would otherwise be parsed as unknown options.
@@ -122,12 +122,9 @@ def lom_set(
     index: IndexOpt = None,
 ) -> None:
     """Set one whitelisted property of a Live object."""
-    kwargs = {
-        **_lom_kwargs(ctx.params),
-        "prop": prop,
-        "value": _parse_value(value),
-    }
-    _run(ctx, "lom set", kwargs, lambda c: c.lom_set(**kwargs))
+    target = _lom_target(ctx.params)
+    kwargs = {**target, "prop": prop, "value": _parse_value(value)}
+    _run(ctx, "lom set", kwargs, lambda c: c.lom_set(target, prop, kwargs["value"]))
 
 
 # Negative arguments such as -2 would otherwise be parsed as unknown options.
@@ -150,12 +147,9 @@ def lom_call(
     index: IndexOpt = None,
 ) -> None:
     """Call one whitelisted method of a Live object."""
-    kwargs = {
-        **_lom_kwargs(ctx.params),
-        "method": method,
-        "args": [_parse_value(arg) for arg in args or []],
-    }
-    _run(ctx, "lom call", kwargs, lambda c: c.lom_call(**kwargs))
+    target = _lom_target(ctx.params)
+    kwargs = {**target, "method": method, "args": [_parse_value(arg) for arg in args or []]}
+    _run(ctx, "lom call", kwargs, lambda c: c.lom_call(target, method, kwargs["args"]))
 
 
 # Negative arguments such as -2 would otherwise be parsed as unknown options.
@@ -178,12 +172,9 @@ def lom_query(
     index: IndexOpt = None,
 ) -> None:
     """Call one whitelisted read-only method of a Live object."""
-    kwargs = {
-        **_lom_kwargs(ctx.params),
-        "method": method,
-        "args": [_parse_value(arg) for arg in args or []],
-    }
-    _run(ctx, "lom query", kwargs, lambda c: c.lom_query(**kwargs))
+    target = _lom_target(ctx.params)
+    kwargs = {**target, "method": method, "args": [_parse_value(arg) for arg in args or []]}
+    _run(ctx, "lom query", kwargs, lambda c: c.lom_query(target, method, kwargs["args"]))
 
 
 @lom_app.command("describe")
@@ -201,8 +192,8 @@ def lom_describe(
     index: IndexOpt = None,
 ) -> None:
     """List the whitelisted properties and methods of a Live object and its unlisted names."""
-    kwargs = _lom_kwargs(ctx.params)
-    _run(ctx, "lom describe", kwargs, lambda c: c.lom_describe(**kwargs))
+    target = _lom_target(ctx.params)
+    _run(ctx, "lom describe", target, lambda c: c.lom_describe(target))
 
 
 @arrange_app.command("duplicate-track")

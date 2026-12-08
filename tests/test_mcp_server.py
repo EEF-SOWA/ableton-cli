@@ -185,10 +185,13 @@ def test_run_interrupts_a_timed_out_child_so_its_cleanup_runs() -> None:
     from ableton_cli.mcp_server.server import _run
 
     child = (
-        "import sys, time\n"
+        "import signal, sys, time\n"
+        "if sys.platform == 'win32':  # as ableton_cli.cli.main does\n"
+        "    signal.signal(signal.SIGBREAK, signal.default_int_handler)\n"
         "try:\n"
         "    print('started', flush=True)\n"
-        "    time.sleep(30)\n"
+        "    for _ in range(300):  # Ctrl+Break never wakes one long sleep on Windows\n"
+        "        time.sleep(0.1)\n"
         "except KeyboardInterrupt:\n"
         "    pass\n"
         "finally:\n"

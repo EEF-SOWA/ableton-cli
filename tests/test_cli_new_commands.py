@@ -3590,9 +3590,9 @@ class _LomClientStub:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, object]]] = []
 
-    def lom_set(self, **kwargs):  # noqa: ANN003, ANN201
-        self.calls.append(("lom_set", kwargs))
-        return {"prop": kwargs["prop"], "value": kwargs["value"]}
+    def lom_set(self, target, prop, value):  # noqa: ANN001, ANN201
+        self.calls.append(("lom_set", {**target, "prop": prop, "value": value}))
+        return {"prop": prop, "value": value}
 
     def song_jump_by(self, beats):  # noqa: ANN001, ANN201
         self.calls.append(("song_jump_by", {"beats": beats}))

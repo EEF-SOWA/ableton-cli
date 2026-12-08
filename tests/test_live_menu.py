@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,8 +20,9 @@ _HEADERS = "W|0|0|1500|900\nR|Kick|100|100|100|60\nR|Snare|100|160|100|60\nR|Hat
 
 @pytest.fixture(autouse=True)
 def _macos(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ableton_cli.live_menu.sys.platform", "darwin")
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
+    # Swap the module's sys: setting sys.platform itself breaks platformdirs on Windows.
+    monkeypatch.setattr("ableton_cli.live_menu.sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
 
 
 def _no_wait(_seconds: float) -> None:
@@ -61,15 +63,15 @@ class _FakeLive:
         self.selected.append((track_ref, clip))
         return {}
 
-    def lom_get(self, kind: str, track: int) -> dict[str, object]:
+    def lom_get(self, target: dict[str, object]) -> dict[str, object]:
         self.polls += 1
-        name = self.names[track]
+        name = self.names[int(target["track"])]
         values = {
             "is_grouped": name in self.grouped,
             "is_foldable": name in self.foldable,
             "is_frozen": self.polls >= self.frozen_on_poll,
         }
-        return {"target": {"kind": kind, "track": track}, "values": values}
+        return {"target": target, "values": values}
 
 
 def _live(client: _FakeLive, *, headers: str = _HEADERS, scripts: list[str] | None = None):
@@ -210,11 +212,9 @@ def test_group_out_of_range_exits_with_invalid_argument(runner, cli_app, monkeyp
     assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
 
 
-def test_freeze_closes_lives_refusal_and_reports_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_freeze_closes_lives_refusal_and_reports_it() -> None:
     from ableton_cli import live_menu
 
-    monkeypatch.setattr("ableton_cli.live_menu.sys.platform", "darwin")
-    monkeypatch.setattr("ableton_cli.live_dialog.sys.platform", "darwin")
     clicked: list[str] = []
     state = {"dialog": 'T|Track "A" cannot be frozen because it has no audio output.\nB|OK\n'}
 
@@ -241,7 +241,7 @@ def test_freeze_closes_lives_refusal_and_reports_it(monkeypatch: pytest.MonkeyPa
         def view_select(self, **_kw: object) -> dict[str, object]:
             return {}
 
-        def lom_get(self, **_kw: object) -> dict[str, object]:
+        def lom_get(self, _target: dict[str, object]) -> dict[str, object]:
             raise AssertionError("Live is blocked by the dialog; it must not be called")
 
     with pytest.raises(AppError) as exc:
@@ -330,13 +330,10 @@ def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
     from ableton_cli.live_menu import flatten_track, unfreeze_track
 
     class _FrozenLive(_FakeLive):
-        def lom_get(self, kind: str, track: int) -> dict[str, object]:
+        def lom_get(self, target: dict[str, object]) -> dict[str, object]:
             self.polls += 1
             # Poll 1 is the pre-check; poll 2 is still frozen; poll 3 finishes.
-            return {
-                "target": {"kind": kind, "track": track},
-                "values": {"is_frozen": self.polls < 3},
-            }
+            return {"target": target, "values": {"is_frozen": self.polls < 3}}
 
     client = _FrozenLive(["Kick"])
     scripts: list[str] = []
@@ -420,11 +417,11 @@ def test_flatten_counts_slow_polls_against_wall_clock_deadline() -> None:
     now = [0.0]
 
     class _SlowFrozen(_FakeLive):
-        def lom_get(self, kind: str, track: int) -> dict[str, object]:
+        def lom_get(self, target: dict[str, object]) -> dict[str, object]:
             self.polls += 1
             if self.polls > 1:
                 now[0] += 20.0  # each post-click poll blocks Live for 20 s
-            return {"target": {"kind": kind, "track": track}, "values": {"is_frozen": True}}
+            return {"target": target, "values": {"is_frozen": True}}
 
     client = _SlowFrozen(["Kick"])
     result = flatten_track(

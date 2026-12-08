@@ -325,7 +325,8 @@ def group_tracks(
     grouped = [
         i
         for i, name in enumerate(after)
-        if name in wanted and client.lom_get(kind="track", track=i)["values"].get("is_grouped")
+        if name in wanted
+        and client.lom_get({"kind": "track", "track": i})["values"].get("is_grouped")
     ]
     if len(after) != len(names) + 1 or len(grouped) != len(wanted):
         raise _fail(
@@ -351,7 +352,7 @@ def ungroup_track(
             "Use an index from tracks list.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    if not client.lom_get(kind="track", track=track)["values"].get("is_foldable"):
+    if not client.lom_get({"kind": "track", "track": track})["values"].get("is_foldable"):
         raise _fail(
             f"Track {track} is not a group track",
             "Ungroup a group track.",
@@ -378,7 +379,7 @@ def _select_frozen_track(
             "Use an index from tracks list.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    if not client.lom_get(kind="track", track=track)["values"].get("is_frozen"):
+    if not client.lom_get({"kind": "track", "track": track})["values"].get("is_frozen"):
         raise _fail(
             f"Track {track} is not frozen",
             "Freeze the track first.",
@@ -402,7 +403,9 @@ def _wait_frozen(
     while True:
         sleep(0.5)
         _raise_if_refused(osascript)
-        is_frozen = bool(client.lom_get(kind="track", track=track)["values"].get("is_frozen"))
+        is_frozen = bool(
+            client.lom_get({"kind": "track", "track": track})["values"].get("is_frozen")
+        )
         if is_frozen is want_frozen:
             return True
         if clock() >= deadline:
