@@ -59,7 +59,7 @@ Before Wave 8 cutover, port the remaining Python-fallback subcommands (all retur
   `safe-env.sh` isolates `HOME` (`/tmp/ableton-cli-isolated-home`), forces `ABLETON_CLI_PORT=19999` and `ABLETON_CLI_TIMEOUT_MS=150`, and shadows `osascript`, `screencapture`, `open`, and `agent-desktop` via `rust/isolated-bin/`.
 - **Differential harnesses:** Invoke `.venv/bin/ableton-cli` (under `./rust/safe-env.sh`) instead of `uv run ableton-cli` to avoid macOS `CFPropertyListCreateFromXMLData()` stderr warnings polluting stderr comparisons.
 - **Public build:** Rebuild `rust/app/target/debug/ableton-cli` (`cd rust/app && cargo build`) before every `app replay`.
-- **Tracked vs untracked docs:** Root `PROGRESS.md` and `HANDOFF.md` are intentionally untracked; do NOT commit them unless asked. Commit tracked updates (`rust/MAP.md`, `rust/HANDOFF.md`, `rust/app-cases/replay-report.md`, `rust/app/**`).
+- **Single source of truth:** Keep port status in tracked `rust/HANDOFF.md` and `rust/MAP.md` only (untracked root duplicates removed).
 
 ## Key References
 - Plan & ADRs: `rust/MAP.md`, `rust/DECISIONS.md`, `rust/GLOSSARY.md`, `rust/PORT_MAP.md`

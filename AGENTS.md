@@ -27,6 +27,8 @@ Read what the task needs. The main sources are:
 - `docs/plugins.md` — plugin API and packaging.
 - `docs/computer-use/README.md` — GUI fallback policy and playbooks.
 - `.quality-harness.yml` and `docs/quality-harness-phase2.md` — harness limits.
+- `rust/HANDOFF.md` and `rust/MAP.md` — ongoing whole-app Rust port (`rust/app`) status, ADRs, and next-wave checklist.
+- `./rust/safe-env.sh` — mandatory wrapper for all `rust-anything app record|replay|front-door|wire|lift` runs so recorded examples never touch running Live (`127.0.0.1:8766`) or real `$HOME`.
 
 ## Layout
 

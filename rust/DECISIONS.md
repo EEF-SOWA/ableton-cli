@@ -28,7 +28,7 @@ Consequences: Automation and agent callers experience drop-in compatibility; `cl
 Status: accepted (2026-12-09)
 Context: Primary user environment is macOS Apple Silicon (`aarch64-apple-darwin`), with x86_64 macOS compatibility desirable. Existing `rust/audio-analysis-rs` uses Rust edition `2024`.
 Decision: Target `aarch64-apple-darwin` first (portable Rust with `#[cfg(target_os = "macos")]` guards for macOS GUI/CoreGraphics helpers, compatible with `x86_64-apple-darwin`). Use Rust edition `2024` and keep the original Python `ableton-cli` alongside `rust/app` until `app lift` passes 100% replay with 0% fallback. Stop for user review at each wave checkpoint.
-Consequences: Safe incremental cutover with `RUST_ANYTHING_UNIT_<NAME>=original` kill switches per wired unit.
+Consequences: Safe incremental cutover with `RUST_ANYTHING_UNIT_CORE=original` kill switch for ported `rust/app` routes (per ADR-009), while standalone unit crates such as `rust/audio-analysis-rs` retain per-unit kill switches (`RUST_ANYTHING_UNIT_<NAME>=original`).
 
 ## ADR-006: Dependency Replacements
 Status: accepted (2026-12-09)
@@ -52,11 +52,11 @@ Consequences: Recordings are 100% deterministic, repeatable, and safe to run whi
 ## ADR-008: Static Subcommand Dispatch Replaces Dynamic Imports
 Status: accepted (2026-12-09)
 Context: `rust-anything analyze` flagged `src/ableton_cli/` and `src/ableton_cli/audio_analysis/` as `blocked` due to `importlib.import_module` in `app_factory.py:117` (lazy subcommand loading) and `transient.py:380` (loading `audio_analysis_rs`).
-Decision: Replace dynamic subcommand module imports with static `clap` subcommand registration in `rust/app`, and call `audio_analysis_rs::port` directly as a Rust library dependency.
+Decision: Replace dynamic subcommand module imports with static Rust command dispatch (`runtime::run` + command modules ahead of the `clap` front door until Wave 8 cutover) in `rust/app`, and call `audio_analysis_rs::port` directly as a Rust library dependency.
 Consequences: Both `blocked` flags are resolved cleanly with zero dynamic code loading.
 
 ## ADR-009: Wave 1 Core Runtime Lives In `rust/app`; Unmodeled Input Falls Back
 Status: accepted (2026-12-09)
 Context: `analyze` marks `src/ableton_cli/` (errors, output, config, shortcuts, runtime) as one `blocked` unit, so there is no bridgeable unit crate or `port.rs` for `app wire` to attach. `units/mod.rs` is rewritten by every `app wire`.
-Decision: Port `errors`, `output`, `config`, `shortcuts` and the root option flow as modules of `rust/app` (`src/{errors,output,config,shortcuts,runtime,commands,pystr}.rs`) and call `runtime::run` from `main.rs` before the clap front door. `runtime::run` handles an argv only when the original's parser would accept it and every value stays inside what the port models. Everything else (help, usage errors, `--plan`, `--dry-run`, `--compact` over 20 rows, log files, non-ASCII or oversized integers, floats/dates/tables in config files, I/O failures) returns `None` and the original answers. `RUST_ANYTHING_UNIT_CORE=original` sends every ported route back to the original.
+Decision: Port the CLI core (`errors`, `output`, `config`, `shortcuts`, `runtime`, `commands`) and wave command modules directly into `rust/app` (`src/`) and call `runtime::run` from `main.rs` before the clap front door. `runtime::run` handles an argv only when the original's parser would accept it and every value stays inside what the port models. Unmodeled inputs (`--help`, Click usage/trap errors, deferred Wave 4/5/7 subcommands, non-ASCII or oversized integers, floats/tables/dates in TOML config files, and edge values such as `NaN`/malformed JSON error messages) return `None` or `Stop::Fallback` so the original answers. `RUST_ANYTHING_UNIT_CORE=original` sends every ported route back to the original.
 Consequences: `app wire` is not used for Wave 1. The original stays the oracle for each declined case, so parity holds by construction there. The ported set grows by removing a decline once the code behind it is ported.
