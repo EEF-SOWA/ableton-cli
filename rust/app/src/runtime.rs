@@ -1,28 +1,53 @@
 //! The root command line, bootstrap and shared command flow, as in
 //! `app_factory.py`, `bootstrap.py` and `runtime.py`.
 
+use std::fs::OpenOptions;
 use std::process::ExitCode;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::client::AbletonClient;
+use crate::command_registry;
 use crate::commands::{self, Executed};
+use crate::compact::{self, LARGE_ARRAY_THRESHOLD};
 use crate::config::{self, Overrides, Settings};
 use crate::errors::{AppError, Stop};
 use crate::output::{self, OutputMode};
+use crate::platform_paths::PlatformPaths;
+use crate::plugins;
 use crate::pystr::{self, IntParse};
 
 /// `__version__` in `src/ableton_cli/__init__.py`.
-const VERSION: &str = "0.6.0";
+pub const VERSION: &str = "0.6.0";
 
 /// `RUST_ANYTHING_UNIT_CORE=original` sends every route of this port back to the original.
 const KILL_SWITCH: &str = "RUST_ANYTHING_UNIT_CORE";
 
 pub struct Runtime {
     pub settings: Settings,
+    pub platform_paths: PlatformPaths,
     pub output: OutputMode,
     pub quiet: bool,
     pub read_only: bool,
+    pub require_confirmation: bool,
+    pub confirm_destructive: bool,
+    pub plan: bool,
+    pub dry_run: bool,
     pub compact: bool,
+    pub record_path: Option<String>,
+    pub replay_path: Option<String>,
+    pub plugins_enabled: bool,
+}
+
+impl Runtime {
+    pub fn client(&self) -> Result<AbletonClient, AppError> {
+        AbletonClient::new(
+            self.settings.clone(),
+            self.record_path.as_deref(),
+            self.replay_path.as_deref(),
+            self.read_only,
+        )
+    }
 }
 
 /// The root options that come before the command name.
@@ -30,10 +55,14 @@ struct Root {
     overrides: Overrides,
     output: OutputMode,
     config: Option<String>,
+    record_path: Option<String>,
+    replay_path: Option<String>,
     quiet: bool,
     read_only: bool,
     require_confirmation: bool,
     yes: bool,
+    plan: bool,
+    dry_run: bool,
     compact: bool,
     version: bool,
 }
@@ -48,6 +77,8 @@ impl Root {
             "--auth-token" => self.overrides.auth_token = Some(value.to_string()),
             "--log-file" => self.overrides.log_file = Some(value.to_string()),
             "--config" => self.config = Some(value.to_string()),
+            "--record" => self.record_path = Some(value.to_string()),
+            "--replay" => self.replay_path = Some(value.to_string()),
             "--output" => {
                 self.output = match value.to_ascii_lowercase().as_str() {
                     "human" => OutputMode::Human,
@@ -55,8 +86,7 @@ impl Root {
                     _ => return None,
                 }
             }
-            // `--record` and `--replay` only reach the Ableton client, which these routes never open.
-            _ => {}
+            _ => return None,
         }
         Some(())
     }
@@ -83,10 +113,6 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
     }
     let (name, command_args) = rest.split_first()?;
     let command = commands::parse(name, command_args)?;
-    // The confirmation rule comes from the original's command table, which is not ported.
-    if root.require_confirmation && !root.yes && command.writes() {
-        return None;
-    }
     let output = root.output;
     match bootstrap(root) {
         Ok(runtime) => commands::execute(&command, &runtime),
@@ -105,10 +131,14 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
         overrides: Overrides::default(),
         output: OutputMode::Human,
         config: None,
+        record_path: None,
+        replay_path: None,
         quiet: false,
         read_only: false,
         require_confirmation: false,
         yes: false,
+        plan: false,
+        dry_run: false,
         compact: false,
         version: false,
     };
@@ -128,6 +158,8 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
             ("--read-only", None) => root.read_only = true,
             ("--require-confirmation", None) => root.require_confirmation = true,
             ("--yes", None) => root.yes = true,
+            ("--plan", None) => root.plan = true,
+            ("--dry-run", None) => root.dry_run = true,
             ("--compact", None) => root.compact = true,
             ("--version", None) => root.version = true,
             (
@@ -145,7 +177,6 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
                 };
                 root.set_option(name, value)?;
             }
-            // `--plan` and `--dry-run` need the original's command table; the rest is not an option.
             _ => return None,
         }
     }
@@ -153,22 +184,74 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
 }
 
 fn bootstrap(root: Root) -> Result<Runtime, Stop> {
+    let plugins_enabled = plugins::plugins_enabled()?;
     let settings = config::resolve_settings(root.overrides, root.config.as_deref())?;
-    // The original opens the log file at startup.
-    if settings
-        .log_file
-        .as_deref()
-        .is_some_and(|path| !path.is_empty())
-    {
-        return Err(Stop::Fallback);
+    let platform_paths = PlatformPaths::for_current_os()?;
+
+    if let Some(log_path) = settings.log_file.as_deref().filter(|path| !path.is_empty()) {
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .map_err(|_| Stop::Fallback)?;
     }
+
     Ok(Runtime {
         settings,
+        platform_paths,
         output: root.output,
         quiet: root.quiet,
         read_only: root.read_only,
+        require_confirmation: root.require_confirmation,
+        confirm_destructive: root.yes,
+        plan: root.plan,
+        dry_run: root.dry_run,
         compact: root.compact,
+        record_path: root.record_path,
+        replay_path: root.replay_path,
+        plugins_enabled,
     })
+}
+
+fn build_command_plan(
+    command: &str,
+    args: &Value,
+    dry_run: bool,
+) -> Result<serde_json::Map<String, Value>, Stop> {
+    let spec = command_registry::descriptor_for(command).ok_or(Stop::Fallback)?;
+    Ok(output::object(json!({
+        "command": command,
+        "remote_command": spec.remote_command,
+        "args": args,
+        "side_effect": spec.side_effect.to_contract_metadata(),
+        "requires_confirmation": spec.side_effect.requires_confirmation,
+        "dry_run": dry_run,
+        "will_dispatch": false,
+    })))
+}
+
+fn enforce_destructive_confirmation(
+    runtime: &Runtime,
+    command: &str,
+    args: &Value,
+) -> Result<(), Stop> {
+    if !runtime.require_confirmation
+        || runtime.confirm_destructive
+        || args.get("yes") == Some(&Value::Bool(true))
+        || args.get("dry_run") == Some(&Value::Bool(true))
+    {
+        return Ok(());
+    }
+    let spec = command_registry::descriptor_for(command).ok_or(Stop::Fallback)?;
+    if !spec.side_effect.requires_confirmation {
+        return Ok(());
+    }
+    Err(AppError::confirmation_required(
+        command,
+        spec.remote_command,
+        spec.side_effect.to_contract_metadata(),
+    )
+    .into())
 }
 
 fn report_error(command: &str, args: Value, error: &AppError, output: OutputMode) -> ExitCode {
@@ -179,19 +262,50 @@ fn report_error(command: &str, args: Value, error: &AppError, output: OutputMode
     ExitCode::from(error.exit_code as u8)
 }
 
-/// Runs one command under the shared envelope rules (`execute_command`).
+/// Runs one command under the shared envelope, plan, confirmation, and compact rules
+/// (`execute_command` in `src/ableton_cli/runtime.py`).
 pub fn execute_command(
     runtime: &Runtime,
     command: &str,
     args: Value,
     action: impl FnOnce() -> Result<Executed, Stop>,
 ) -> Option<ExitCode> {
+    if runtime.plan || runtime.dry_run {
+        let plan_result = match build_command_plan(command, &args, runtime.dry_run) {
+            Ok(plan) => plan,
+            Err(Stop::Error(error)) => {
+                return Some(report_error(command, args, &error, runtime.output));
+            }
+            Err(Stop::Fallback) => return None,
+        };
+        match runtime.output {
+            OutputMode::Json => {
+                let payload = output::success_payload(command, args, Value::Object(plan_result));
+                output::emit_json(&payload);
+            }
+            OutputMode::Human => {
+                output::emit_human_result(command, &plan_result, runtime.quiet);
+            }
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+
+    if let Err(stop) = enforce_destructive_confirmation(runtime, command, &args) {
+        return match stop {
+            Stop::Error(error) => Some(report_error(command, args, &error, runtime.output)),
+            Stop::Fallback => None,
+        };
+    }
+
     match action() {
         Ok(done) => {
             match (runtime.output, done.human) {
                 (OutputMode::Json, _) => {
-                    let payload =
+                    let mut payload =
                         output::success_payload(command, args, Value::Object(done.result));
+                    if runtime.compact {
+                        payload = compact::compact_payload(payload, LARGE_ARRAY_THRESHOLD);
+                    }
                     output::emit_json(&payload);
                 }
                 (OutputMode::Human, Some(text)) if !runtime.quiet => println!("{text}"),
@@ -222,10 +336,13 @@ mod tests {
 
     #[test]
     fn root_options_stop_at_the_command_name() {
-        let args = words("--output JSON --port=9000 --verbose config show --version");
+        let args =
+            words("--output JSON --port=9000 --verbose --plan --dry-run config show --version");
         let (root, rest) = parse_root(&args).unwrap();
         assert!(root.output == OutputMode::Json);
         assert_eq!(root.overrides.port, Some(9000));
+        assert!(root.plan);
+        assert!(root.dry_run);
         assert!(!root.version);
         assert_eq!(rest, ["config", "show", "--version"]);
     }
@@ -233,8 +350,6 @@ mod tests {
     #[test]
     fn unknown_or_invalid_root_options_fall_back() {
         for line in [
-            "--plan config show",
-            "--dry-run config show",
             "--help",
             "--port abc config show",
             "--output yaml config show",

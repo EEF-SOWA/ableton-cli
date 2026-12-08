@@ -44,15 +44,16 @@ impl Scalar {
     }
 }
 
+#[derive(Clone)]
 pub struct Settings {
-    host: String,
-    port: i64,
-    timeout_ms: i64,
+    pub host: String,
+    pub port: i64,
+    pub timeout_ms: i64,
     log_level: String,
     pub log_file: Option<String>,
-    protocol_version: i64,
+    pub protocol_version: i64,
     pub config_path: String,
-    auth_token: Option<String>,
+    pub auth_token: Option<String>,
 }
 
 impl Settings {

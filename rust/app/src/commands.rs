@@ -1,21 +1,26 @@
-//! The ported commands, as in `commands/setup.py` (`config`) and `commands/shortcuts.py`.
+//! The ported commands, as in `commands/setup.py`, `commands/shortcuts.py`, and `commands/plugins.py`.
 
 use std::process::ExitCode;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::config::{self, Scalar};
-use crate::errors::{AppError, Stop};
-use crate::output::OutputMode;
+use crate::doctor;
+use crate::errors::{AppError, ExitCode as AppExitCode, Stop};
+use crate::installer;
+use crate::output;
+use crate::plugins;
 use crate::pystr::{self, IntParse};
 use crate::runtime::{Runtime, execute_command};
 use crate::shortcuts;
 
-/// The `--compact` summaries start above this many items in a list.
-const COMPACT_THRESHOLD: usize = 20;
+const DEFAULT_LIVE_APP: &str = "Ableton Live 12 Suite";
+const DEFAULT_RESTART_GRACE_SECONDS: f64 = 10.0;
 
 pub struct Executed {
-    pub result: serde_json::Map<String, serde_json::Value>,
+    pub result: serde_json::Map<String, Value>,
     /// What the human output prints instead of the generic `OK:` block.
     pub human: Option<String>,
 }
@@ -34,13 +39,32 @@ pub enum Command {
         section: Option<String>,
         limit: Option<usize>,
     },
-}
-
-impl Command {
-    /// The commands the original marks as destructive.
-    pub fn writes(&self) -> bool {
-        matches!(self, Self::ConfigInit { .. } | Self::ConfigSet { .. })
-    }
+    Ping,
+    WaitReady {
+        max_wait_ms: i64,
+        interval_ms: i64,
+    },
+    Doctor,
+    InstallRemoteScript {
+        yes: bool,
+        dry_run: bool,
+        verify: bool,
+        restart_live: bool,
+        no_recover: bool,
+        grace_seconds: f64,
+        app: String,
+    },
+    InstallSkill {
+        yes: bool,
+        dry_run: bool,
+        target: String,
+    },
+    Completion,
+    PluginsList,
+    PluginsSync,
+    PluginsInfo {
+        name: String,
+    },
 }
 
 /// Parses the command's own arguments. Anything the original's parser would treat as a usage
@@ -60,7 +84,30 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
             _ => None,
         },
         ("shortcuts", options) => parse_shortcuts(options),
+        ("ping", []) => Some(Command::Ping),
+        ("wait-ready", options) => parse_wait_ready(options),
+        ("doctor", []) => Some(Command::Doctor),
+        ("install-remote-script", options) => parse_install_remote_script(options),
+        ("install-skill", options) => parse_install_skill(options),
+        ("completion", []) => Some(Command::Completion),
+        ("plugins", [sub, rest @ ..]) => match (sub.as_str(), rest) {
+            ("list", []) => Some(Command::PluginsList),
+            ("sync", []) => Some(Command::PluginsSync),
+            ("info", [plugin_name]) if !plugin_name.starts_with('-') => {
+                Some(Command::PluginsInfo {
+                    name: plugin_name.clone(),
+                })
+            }
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+fn split_option(token: &str) -> (&str, Option<&str>) {
+    match token.split_once('=') {
+        Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+        _ => (token, None),
     }
 }
 
@@ -68,15 +115,12 @@ fn parse_shortcuts(args: &[String]) -> Option<Command> {
     let (mut query, mut section, mut limit) = (None, None, None);
     let mut tokens = args.iter();
     while let Some(token) = tokens.next() {
-        let (name, inline_value) = match token.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_string())),
-            _ => (token.as_str(), None),
-        };
+        let (name, inline_value) = split_option(token);
         if !matches!(name, "--query" | "-q" | "--section" | "--limit") {
             return None;
         }
         let value = match inline_value {
-            Some(value) => value,
+            Some(value) => value.to_string(),
             None => tokens.next()?.clone(),
         };
         match name {
@@ -93,6 +137,117 @@ fn parse_shortcuts(args: &[String]) -> Option<Command> {
         section,
         limit,
     })
+}
+
+fn parse_wait_ready(args: &[String]) -> Option<Command> {
+    let mut max_wait_ms: i64 = 60000;
+    let mut interval_ms: i64 = 250;
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        let (name, inline_value) = split_option(token);
+        if !matches!(name, "--max-wait-ms" | "--interval-ms") {
+            return None;
+        }
+        let value = match inline_value {
+            Some(value) => value,
+            None => tokens.next()?.as_str(),
+        };
+        let IntParse::Value(number) = pystr::parse_int(value) else {
+            return None;
+        };
+        match name {
+            "--max-wait-ms" => max_wait_ms = number,
+            "--interval-ms" => interval_ms = number,
+            _ => return None,
+        }
+    }
+    Some(Command::WaitReady {
+        max_wait_ms,
+        interval_ms,
+    })
+}
+
+fn parse_install_remote_script(args: &[String]) -> Option<Command> {
+    let mut yes = false;
+    let mut dry_run = false;
+    let mut verify = false;
+    let mut restart_live = false;
+    let mut no_recover = false;
+    let mut grace_seconds = DEFAULT_RESTART_GRACE_SECONDS;
+    let mut app = DEFAULT_LIVE_APP.to_string();
+
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        let (name, inline_value) = split_option(token);
+        match (name, inline_value) {
+            ("--yes" | "-y", None) => yes = true,
+            ("--dry-run", None) => dry_run = true,
+            ("--verify", None) => verify = true,
+            ("--restart-live", None) => restart_live = true,
+            ("--no-recover", None) => no_recover = true,
+            ("--restart-grace-seconds", _) => {
+                let raw = match inline_value {
+                    Some(v) => v,
+                    None => tokens.next()?.as_str(),
+                };
+                let parsed: f64 = raw.trim().parse().ok()?;
+                if !parsed.is_finite() {
+                    return None;
+                }
+                grace_seconds = parsed;
+            }
+            ("--live-app", _) => {
+                let raw = match inline_value {
+                    Some(v) => v.to_string(),
+                    None => tokens.next()?.clone(),
+                };
+                app = raw;
+            }
+            _ => return None,
+        }
+    }
+
+    Some(Command::InstallRemoteScript {
+        yes,
+        dry_run,
+        verify,
+        restart_live,
+        no_recover,
+        grace_seconds,
+        app,
+    })
+}
+
+fn parse_install_skill(args: &[String]) -> Option<Command> {
+    let mut yes = false;
+    let mut dry_run = false;
+    let mut target = "codex".to_string();
+
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        let (name, inline_value) = split_option(token);
+        match (name, inline_value) {
+            ("--yes" | "-y", None) => yes = true,
+            ("--dry-run", None) => dry_run = true,
+            ("--target", _) => {
+                target = match inline_value {
+                    Some(v) => v.to_string(),
+                    None => tokens.next()?.clone(),
+                };
+            }
+            _ => return None,
+        }
+    }
+
+    Some(Command::InstallSkill {
+        yes,
+        dry_run,
+        target,
+    })
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
 }
 
 pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
@@ -138,17 +293,243 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
             execute_command(runtime, "shortcuts", args, || {
                 let found =
                     shortcuts::search_shortcuts(query.as_deref(), section.as_deref(), *limit);
-                // shortcut: --compact summaries are left to the original, port compact_payload when a ported result needs them.
-                if runtime.compact
-                    && runtime.output == OutputMode::Json
-                    && found.returned() > COMPACT_THRESHOLD
-                {
-                    return Err(Stop::Fallback);
-                }
                 Ok(Executed {
                     result: found.to_object(),
                     human: Some(found.format_human()),
                 })
+            })
+        }
+        Command::Ping => execute_command(runtime, "ping", json!({}), || {
+            let start = Instant::now();
+            let mut client = runtime.client()?;
+            let result = client.ping()?;
+            let rtt_ms = round3(start.elapsed().as_secs_f64() * 1000.0);
+            let get = |k: &str| result.get(k).cloned().unwrap_or(Value::Null);
+            Ok(Executed {
+                result: output::object(json!({
+                    "host": runtime.settings.host,
+                    "port": runtime.settings.port,
+                    "protocol_version": get("protocol_version"),
+                    "remote_script_version": get("remote_script_version"),
+                    "supported_commands": get("supported_commands"),
+                    "command_set_hash": get("command_set_hash"),
+                    "api_support": get("api_support"),
+                    "rtt_ms": rtt_ms,
+                })),
+                human: None,
+            })
+        }),
+        Command::WaitReady {
+            max_wait_ms,
+            interval_ms,
+        } => {
+            let args = json!({ "max_wait_ms": max_wait_ms, "interval_ms": interval_ms });
+            execute_command(runtime, "wait-ready", args, || {
+                if *max_wait_ms <= 0 {
+                    return Err(AppError::invalid_argument(
+                        format!("max_wait_ms must be > 0, got {max_wait_ms}"),
+                        "Use a positive --max-wait-ms value.",
+                    )
+                    .into());
+                }
+                if *interval_ms <= 0 {
+                    return Err(AppError::invalid_argument(
+                        format!("interval_ms must be > 0, got {interval_ms}"),
+                        "Use a positive --interval-ms value.",
+                    )
+                    .into());
+                }
+                let mut client = runtime.client()?;
+                let started = Instant::now();
+                let mut attempts: u64 = 0;
+                loop {
+                    attempts += 1;
+                    match client.ping() {
+                        Ok(ping_result) => {
+                            let elapsed_ms = round3(started.elapsed().as_secs_f64() * 1000.0);
+                            return Ok(Executed {
+                                result: output::object(json!({
+                                    "ready": true,
+                                    "attempts": attempts,
+                                    "elapsed_ms": elapsed_ms,
+                                    "protocol_version": ping_result.get("protocol_version").cloned().unwrap_or(Value::Null),
+                                    "remote_script_version": ping_result.get("remote_script_version").cloned().unwrap_or(Value::Null),
+                                })),
+                                human: None,
+                            });
+                        }
+                        Err(exc) => {
+                            let elapsed_raw = started.elapsed().as_secs_f64() * 1000.0;
+                            if elapsed_raw >= *max_wait_ms as f64 {
+                                let rounded = round3(elapsed_raw);
+                                let timeout_message = format!(
+                                    "Timed out waiting for Ableton readiness after {}ms",
+                                    pystr::format_py_float(rounded)
+                                );
+                                let hint = exc.hint.clone().unwrap_or_else(|| {
+                                    "Start Ableton Live and enable the Remote Script, then retry."
+                                        .to_string()
+                                });
+                                let details = output::object(json!({
+                                    "attempts": attempts,
+                                    "elapsed_ms": rounded,
+                                    "last_error": exc.to_payload(),
+                                }));
+                                return Err(AppError::with_code(
+                                    "TIMEOUT",
+                                    timeout_message,
+                                    Some(hint),
+                                    AppExitCode::Timeout,
+                                    Some(details),
+                                )
+                                .into());
+                            }
+                            thread::sleep(Duration::from_millis(*interval_ms as u64));
+                        }
+                    }
+                }
+            })
+        }
+        Command::Doctor => execute_command(runtime, "doctor", json!({}), || {
+            let health = plugins::plugin_health(runtime.plugins_enabled)?;
+            let result = doctor::run_doctor(&runtime.settings, &runtime.platform_paths, &health);
+            let human = doctor::format_doctor_human(&result);
+            Ok(Executed {
+                result,
+                human: Some(human),
+            })
+        }),
+        Command::InstallRemoteScript {
+            yes,
+            dry_run,
+            verify,
+            restart_live,
+            no_recover,
+            grace_seconds,
+            app,
+        } => {
+            let args = json!({
+                "yes": yes,
+                "dry_run": dry_run,
+                "verify": verify,
+                "restart_live": restart_live,
+                "grace_seconds": grace_seconds,
+                "app": app,
+            });
+            execute_command(runtime, "install-remote-script", args, || {
+                if !dry_run {
+                    require_writable(runtime, "install-remote-script")?;
+                }
+                if *no_recover && !restart_live {
+                    return Err(AppError::invalid_argument(
+                        "--no-recover only applies with --restart-live.",
+                        "Add --restart-live, or drop --no-recover.",
+                    )
+                    .into());
+                }
+                if *restart_live && !yes {
+                    return Err(AppError::invalid_argument(
+                        "--restart-live quits Live and requires --yes.",
+                        "Add --yes to confirm the Live restart.",
+                    )
+                    .into());
+                }
+                if *restart_live && !dry_run {
+                    // Check install targets first so missing-target failures run natively;
+                    // actual Live restart stays with the original until Wave 6 lands.
+                    let candidates = runtime.platform_paths.remote_script_candidate_dirs();
+                    installer::select_target_roots(&candidates)?;
+                    return Err(Stop::Fallback);
+                }
+                let mut result =
+                    installer::install_remote_script(*dry_run, *yes, &runtime.platform_paths)?;
+                if *verify {
+                    let health = plugins::plugin_health(runtime.plugins_enabled)?;
+                    let doctor_result =
+                        doctor::run_doctor(&runtime.settings, &runtime.platform_paths, &health);
+                    result.insert("verification".to_string(), Value::Object(doctor_result));
+                }
+                Ok(Executed {
+                    result,
+                    human: None,
+                })
+            })
+        }
+        Command::InstallSkill {
+            yes,
+            dry_run,
+            target,
+        } => {
+            let normalized_target = pystr::strip(target).to_lowercase();
+            let args = json!({
+                "yes": yes,
+                "dry_run": dry_run,
+                "target": normalized_target,
+            });
+            execute_command(runtime, "install-skill", args, || {
+                if !dry_run {
+                    require_writable(runtime, "install-skill")?;
+                }
+                let result = installer::install_skill(
+                    *dry_run,
+                    *yes,
+                    &runtime.platform_paths,
+                    &normalized_target,
+                )?;
+                Ok(Executed {
+                    result,
+                    human: None,
+                })
+            })
+        }
+        Command::Completion => execute_command(runtime, "completion", json!({}), || {
+            Ok(Executed {
+                result: output::object(json!({
+                    "message": "Use --install-completion or --show-completion for shell completion."
+                })),
+                human: None,
+            })
+        }),
+        Command::PluginsList => execute_command(runtime, "plugins list", json!({}), || {
+            let manifest_path = plugins::plugin_manifest_path()?;
+            match plugins::validate_empty_manifest(&manifest_path)? {
+                Ok(()) => Ok(Executed {
+                    result: output::object(json!({
+                        "enabled": runtime.plugins_enabled,
+                        "api_version": plugins::PLUGIN_API_VERSION,
+                        "manifest_path": manifest_path,
+                        "plugins": [],
+                    })),
+                    human: None,
+                }),
+                Err(err) => Err(err.into()),
+            }
+        }),
+        Command::PluginsSync => execute_command(runtime, "plugins sync", json!({}), || {
+            require_writable(runtime, "plugins sync")?;
+            let manifest_path = plugins::plugin_manifest_path()?;
+            match plugins::validate_empty_manifest(&manifest_path)? {
+                Ok(()) => Ok(Executed {
+                    result: output::object(json!({ "plugins": [] })),
+                    human: None,
+                }),
+                Err(err) => Err(err.into()),
+            }
+        }),
+        Command::PluginsInfo { name } => {
+            let args = json!({ "name": name });
+            execute_command(runtime, "plugins info", args, || {
+                let manifest_path = plugins::plugin_manifest_path()?;
+                match plugins::validate_empty_manifest(&manifest_path)? {
+                    Ok(()) => Err(AppError::invalid_argument(
+                        format!(
+                            "No plugin named '{name}' is installed or recorded in the manifest"
+                        ),
+                        "Run 'ableton-cli plugins list' to see plugin names.",
+                    )
+                    .into()),
+                    Err(err) => Err(err.into()),
+                }
             })
         }
     }
@@ -220,6 +601,44 @@ mod tests {
                 limit: Some(3)
             })
         ));
+        assert!(matches!(parse("ping", &[]), Some(Command::Ping)));
+        assert!(matches!(parse("doctor", &[]), Some(Command::Doctor)));
+        assert!(matches!(
+            parse("wait-ready", &words("--max-wait-ms 5000 --interval-ms=100")),
+            Some(Command::WaitReady {
+                max_wait_ms: 5000,
+                interval_ms: 100
+            })
+        ));
+        assert!(matches!(
+            parse("install-remote-script", &words("--yes --verify --dry-run")),
+            Some(Command::InstallRemoteScript {
+                yes: true,
+                dry_run: true,
+                verify: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse("install-skill", &words("--target claude -y")),
+            Some(Command::InstallSkill {
+                yes: true,
+                dry_run: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse("completion", &[]),
+            Some(Command::Completion)
+        ));
+        assert!(matches!(
+            parse("plugins", &words("list")),
+            Some(Command::PluginsList)
+        ));
+        assert!(matches!(
+            parse("plugins", &words("sync")),
+            Some(Command::PluginsSync)
+        ));
     }
 
     #[test]
@@ -234,7 +653,9 @@ mod tests {
             ("shortcuts", "extra"),
             ("shortcuts", "--query"),
             ("shortcuts", "-qplay"),
-            ("doctor", ""),
+            ("doctor", "--output json"),
+            ("ping", "extra"),
+            ("plugins", "unknown"),
         ] {
             assert!(parse(name, &words(line)).is_none(), "{name} {line}");
         }

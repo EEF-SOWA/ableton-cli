@@ -92,6 +92,11 @@ pub fn repr_ascii(text: &str) -> Option<String> {
     if !text.is_ascii() {
         return None;
     }
+    Some(repr_str(text))
+}
+
+/// `repr(text)` matching Python's quoting and escaping for printable Unicode and ASCII controls.
+pub fn repr_str(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
     } else {
@@ -109,11 +114,30 @@ pub fn repr_ascii(text: &str) -> Option<String> {
                 repr.push(c);
             }
             c if c.is_ascii_control() => repr.push_str(&format!("\\x{:02x}", c as u32)),
+            c if c.is_control() => {
+                let code = c as u32;
+                if code <= 0xff {
+                    repr.push_str(&format!("\\x{code:02x}"));
+                } else if code <= 0xffff {
+                    repr.push_str(&format!("\\u{code:04x}"));
+                } else {
+                    repr.push_str(&format!("\\U{code:08x}"));
+                }
+            }
             c => repr.push(c),
         }
     }
     repr.push(quote);
-    Some(repr)
+    repr
+}
+
+/// Formats a finite `f64` like Python's `str(float)` (e.g. `12.0` keeps `.0`).
+pub fn format_py_float(value: f64) -> String {
+    if value.fract() == 0.0 && value.is_finite() {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
+    }
 }
 
 #[cfg(test)]
