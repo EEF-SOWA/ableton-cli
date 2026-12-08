@@ -263,24 +263,35 @@ fn report_error(command: &str, args: Value, error: &AppError, output: OutputMode
 }
 
 /// Runs one command under the shared envelope, plan, confirmation, and compact rules
-/// (`execute_command` in `src/ableton_cli/runtime.py`).
-pub fn execute_command(
+/// (`execute_command` in `src/ableton_cli/runtime.py`), supporting separate raw `args` (reported
+/// on errors) and `resolved_args` (reported on success, `--plan`, and `--dry-run`).
+pub fn execute_command_resolved(
     runtime: &Runtime,
     command: &str,
-    args: Value,
-    action: impl FnOnce() -> Result<Executed, Stop>,
+    raw_args: Value,
+    resolve_args: impl FnOnce() -> Result<Value, Stop>,
+    action: impl FnOnce(&Value) -> Result<Executed, Stop>,
 ) -> Option<ExitCode> {
+    let payload_args = match resolve_args() {
+        Ok(value) => value,
+        Err(Stop::Error(error)) => {
+            return Some(report_error(command, raw_args, &error, runtime.output));
+        }
+        Err(Stop::Fallback) => return None,
+    };
+
     if runtime.plan || runtime.dry_run {
-        let plan_result = match build_command_plan(command, &args, runtime.dry_run) {
+        let plan_result = match build_command_plan(command, &payload_args, runtime.dry_run) {
             Ok(plan) => plan,
             Err(Stop::Error(error)) => {
-                return Some(report_error(command, args, &error, runtime.output));
+                return Some(report_error(command, raw_args, &error, runtime.output));
             }
             Err(Stop::Fallback) => return None,
         };
         match runtime.output {
             OutputMode::Json => {
-                let payload = output::success_payload(command, args, Value::Object(plan_result));
+                let payload =
+                    output::success_payload(command, payload_args, Value::Object(plan_result));
                 output::emit_json(&payload);
             }
             OutputMode::Human => {
@@ -290,19 +301,19 @@ pub fn execute_command(
         return Some(ExitCode::SUCCESS);
     }
 
-    if let Err(stop) = enforce_destructive_confirmation(runtime, command, &args) {
+    if let Err(stop) = enforce_destructive_confirmation(runtime, command, &payload_args) {
         return match stop {
-            Stop::Error(error) => Some(report_error(command, args, &error, runtime.output)),
+            Stop::Error(error) => Some(report_error(command, raw_args, &error, runtime.output)),
             Stop::Fallback => None,
         };
     }
 
-    match action() {
+    match action(&payload_args) {
         Ok(done) => {
             match (runtime.output, done.human) {
                 (OutputMode::Json, _) => {
                     let mut payload =
-                        output::success_payload(command, args, Value::Object(done.result));
+                        output::success_payload(command, payload_args, Value::Object(done.result));
                     if runtime.compact {
                         payload = compact::compact_payload(payload, LARGE_ARRAY_THRESHOLD);
                     }
@@ -315,9 +326,21 @@ pub fn execute_command(
             }
             Some(ExitCode::SUCCESS)
         }
-        Err(Stop::Error(error)) => Some(report_error(command, args, &error, runtime.output)),
+        Err(Stop::Error(error)) => Some(report_error(command, raw_args, &error, runtime.output)),
         Err(Stop::Fallback) => None,
     }
+}
+
+/// Runs one command under the shared envelope, plan, confirmation, and compact rules
+/// (`execute_command` in `src/ableton_cli/runtime.py`).
+pub fn execute_command(
+    runtime: &Runtime,
+    command: &str,
+    args: Value,
+    action: impl FnOnce() -> Result<Executed, Stop>,
+) -> Option<ExitCode> {
+    let raw = args.clone();
+    execute_command_resolved(runtime, command, raw, move || Ok(args), move |_| action())
 }
 
 #[cfg(test)]

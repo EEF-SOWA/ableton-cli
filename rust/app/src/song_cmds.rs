@@ -1,0 +1,268 @@
+//! The `song` command group, as in `commands/song.py`. `song build` (spec file compiler) and
+//! `song undo-step` (Python omits `method_kwargs`, raising `TypeError` -> exit 99 in
+//! `example-253/254-song`) stay with the original.
+
+use std::process::ExitCode;
+
+use serde_json::{Value, json};
+
+use crate::errors::AppError;
+use crate::remote::{call, executed, is_plain_text, parse_int_arg, parse_value_options, py_strip};
+use crate::runtime::{Runtime, execute_command};
+
+const ROOT_HINT: &str = "Use a pitch class 0..11 (0 = C) or a note name such as C, F#, Bb.";
+
+pub enum Song {
+    Info,
+    New,
+    Undo,
+    Redo,
+    Capture,
+    Save(String),
+    ExportAudio(String),
+    ScaleGet,
+    ScaleSet {
+        root: Option<String>,
+        name: Option<String>,
+        mode: Option<bool>,
+    },
+}
+
+/// The `--path` option; a leading `-` would make click read the value as an option.
+fn path_arg(args: &[String]) -> Option<String> {
+    let path = parse_value_options(args, &["--path"])?.pop()??;
+    (!path.starts_with('-')).then_some(path)
+}
+
+fn parse_scale_set(args: &[String]) -> Option<Song> {
+    let mut mode = None;
+    let mut others = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        let flag = match arg.as_str() {
+            "--mode" => true,
+            "--no-mode" => false,
+            _ => {
+                others.push(arg.clone());
+                continue;
+            }
+        };
+        // a flag after a value-taking option would be that option's value
+        let after_option = i > 0 && matches!(args[i - 1].as_str(), "--root" | "--name");
+        if mode.is_some() || after_option {
+            return None;
+        }
+        mode = Some(flag);
+    }
+    let mut values = parse_value_options(&others, &["--root", "--name"])?;
+    let name = values.pop()?;
+    let root = values.pop()?;
+    if name.as_deref().is_some_and(|n| n.starts_with('-')) {
+        return None;
+    }
+    if let Some(root) = &root {
+        // text whose Python and Rust readings could differ goes to the original
+        let digits = root.trim().trim_start_matches('-');
+        let numeric = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+        if !is_plain_text(root) && !root.chars().all(|c| c == ' ') {
+            return None;
+        }
+        if numeric && parse_int_arg(root.trim(), true).is_none() {
+            return None;
+        }
+    }
+    Some(Song::ScaleSet { root, name, mode })
+}
+
+pub fn parse(args: &[String]) -> Option<Song> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words[..] {
+        ["info"] => Some(Song::Info),
+        ["new"] => Some(Song::New),
+        ["undo"] => Some(Song::Undo),
+        ["redo"] => Some(Song::Redo),
+        ["capture"] => Some(Song::Capture),
+        ["save", ..] => path_arg(&args[1..]).map(Song::Save),
+        ["export", "audio", ..] => path_arg(&args[2..]).map(Song::ExportAudio),
+        ["scale", "get"] => Some(Song::ScaleGet),
+        ["scale", "set", ..] => parse_scale_set(&args[2..]),
+        _ => None,
+    }
+}
+
+impl Song {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Info => "song info",
+            Self::New => "song new",
+            Self::Undo => "song undo",
+            Self::Redo => "song redo",
+            Self::Capture => "song capture",
+            Self::Save(_) => "song save",
+            Self::ExportAudio(_) => "song export audio",
+            Self::ScaleGet => "song scale get",
+            Self::ScaleSet { .. } => "song scale set",
+        }
+    }
+
+    fn args(&self) -> Value {
+        match self {
+            Self::Save(path) | Self::ExportAudio(path) => json!({ "path": path }),
+            Self::ScaleSet { root, name, mode } => {
+                json!({ "root": root, "name": name, "mode": mode })
+            }
+            _ => json!({}),
+        }
+    }
+}
+
+fn non_empty(name: &str, value: &str, hint: &str) -> Result<String, AppError> {
+    // `parse` leaves text whose Python and Rust whitespace differ to the original
+    match py_strip(value).filter(|text| !text.is_empty()) {
+        Some(text) => Ok(text.to_string()),
+        None => Err(AppError::invalid_argument(
+            format!("{name} must not be empty"),
+            hint,
+        )),
+    }
+}
+
+/// `_parse_root_note` in `song.py`.
+fn parse_root_note(root: &str) -> Result<i64, AppError> {
+    let stripped = root.trim();
+    let digits = stripped.trim_start_matches('-');
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        let value = parse_int_arg(stripped, true).expect("checked digits");
+        if !(0..=11).contains(&value) {
+            return Err(AppError::invalid_argument(
+                format!("root must be 0..11 or a note name, got {root}"),
+                ROOT_HINT,
+            ));
+        }
+        return Ok(value);
+    }
+    let pitch_class = match stripped.to_ascii_lowercase().as_str() {
+        "c" => 0,
+        "c#" | "db" => 1,
+        "d" => 2,
+        "d#" | "eb" => 3,
+        "e" => 4,
+        "f" => 5,
+        "f#" | "gb" => 6,
+        "g" => 7,
+        "g#" | "ab" => 8,
+        "a" => 9,
+        "a#" | "bb" => 10,
+        "b" => 11,
+        _ => {
+            return Err(AppError::invalid_argument(
+                format!("Unknown root note: {root}"),
+                ROOT_HINT,
+            ));
+        }
+    };
+    Ok(pitch_class)
+}
+
+pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
+    execute_command(runtime, command.name(), command.args(), || {
+        let mut client = runtime.client()?;
+        let client = &mut client;
+        let result = match command {
+            Song::Info => call(client, "song_info", json!({}))?,
+            Song::New => call(client, "song_new", json!({}))?,
+            Song::Undo => call(client, "song_undo", json!({}))?,
+            Song::Redo => call(client, "song_redo", json!({}))?,
+            Song::Capture => call(client, "capture_and_insert_scene", json!({}))?,
+            Song::ScaleGet => call(client, "song_scale_get", json!({}))?,
+            Song::Save(path) => {
+                let path = non_empty(
+                    "path",
+                    path,
+                    "Pass a non-empty --path for the destination .als file.",
+                )?;
+                call(client, "song_save", json!({ "path": path }))?
+            }
+            Song::ExportAudio(path) => {
+                let path = non_empty("path", path, "Pass a non-empty --path for exported audio.")?;
+                call(client, "song_export_audio", json!({ "path": path }))?
+            }
+            Song::ScaleSet { root, name, mode } => {
+                if root.is_none() && name.is_none() && mode.is_none() {
+                    return Err(AppError::invalid_argument(
+                        "song scale set requires at least one of --root, --name, --mode",
+                        "Pass the scale fields to change.",
+                    )
+                    .into());
+                }
+                let scale_name = match name {
+                    None => None,
+                    Some(name) => Some(non_empty("name", name, "Pass a non-empty scale name.")?),
+                };
+                let root_note = match root {
+                    None => None,
+                    Some(root) => Some(parse_root_note(root)?),
+                };
+                call(
+                    client,
+                    "song_scale_set",
+                    json!({ "root_note": root_note, "scale_name": scale_name, "scale_mode": mode }),
+                )?
+            }
+        };
+        executed(result)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn parse_covers_the_group_and_declines_the_rest() {
+        assert!(matches!(parse(&words("info")), Some(Song::Info)));
+        assert!(
+            matches!(parse(&words("save --path /a.als")), Some(Song::Save(p)) if p == "/a.als")
+        );
+        assert!(matches!(
+            parse(&words("export audio --path=x.wav")),
+            Some(Song::ExportAudio(_))
+        ));
+        assert!(matches!(
+            parse(&words("scale set --no-mode --root -3 --name=Minor")),
+            Some(Song::ScaleSet { root: Some(r), name: Some(n), mode: Some(false) }) if r == "-3" && n == "Minor"
+        ));
+        for line in [
+            "",
+            "build spec.json",
+            "info now",
+            "undo-step begin",
+            "undo-step end",
+            "save",
+            "save /a.als",
+            "save --path -x",
+            "export audio",
+            "scale set --root --mode",
+            "scale set --mode --no-mode",
+            "scale set --name -x",
+            "scale set --mode=true",
+            "scale set --root=--3",
+            "scale set --root=1234567890123456",
+            "scale set --root=é",
+        ] {
+            assert!(parse(&words(line)).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn root_notes_follow_the_original() {
+        assert_eq!(parse_root_note(" 11 ").unwrap(), 11);
+        assert_eq!(parse_root_note("Bb").unwrap(), 10);
+        assert_eq!(parse_root_note("F#").unwrap(), 6);
+        assert!(parse_root_note("12").is_err() && parse_root_note("-3").is_err());
+        assert!(parse_root_note("H").is_err() && parse_root_note("").is_err());
+    }
+}

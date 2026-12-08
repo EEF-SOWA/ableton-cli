@@ -1,15 +1,13 @@
 # Handoff — `ableton-cli` Whole-App Rust Port
 
 ## Current Status (2026-12-09)
-- **Phase:** Wave 1 & Wave 2 complete (`adb99dc`); Wave 5 in progress (`transport` landed in `4605371`).
-- **Replay:** `809/810` measured on `adb99dc` (`rust/app-cases/replay-report.md`). On `4605371`, full replay reported `807/810` because `SHELL=/bin/zsh` caused Typer fallback cases `example-105-install-completion` / `example-106-show-completion` to detect zsh; `example-210-screenshot` also fails on the unmodified original (no Live window on screen). Never re-record it to hide this.
-- **Fallback rate:** `95.1%` (`770/810`) measured on `adb99dc` (40 native cases; `4605371` adds `transport` 12 commands, clean replay rate pending).
+- **Phase:** Wave 1 & Wave 2 complete (`adb99dc`); Wave 5 partially landed (`transport` + `song`, `tracks`, `mixer`, `master`, `scenes`, `return-tracks`, `return-track`, `effect`, `synth`, `lom`, `arrange`, `clip-edit`, `rack`, `view`, `record`).
+- **Replay:** `809/810` (`rust/app-cases/replay-report.md`). The one failure, `example-210-screenshot`, also fails on the unmodified original: it recorded a Live window that is not on screen now. Never re-record it to hide this.
+- **Fallback rate:** `75.1%` (`608/810`, **202 native cases**).
 - **Already gated unit:** `rust/audio-analysis-rs` (`onset_candidates`, 18/18 gate, 432/432 cases).
-- **Wave 5 WIP worktrees (stopped on 429 quota, uncommitted):**
-  - `subagent-Wave5-song-and-tracks-porter-self-b1229677`: `song_cmds.rs`, `tracks_cmds.rs`
-  - `subagent-Wave5-mixer-and-master-porter-self-4c80e0b4`: `master_cmds.rs`, `mixer_cmds.rs`
-  - `subagent-Wave5-scenes-and-return-tracks-porter-self-ae433834`: `return_tracks_cmds.rs`, `scenes_cmds.rs`
-- **Next wave / unit:** Verify, commit, and merge the 3 Wave 5 WIP branches into `main`, then continue remaining Wave 5 groups (`track`, `clip`, `arrangement`, `device`, `effect`, `synth`, `session`, `browser`, `lom`, `batch`), and review/merge Codex Waves 3, 4, and 6 worktrees.
+- **Wave 5 remaining:** `track`, `clip`, `arrangement`, `device`, `session`, `browser`, `batch` (plus `song build`, `song undo-step`, `mixer audit` which intentionally stay with the original for now).
+- **Note on paused subagent worktrees:** Their work (`song`, `tracks`, `mixer`, `master`, `scenes`, `return-tracks`, `return-track`) has been integrated into `main` directly; leave/delete those worktrees only when desired.
+- **Next wave / unit:** Continue Wave 5 remaining groups (`track`, `session`, `browser`, `clip`, `arrangement`, `device`, `batch`), and review/merge Codex Waves 3, 4, and 6 worktrees once complete.
 
 ## How the native routes run
 - `main.rs` calls `runtime::run` before the clap front door. `RUST_ANYTHING_UNIT_CORE=original` sends those routes back to the original.

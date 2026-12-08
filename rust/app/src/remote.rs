@@ -1,25 +1,56 @@
-//! Shared pieces of the remote command groups (Wave 5): argument parsing that mirrors typer, and
-//! Python-style values read from remote results.
+//! Shared pieces of the remote command groups (Wave 5): argument parsing that mirrors typer,
+//! validation helpers, meter sampling, and Python-style values read from remote results.
 
-use serde_json::{Map, Value};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
 
 use crate::client::AbletonClient;
+use crate::commands::Executed;
 use crate::errors::{AppError, ExitCode, Stop};
+use crate::pystr::{self, IntParse};
 
-/// A float argument as typer's `float` accepts it, limited to plain decimals whose Python `repr`
-/// equals Rust's. Signs, exponents, underscores, `nan`/`inf` and extreme magnitudes return `None`
-/// so the original handles them.
+/// A float argument as typer's `float` accepts it, limited to plain unsigned decimals whose Python
+/// `repr` equals Rust's. Signs, exponents, underscores, `nan`/`inf` and extreme magnitudes return
+/// `None` so the original handles them.
 pub fn parse_float_arg(text: &str) -> Option<f64> {
-    let plain = !text.is_empty()
-        && text.len() <= 15
-        && text.chars().all(|c| c.is_ascii_digit() || c == '.')
-        && text.matches('.').count() <= 1
-        && text.chars().any(|c| c.is_ascii_digit());
+    if text.starts_with('-') {
+        return None;
+    }
+    parse_signed_float_arg(text)
+}
+
+/// Like `parse_float_arg`, but also accepts an optional leading `-` (for arguments after `--` or
+/// in `ignore_unknown_options` commands). Negative zero falls back to the original.
+pub fn parse_signed_float_arg(text: &str) -> Option<f64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let plain = !digits.is_empty()
+        && digits.len() <= 15
+        && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && digits.matches('.').count() <= 1
+        && digits.chars().any(|c| c.is_ascii_digit());
     if !plain {
         return None;
     }
     let value: f64 = text.parse().ok()?;
-    (value == 0.0 || (1e-4..1e15).contains(&value)).then_some(value)
+    if text.starts_with('-') && value == 0.0 {
+        return None;
+    }
+    (value == 0.0 || (1e-4..1e15).contains(&value.abs())).then_some(value)
+}
+
+/// A plain int argument as click's `INT` accepts it, limited to ASCII digits with an optional
+/// leading `-` when `allow_negative`. Signs other than `-`, underscores, spaces and unicode digits
+/// return `None`.
+pub fn parse_int_arg(text: &str, allow_negative: bool) -> Option<i64> {
+    let digits = text
+        .strip_prefix('-')
+        .filter(|_| allow_negative)
+        .unwrap_or(text);
+    let plain =
+        !digits.is_empty() && digits.len() <= 15 && digits.bytes().all(|b| b.is_ascii_digit());
+    if plain { text.parse().ok() } else { None }
 }
 
 /// A bool argument as click's `BOOL` type accepts it (lowercase spellings only).
@@ -29,6 +60,66 @@ pub fn parse_bool_arg(text: &str) -> Option<bool> {
         "false" | "0" => Some(false),
         _ => None,
     }
+}
+
+/// Whether a string value is safe to hand to `str.strip()` without Python/Rust whitespace
+/// differences: no control characters and no non-ASCII text.
+pub fn is_plain_text(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
+}
+
+/// `str.strip()`. Python also strips U+001C..U+001F, which Rust's `trim` does not, so text
+/// holding them returns `None`.
+pub fn py_strip(text: &str) -> Option<&str> {
+    (!text.chars().any(|c| ('\u{1c}'..='\u{1f}').contains(&c))).then(|| text.trim())
+}
+
+/// A free-text positional argument whose `str.strip()` matches `pystr::strip`, excluding a leading
+/// `-` that click would treat as an option.
+pub fn parse_text_arg(text: &str) -> Option<String> {
+    (!text.starts_with('-')).then(|| text.to_string())
+}
+
+/// `value >= 0` check of `_validation.require_non_negative`.
+pub fn require_non_negative(name: &str, value: i64, hint: &str) -> Result<i64, Stop> {
+    if value < 0 {
+        return Err(
+            AppError::invalid_argument(format!("{name} must be >= 0, got {value}"), hint).into(),
+        );
+    }
+    Ok(value)
+}
+
+/// `_validation.require_non_empty_string`: returns the stripped value.
+pub fn require_non_empty_string(name: &str, value: &str, hint: &str) -> Result<String, Stop> {
+    let stripped = pystr::strip(value);
+    if stripped.is_empty() {
+        return Err(AppError::invalid_argument(format!("{name} must not be empty"), hint).into());
+    }
+    Ok(stripped.to_string())
+}
+
+/// Splits `--name value` / `--name=value` pairs. Returns the raw value of each wanted option, in
+/// `wanted` order. Anything else (positionals, unknown or repeated options, a missing value)
+/// returns `None` so the original reports it.
+pub fn parse_value_options(args: &[String], wanted: &[&str]) -> Option<Vec<Option<String>>> {
+    let mut found: Vec<Option<String>> = vec![None; wanted.len()];
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (arg.as_str(), None),
+        };
+        let slot = wanted.iter().position(|w| *w == name)?;
+        if found[slot].is_some() {
+            return None;
+        }
+        found[slot] = Some(match inline {
+            Some(value) => value,
+            None => rest.next()?.clone(),
+        });
+    }
+    Some(found)
 }
 
 /// Python truthiness of a JSON value (`bool(value)`).
@@ -68,6 +159,101 @@ pub fn call(
     Ok(client.execute_remote_command(name, map, None)?)
 }
 
+pub fn executed(result: Map<String, Value>) -> Result<Executed, Stop> {
+    Ok(Executed {
+        result,
+        human: None,
+    })
+}
+
+const METER_CHANNELS: [&str; 3] = ["left", "right", "level"];
+const MAX_SAMPLES: i64 = 1000;
+const MAX_INTERVAL_MS: i64 = 10_000;
+
+/// `--samples` / `--interval-ms` of the `* meter get` commands (defaults 1 and 50); `None` when
+/// the original's parser would not simply accept them or a duplicate flag appears.
+pub fn parse_meter_options(args: &[String]) -> Option<(i64, i64)> {
+    let (mut samples, mut interval_ms) = (None, None);
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        let (name, inline) = match token.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+            _ => (token.as_str(), None),
+        };
+        if !matches!(name, "--samples" | "--interval-ms") {
+            return None;
+        }
+        let value = match inline {
+            Some(value) => value,
+            None => tokens.next()?.as_str(),
+        };
+        let IntParse::Value(number) = pystr::parse_int(value) else {
+            return None;
+        };
+        if name == "--samples" {
+            samples = Some(number);
+        } else {
+            interval_ms = Some(number);
+        }
+    }
+    Some((samples.unwrap_or(1), interval_ms.unwrap_or(50)))
+}
+
+/// `sample_meter` in `meters.py`: validates sampling bounds first, then calls `read()` `samples`
+/// times and reports peak/mean.
+// shortcut: peak/mean print with serde_json's float format, which differs from Python's repr below 1e-4; switch to a Python float writer in Wave 8.
+pub fn sample_meter(
+    samples: i64,
+    interval_ms: i64,
+    mut read: impl FnMut() -> Result<Map<String, Value>, Stop>,
+) -> Result<Map<String, Value>, Stop> {
+    if !(1..=MAX_SAMPLES).contains(&samples) {
+        return Err(AppError::invalid_argument(
+            format!("samples must be in [1, {MAX_SAMPLES}], got {samples}"),
+            "Use --samples 1 for one reading, or more to measure a window.",
+        )
+        .into());
+    }
+    if !(0..=MAX_INTERVAL_MS).contains(&interval_ms) {
+        return Err(AppError::invalid_argument(
+            format!("interval_ms must be in [0, {MAX_INTERVAL_MS}], got {interval_ms}"),
+            "Use an --interval-ms such as 50.",
+        )
+        .into());
+    }
+    let mut readings = Vec::new();
+    for index in 0..samples {
+        if index > 0 {
+            thread::sleep(Duration::from_millis(interval_ms as u64));
+        }
+        readings.push(read()?);
+    }
+    let last = readings.last().ok_or_else(internal_error)?;
+    let mut result: Map<String, Value> = last
+        .iter()
+        .filter(|(key, _)| !METER_CHANNELS.contains(&key.as_str()) && *key != "is_playing")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    result.insert("samples".into(), json!(samples));
+    result.insert("interval_ms".into(), json!(interval_ms));
+    let playing = last.get("is_playing").ok_or_else(internal_error)?;
+    result.insert("is_playing".into(), json!(py_truthy(playing)));
+    for channel in METER_CHANNELS {
+        let mut values = Vec::new();
+        for reading in &readings {
+            let value = reading
+                .get(channel)
+                .and_then(Value::as_f64)
+                .ok_or_else(internal_error)?;
+            values.push(value);
+        }
+        let peak = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let mean = values.iter().sum::<f64>() / samples as f64;
+        result.insert(channel.into(), json!({ "peak": peak, "mean": mean }));
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,10 +280,18 @@ mod tests {
         ] {
             assert_eq!(parse_float_arg(text), None, "{text:?}");
         }
+        assert_eq!(parse_signed_float_arg("-0.25"), Some(-0.25));
+        assert_eq!(parse_signed_float_arg("-2.0"), Some(-2.0));
+        assert_eq!(parse_signed_float_arg("-0.0"), None);
     }
 
     #[test]
-    fn bool_args_and_truthiness_follow_python() {
+    fn int_args_and_bool_args_follow_python() {
+        assert_eq!(parse_int_arg("42", false), Some(42));
+        assert_eq!(parse_int_arg("-1", false), None);
+        assert_eq!(parse_int_arg("-1", true), Some(-1));
+        assert_eq!(parse_int_arg("+1", true), None);
+        assert_eq!(parse_int_arg("1_0", true), None);
         assert_eq!(parse_bool_arg("true"), Some(true));
         assert_eq!(parse_bool_arg("0"), Some(false));
         assert_eq!(parse_bool_arg("TRUE"), None);

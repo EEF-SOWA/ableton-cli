@@ -27,6 +27,15 @@ pub struct Executed {
 
 pub enum Command {
     Transport(crate::transport_cmds::Transport),
+    Song(crate::song_cmds::Song),
+    Tracks(crate::tracks_cmds::Tracks),
+    Mixer(crate::mixer_cmds::Mixer),
+    Master(crate::master_cmds::Master),
+    Scenes(crate::scenes_cmds::Scenes),
+    ReturnTracks(crate::return_tracks_cmds::ReturnTracks),
+    ReturnTrack(crate::return_tracks_cmds::ReturnTrack),
+    DeviceFamily(crate::device_family_cmds::DeviceFamilyCommand),
+    LomGroup(crate::lom_cmds::LomGroup),
     ConfigInit {
         dry_run: bool,
     },
@@ -73,6 +82,31 @@ pub enum Command {
 pub fn parse(name: &str, args: &[String]) -> Option<Command> {
     match (name, args) {
         ("transport", rest) => crate::transport_cmds::parse(rest).map(Command::Transport),
+        ("song", rest) => crate::song_cmds::parse(rest).map(Command::Song),
+        ("tracks", rest) => crate::tracks_cmds::parse(rest).map(Command::Tracks),
+        ("mixer", rest) => crate::mixer_cmds::parse(rest).map(Command::Mixer),
+        ("master", rest) => crate::master_cmds::parse(rest).map(Command::Master),
+        ("scenes", rest) => crate::scenes_cmds::parse(rest).map(Command::Scenes),
+        ("return-tracks", rest) => {
+            crate::return_tracks_cmds::parse_tracks(rest).map(Command::ReturnTracks)
+        }
+        ("return-track", rest) => {
+            crate::return_tracks_cmds::parse_track(rest).map(Command::ReturnTrack)
+        }
+        ("effect", rest) => {
+            crate::device_family_cmds::parse(crate::device_family_cmds::Family::Effect, rest)
+                .map(Command::DeviceFamily)
+        }
+        ("synth", rest) => {
+            crate::device_family_cmds::parse(crate::device_family_cmds::Family::Synth, rest)
+                .map(Command::DeviceFamily)
+        }
+        ("lom", rest) => crate::lom_cmds::parse_lom(rest).map(Command::LomGroup),
+        ("arrange", rest) => crate::lom_cmds::parse_arrange(rest).map(Command::LomGroup),
+        ("clip-edit", rest) => crate::lom_cmds::parse_clip_edit(rest).map(Command::LomGroup),
+        ("rack", rest) => crate::lom_cmds::parse_rack(rest).map(Command::LomGroup),
+        ("view", rest) => crate::lom_cmds::parse_view(rest).map(Command::LomGroup),
+        ("record", rest) => crate::lom_cmds::parse_record(rest).map(Command::LomGroup),
         ("config", [sub, rest @ ..]) => match (sub.as_str(), rest) {
             ("init", []) => Some(Command::ConfigInit { dry_run: false }),
             ("init", [flag]) if flag == "--dry-run" => Some(Command::ConfigInit { dry_run: true }),
@@ -256,6 +290,15 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
     let config_path = &runtime.settings.config_path;
     match command {
         Command::Transport(transport) => crate::transport_cmds::execute(transport, runtime),
+        Command::Song(song) => crate::song_cmds::execute(song, runtime),
+        Command::Tracks(tracks) => crate::tracks_cmds::execute(tracks, runtime),
+        Command::Mixer(mixer) => crate::mixer_cmds::execute(mixer, runtime),
+        Command::Master(master) => crate::master_cmds::execute(master, runtime),
+        Command::Scenes(scenes) => crate::scenes_cmds::execute(scenes, runtime),
+        Command::ReturnTracks(tracks) => crate::return_tracks_cmds::execute_tracks(tracks, runtime),
+        Command::ReturnTrack(track) => crate::return_tracks_cmds::execute_track(track, runtime),
+        Command::DeviceFamily(df) => crate::device_family_cmds::execute(df, runtime),
+        Command::LomGroup(lom) => crate::lom_cmds::execute(lom, runtime),
         Command::ConfigInit { dry_run } => {
             let args = json!({ "path": config_path, "dry_run": dry_run });
             execute_command(runtime, "config init", args, || {
