@@ -15,8 +15,10 @@ mod output;
 mod platform_paths;
 mod plugins;
 mod pystr;
+mod remote;
 mod runtime;
 mod shortcuts;
+mod transport_cmds;
 mod units;
 
 use std::ffi::OsString;

@@ -26,6 +26,7 @@ pub struct Executed {
 }
 
 pub enum Command {
+    Transport(crate::transport_cmds::Transport),
     ConfigInit {
         dry_run: bool,
     },
@@ -71,6 +72,7 @@ pub enum Command {
 /// error or help request returns `None`, so the original reports it.
 pub fn parse(name: &str, args: &[String]) -> Option<Command> {
     match (name, args) {
+        ("transport", rest) => crate::transport_cmds::parse(rest).map(Command::Transport),
         ("config", [sub, rest @ ..]) => match (sub.as_str(), rest) {
             ("init", []) => Some(Command::ConfigInit { dry_run: false }),
             ("init", [flag]) if flag == "--dry-run" => Some(Command::ConfigInit { dry_run: true }),
@@ -253,6 +255,7 @@ fn round3(value: f64) -> f64 {
 pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
     let config_path = &runtime.settings.config_path;
     match command {
+        Command::Transport(transport) => crate::transport_cmds::execute(transport, runtime),
         Command::ConfigInit { dry_run } => {
             let args = json!({ "path": config_path, "dry_run": dry_run });
             execute_command(runtime, "config init", args, || {
