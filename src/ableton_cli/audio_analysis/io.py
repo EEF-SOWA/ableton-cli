@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import struct
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,13 +12,16 @@ class AudioData:
     path: Path
     sample_rate: int
     channels: int
-    samples: tuple[tuple[float, ...], ...]
+    sample_width: int
+    frames: bytes
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.frames) // (self.channels * self.sample_width)
 
     @property
     def duration_sec(self) -> float:
-        if not self.samples:
-            return 0.0
-        return len(self.samples[0]) / self.sample_rate
+        return self.frame_count / self.sample_rate
 
 
 def audio_error(message: str, hint: str) -> AppError:
@@ -82,33 +84,10 @@ def read_wav(path: str | Path) -> AudioData:
             hint="Use 8/16/24/32-bit PCM WAV.",
         )
 
-    samples = tuple([] for _ in range(channels))
-    stride = channels * sample_width
-    for offset in range(0, len(raw), stride):
-        frame = raw[offset : offset + stride]
-        if len(frame) != stride:
-            continue
-        for channel in range(channels):
-            start = channel * sample_width
-            value = _decode_pcm(frame[start : start + sample_width], sample_width)
-            samples[channel].append(value)
-
     return AudioData(
         path=audio_path,
         sample_rate=sample_rate,
         channels=channels,
-        samples=tuple(tuple(channel_samples) for channel_samples in samples),
+        sample_width=sample_width,
+        frames=raw,
     )
-
-
-def _decode_pcm(raw: bytes, sample_width: int) -> float:
-    if sample_width == 1:
-        return (raw[0] - 128) / 128.0
-    if sample_width == 2:
-        return struct.unpack("<h", raw)[0] / 32768.0
-    if sample_width == 3:
-        value = int.from_bytes(raw, byteorder="little", signed=False)
-        if value & 0x800000:
-            value -= 0x1000000
-        return value / 8388608.0
-    return struct.unpack("<i", raw)[0] / 2147483648.0

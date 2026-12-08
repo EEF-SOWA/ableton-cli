@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import math
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .io import AudioData, audio_error, read_wav
+from .io import audio_error, read_wav
 
 ANALYSIS_VERSION = "builtin_energy_flux_v1"
 _BPM_MIN = 20.0
@@ -46,10 +47,19 @@ def analyze_transients(
     data = read_wav(audio_path)
     duration_beats = data.duration_sec * valid_bpm / 60.0
 
-    envelope = _channel_summed_rms_envelope(data, config=config)
-    smoothed = _smooth(envelope, config.smooth_hops)
-    flux = _positive_flux(smoothed)
-    candidates = _detect_candidates(data, flux, bpm=valid_bpm, config=config)
+    flux_peak, peaks = onset_candidates(
+        data.frames,
+        data.channels,
+        data.sample_width,
+        data.sample_rate,
+        valid_bpm,
+        config.window_ms,
+        config.hop_ms,
+        config.smooth_hops,
+        config.local_window_ms,
+        config.threshold_scale,
+    )
+    candidates = [_Candidate(beat=beat, strength=strength) for beat, strength in peaks]
     filtered = _filter_candidates(
         candidates,
         duration_beats=duration_beats,
@@ -87,9 +97,45 @@ def analyze_transients(
         "onset_strengths": onset_strengths,
         "slice_points_beats": slice_points,
         "slice_ranges": slice_ranges,
-        "confidence": _confidence(filtered, flux, warnings),
+        "confidence": _confidence(filtered, flux_peak, warnings),
         "warnings": warnings,
     }
+
+
+def onset_candidates(
+    frames: bytes,
+    channels: int,
+    sample_width: int,
+    sample_rate: int,
+    bpm: float,
+    window_ms: float,
+    hop_ms: float,
+    smooth_hops: int,
+    local_window_ms: float,
+    threshold_scale: float,
+) -> tuple[float, list[tuple[float, float]]]:
+    """Return the flux peak and the (beat, strength) of each onset in interleaved PCM frames."""
+    # 0xFFFF: a WAV header stores the channel count in 16 bits.
+    if not 1 <= channels <= 0xFFFF or sample_width not in {1, 2, 3, 4} or sample_rate <= 0:
+        raise ValueError(
+            f"unsupported PCM layout: channels={channels}, "
+            f"sample_width={sample_width}, sample_rate={sample_rate}"
+        )
+    samples = _decode_frames(frames, channels, sample_width)
+    envelope = _channel_summed_rms_envelope(
+        samples, sample_rate, window_ms=window_ms, hop_ms=hop_ms
+    )
+    flux = _positive_flux(_smooth(envelope, smooth_hops))
+    peaks = _detect_peaks(
+        samples,
+        flux,
+        sample_rate=sample_rate,
+        bpm=bpm,
+        hop_ms=hop_ms,
+        local_window_ms=local_window_ms,
+        threshold_scale=threshold_scale,
+    )
+    return max(flux, default=0.0), peaks
 
 
 def _normalized_strengths(candidates: list[_Candidate]) -> list[float]:
@@ -140,16 +186,47 @@ def _require_pcm_wav_path(path: str | Path) -> Path:
     return audio_path
 
 
+def _decode_frames(
+    frames: bytes, channels: int, sample_width: int
+) -> tuple[tuple[float, ...], ...]:
+    samples = tuple([] for _ in range(channels))
+    stride = channels * sample_width
+    for offset in range(0, len(frames), stride):
+        frame = frames[offset : offset + stride]
+        if len(frame) != stride:
+            continue
+        for channel in range(channels):
+            start = channel * sample_width
+            value = _decode_pcm(frame[start : start + sample_width], sample_width)
+            samples[channel].append(value)
+    return tuple(tuple(channel_samples) for channel_samples in samples)
+
+
+def _decode_pcm(raw: bytes, sample_width: int) -> float:
+    if sample_width == 1:
+        return (raw[0] - 128) / 128.0
+    if sample_width == 2:
+        return struct.unpack("<h", raw)[0] / 32768.0
+    if sample_width == 3:
+        value = int.from_bytes(raw, byteorder="little", signed=False)
+        if value & 0x800000:
+            value -= 0x1000000
+        return value / 8388608.0
+    return struct.unpack("<i", raw)[0] / 2147483648.0
+
+
 def _channel_summed_rms_envelope(
-    data: AudioData,
+    samples: tuple[tuple[float, ...], ...],
+    sample_rate: int,
     *,
-    config: TransientAnalysisConfig,
+    window_ms: float,
+    hop_ms: float,
 ) -> list[float]:
-    frame_count = len(data.samples[0]) if data.samples else 0
+    frame_count = len(samples[0])
     if frame_count == 0:
         return []
-    window = max(1, int(round(data.sample_rate * config.window_ms / 1000.0)))
-    hop = max(1, int(round(data.sample_rate * config.hop_ms / 1000.0)))
+    window = max(1, int(round(sample_rate * window_ms / 1000.0)))
+    hop = max(1, int(round(sample_rate * hop_ms / 1000.0)))
     half_window = window // 2
     envelope: list[float] = []
     for center in range(0, frame_count, hop):
@@ -158,8 +235,8 @@ def _channel_summed_rms_envelope(
         energy = 0.0
         count = max(1, end - start)
         for index in range(start, end):
-            energy += sum(channel[index] * channel[index] for channel in data.samples)
-        envelope.append(math.sqrt(energy / float(count * data.channels)))
+            energy += sum(channel[index] * channel[index] for channel in samples)
+        envelope.append(math.sqrt(energy / float(count * len(samples))))
     return envelope
 
 
@@ -184,18 +261,21 @@ def _positive_flux(envelope: list[float]) -> list[float]:
     return flux
 
 
-def _detect_candidates(
-    data: AudioData,
+def _detect_peaks(
+    samples: tuple[tuple[float, ...], ...],
     flux: list[float],
     *,
+    sample_rate: int,
     bpm: float,
-    config: TransientAnalysisConfig,
-) -> list[_Candidate]:
+    hop_ms: float,
+    local_window_ms: float,
+    threshold_scale: float,
+) -> list[tuple[float, float]]:
     if len(flux) < 3:
         return []
-    hop = max(1, int(round(data.sample_rate * config.hop_ms / 1000.0)))
-    local_radius = max(1, int(round(config.local_window_ms / config.hop_ms / 2.0)))
-    candidates: list[_Candidate] = []
+    hop = max(1, int(round(sample_rate * hop_ms / 1000.0)))
+    local_radius = max(1, int(round(local_window_ms / hop_ms / 2.0)))
+    peaks: list[tuple[float, float]] = []
     for index in range(1, len(flux) - 1):
         strength = flux[index]
         if strength <= 0.0 or strength < flux[index - 1] or strength < flux[index + 1]:
@@ -205,24 +285,22 @@ def _detect_candidates(
         local = flux[start:end]
         local_mean = sum(local) / float(len(local))
         local_peak = max(local)
-        threshold = local_mean + ((local_peak - local_mean) / max(config.threshold_scale, 1.0))
+        threshold = local_mean + ((local_peak - local_mean) / max(threshold_scale, 1.0))
         if strength < threshold:
             continue
-        sample_index = _refine_peak_sample(data, index * hop, hop * 4)
-        beat = sample_index / data.sample_rate * bpm / 60.0
-        candidates.append(_Candidate(beat=beat, strength=strength))
-    return candidates
+        sample_index = _refine_peak_sample(samples, index * hop, hop * 4)
+        beat = sample_index / sample_rate * bpm / 60.0
+        peaks.append((beat, strength))
+    return peaks
 
 
-def _refine_peak_sample(data: AudioData, estimate: int, radius: int) -> int:
-    frame_count = len(data.samples[0]) if data.samples else 0
-    if frame_count == 0:
-        return 0
+def _refine_peak_sample(samples: tuple[tuple[float, ...], ...], estimate: int, radius: int) -> int:
+    frame_count = len(samples[0])
     start = max(0, estimate - radius)
     end = min(frame_count, estimate + radius + 1)
     return max(
         range(start, end),
-        key=lambda index: sum(channel[index] * channel[index] for channel in data.samples),
+        key=lambda index: sum(channel[index] * channel[index] for channel in samples),
     )
 
 
@@ -275,12 +353,9 @@ def _slice_points(
     return points
 
 
-def _confidence(candidates: list[_Candidate], flux: list[float], warnings: list[str]) -> float:
-    if warnings or not candidates or not flux:
-        return 0.0
-    peak = max(flux, default=0.0)
-    if peak <= 0.0:
+def _confidence(candidates: list[_Candidate], flux_peak: float, warnings: list[str]) -> float:
+    if warnings or not candidates or flux_peak <= 0.0:
         return 0.0
     mean_strength = sum(candidate.strength for candidate in candidates) / len(candidates)
     density_bonus = min(0.25, len(candidates) * 0.02)
-    return round(max(0.0, min(1.0, (mean_strength / peak) * 0.75 + density_bonus)), 3)
+    return round(max(0.0, min(1.0, (mean_strength / flux_peak) * 0.75 + density_bonus)), 3)
