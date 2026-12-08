@@ -359,3 +359,34 @@ def _confidence(candidates: list[_Candidate], flux_peak: float, warnings: list[s
     mean_strength = sum(candidate.strength for candidate in candidates) / len(candidates)
     density_bonus = min(0.25, len(candidates) * 0.02)
     return round(max(0.0, min(1.0, (mean_strength / flux_peak) * 0.75 + density_bonus)), 3)
+
+
+# >>> rust-anything: audio-analysis-rs is on. `rust-anything disable ../../../rust/audio-analysis-rs` removes this block.  # noqa: E501
+def _rust_anything_audio_analysis_rs():
+    import importlib
+    import os
+    import sys
+
+    mode = os.environ.get("RUST_ANYTHING_MODE")
+    if mode == "old" or os.environ.get("RUST_ANYTHING_UNIT_AUDIO_ANALYSIS") == "original":
+        return
+    at = os.path.normpath(
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "../../../rust/audio-analysis-rs/python"
+        )
+    )
+    sys.path.insert(0, at)
+    try:
+        native = importlib.import_module("audio_analysis_rs")
+    except ImportError:
+        if mode == "new":
+            raise
+        return
+    finally:
+        sys.path.remove(at)
+    globals().update({name: getattr(native, name) for name in ["onset_candidates"]})
+
+
+_rust_anything_audio_analysis_rs()
+del _rust_anything_audio_analysis_rs
+# <<< rust-anything: audio-analysis-rs

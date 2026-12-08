@@ -75,6 +75,8 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py314"
 per-file-target-version = { "remote_script/**/*.py" = "py311" }
+# rust/ holds rust-anything crates; their Python bindings are generated.
+extend-exclude = ["rust"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
