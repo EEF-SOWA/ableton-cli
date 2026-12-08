@@ -1,13 +1,12 @@
 # Handoff — `ableton-cli` Whole-App Rust Port
 
 ## Current Status (2026-12-09)
-- **Phase:** Wave 1 & Wave 2 complete (`adb99dc`); Wave 5 core RPC port complete across all 23 command groups (`transport`, `song`, `tracks`, `track`, `clip`, `arrangement`, `device`, `effect`, `synth`, `mixer`, `master`, `scenes`, `session`, `browser`, `return-tracks`, `return-track`, `lom`, `arrange`, `clip-edit`, `rack`, `view`, `record`, `batch`).
+- **Phase:** Wave 1, Wave 2, Wave 3 (`set`), Wave 5 (core RPC across all 23 groups), and Wave 6 (`live-dialog`, `live-menu`, `live-set`, `plugin-window`, `screenshot`, `install-remote-script --restart-live`) landed on `main`.
 - **Replay:** `809/810` (`rust/app-cases/replay-report.md`). The one failure, `example-210-screenshot`, also fails on the unmodified original: it recorded a Live window that is not on screen now. Never re-record it to hide this.
-- **Fallback rate:** `54.7%` (`443/810`, **367 native cases**).
+- **Fallback rate:** `49.1%` (`398/810`, **412 native cases**).
 - **Already gated unit:** `rust/audio-analysis-rs` (`onset_candidates`, 18/18 gate, 432/432 cases).
-- **Wave 5 intentionally deferred (stay on original per ADR-009):** `song build`, `song undo-step`, `mixer audit`, `session capture|capture-tracks|capture-direct|capture-mix|watch|events`, `arrangement clip create --pattern`, `clip cut-to-drum-rack`, `clip chords set`, `clip melody set`, `clip notes {add --pattern,import-midi,export-midi,groove extract,transpose-in-scale,arpeggiate,euclidean,ratchet,retrograde,apply-groove,analyze}`, and CLI help/usage traps (Wave 8).
-- **Note on paused subagent worktrees:** All Wave 5 subagent deliverables have been integrated into `main`; leave/delete old subagent worktrees only when desired.
-- **Next wave / unit:** Merge and wire Codex Waves 3 (`.als` `liveset`), 4 (`audio` / `remix`), and 6 (`gui` automation), then Wave 7 (`ableton-cli-mcp`) and Wave 8 (lift & cutover).
+- **Remaining / deferred:** Wave 4 (`audio`, `remix` + `clip cut-to-drum-rack`), Wave 5 local/theory/streaming subcommands (`song build`/`undo-step`, `mixer audit`, `session capture*/watch/events`, `--pattern`, `clip` SMF/theory, `set` `nan`/`inf`/non-UTF-8 SQLite edges, GUI exit-99 uncaught `OSError` edges), Wave 7 (`ableton-cli-mcp`), Wave 8 (lift & cutover).
+- **Next wave / unit:** Wave 4 (`audio` + `remix` + `clip cut-to-drum-rack`), then Wave 7 (`ableton-cli-mcp`) and Wave 8 (lift & cutover).
 
 ## How the native routes run
 - `main.rs` calls `runtime::run` before the clap front door. `RUST_ANYTHING_UNIT_CORE=original` sends those routes back to the original.

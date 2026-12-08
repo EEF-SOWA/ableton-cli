@@ -1,0 +1,812 @@
+//! Menu-driven track operations (group, ungroup, freeze, unfreeze, flatten, bounce, to-midi,
+//! list, run) on macOS, mirroring `src/ableton_cli/live_menu.py`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use crate::client::AbletonClient;
+use crate::errors::{AppError, ExitCode, Stop};
+use crate::gui::live_dialog::{
+    PROCESS_NAME, click_button, escape_applescript_string, find_ref, read_live_dialog,
+    snapshot_tree,
+};
+use crate::gui::live_restart::DEFAULT_APP;
+use crate::gui::macos::{self, OsaError};
+use crate::gui::unsupported_os_error;
+use crate::output;
+use crate::pystr;
+use crate::remote::{call, internal_error, py_truthy};
+
+pub type Point = (f64, f64);
+
+const DESTRUCTIVE_WORDS: [&str; 3] = ["bounce", "flatten", "delete"];
+const HEADER_STATES: [&str; 2] = [", Frozen", ", Deactivated"];
+
+fn to_midi_item(kind: &str) -> Option<&'static str> {
+    match kind {
+        "slice" => Some("Slice to New MIDI Track"),
+        "melody" => Some("Convert Melody to New MIDI Track"),
+        "harmony" => Some("Convert Harmony to New MIDI Track"),
+        "drums" => Some("Convert Drums to New MIDI Track"),
+        _ => None,
+    }
+}
+
+fn fail(code: &str, message: impl Into<String>, hint: &str) -> AppError {
+    let exit_code = if code == "INVALID_ARGUMENT" {
+        ExitCode::InvalidArgument
+    } else {
+        ExitCode::ExecutionFailed
+    };
+    AppError::with_code(code, message, Some(hint.to_string()), exit_code, None)
+}
+
+fn require_macos() -> Result<(), Stop> {
+    if !macos::is_macos() {
+        return Err(
+            unsupported_os_error("live-menu needs macOS", "Use Live's menus directly.").into(),
+        );
+    }
+    Ok(())
+}
+
+fn menu_item_expr(menu: &str, item: &str) -> String {
+    format!(
+        "menu item \"{item}\" of menu 1 of menu bar item \"{menu}\" of menu bar 1 \
+         of process \"{PROCESS_NAME}\""
+    )
+}
+
+fn menu_enabled(menu: &str, item: &str) -> Result<bool, OsaError> {
+    let script = format!(
+        "tell application \"System Events\" to get enabled of {}",
+        menu_item_expr(menu, item)
+    );
+    match macos::osascript(&script, Duration::from_secs(15)) {
+        Ok(out) => Ok(out.trim() == "true"),
+        Err(err @ OsaError::Failed(_)) => {
+            if err.is_assistive_denied() {
+                Err(err)
+            } else {
+                Ok(false)
+            }
+        }
+        Err(err @ OsaError::Subprocess(_)) => Err(err),
+    }
+}
+
+fn click_menu_accessibility(menu: &str, item: &str) -> Result<(), Stop> {
+    let menubar_tree = snapshot_tree("menubar").map_err(|_| Stop::Fallback)?;
+    let Some(menu_ref) = find_ref(&menubar_tree, menu, None) else {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Live has no menu named {}", pystr::repr_str(menu)),
+            "Run live-menu list without a menu to see them.",
+        )
+        .into());
+    };
+    macos::agent_desktop(&["click", &menu_ref]).map_err(|_| Stop::Fallback)?;
+    let menu_tree = snapshot_tree("menu").map_err(|_| Stop::Fallback)?;
+    let Some(item_ref) = find_ref(&menu_tree, item, None) else {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            format!("Live's {menu} > {item} is not in the open menu"),
+            "Check the name with live-menu list.",
+        )
+        .into());
+    };
+    if let Err(err) = macos::agent_desktop(&["click", &item_ref]) {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            format!("Live's {menu} > {item} could not be clicked"),
+            &format!("{err}. Check the item is enabled in Live."),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn click_menu(menu: &str, item: &str) -> Result<(), Stop> {
+    match menu_enabled(menu, item) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(fail(
+                "INTERNAL_ERROR",
+                format!("Live's {menu} > {item} is not available for this selection"),
+                "Check the target in Live; the menu item is greyed out.",
+            )
+            .into());
+        }
+        Err(err) if err.is_assistive_denied() => return click_menu_accessibility(menu, item),
+        Err(_) => return Err(Stop::Fallback),
+    }
+
+    let script = format!(
+        "tell application \"System Events\" to click {}",
+        menu_item_expr(menu, item)
+    );
+    match macos::osascript(&script, Duration::from_secs(15)) {
+        Ok(_) => Ok(()),
+        Err(err) if err.is_assistive_denied() => click_menu_accessibility(menu, item),
+        Err(_) => Err(Stop::Fallback),
+    }
+}
+
+fn activate() -> Result<(), Stop> {
+    let script = format!(
+        "tell application \"{}\" to activate",
+        escape_applescript_string(DEFAULT_APP)
+    );
+    macos::osascript(&script, Duration::from_secs(15)).map_err(|_| Stop::Fallback)?;
+    Ok(())
+}
+
+pub fn header_name(mut title: &str) -> &str {
+    for suffix in HEADER_STATES {
+        title = title.strip_suffix(suffix).unwrap_or(title);
+    }
+    title
+}
+
+pub fn parse_header_points(output: &str, names: &[String]) -> BTreeMap<String, Point> {
+    let mut window = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    let mut points = BTreeMap::new();
+
+    for line in output.lines() {
+        if let Some(rest) = line.strip_prefix("W|") {
+            let nums: Vec<f64> = rest
+                .split('|')
+                .take(4)
+                .filter_map(|v| v.parse::<f64>().ok())
+                .collect();
+            if nums.len() == 4 {
+                window = (nums[0], nums[1], nums[2], nums[3]);
+            }
+        } else if let Some(rest) = line.strip_prefix("R|") {
+            // Split from the right so a '|' inside a track name is preserved.
+            let rev_parts: Vec<&str> = rest.rsplitn(5, '|').collect();
+            if rev_parts.len() == 5 {
+                let raw_title = rev_parts[4];
+                let clean = header_name(raw_title);
+                if names.iter().any(|n| n == clean)
+                    && let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+                        rev_parts[3].parse::<f64>(),
+                        rev_parts[2].parse::<f64>(),
+                        rev_parts[1].parse::<f64>(),
+                        rev_parts[0].parse::<f64>(),
+                    )
+                {
+                    let px = x + w / 2.0;
+                    let py = y + 8.0_f64.min(h / 2.0);
+                    let (wx, wy, ww, wh) = window;
+                    if wx <= px && px <= wx + ww && wy <= py && py <= wy + wh {
+                        points.insert(clean.to_string(), (px, py));
+                    }
+                }
+            }
+        }
+    }
+    points
+}
+
+fn header_points(names: &[String]) -> Result<BTreeMap<String, Point>, OsaError> {
+    let script = format!(
+        r#"
+tell application "System Events" to tell process "{PROCESS_NAME}"
+  set w to window 1
+  set {{wx, wy}} to position of w
+  set {{ww, wh}} to size of w
+  set out to "W|" & wx & "|" & wy & "|" & ww & "|" & wh & linefeed
+  repeat with r in rows of outline 1 of group "Session" of group 1 of w
+    set {{x, y}} to position of r
+    set {{rw, rh}} to size of r
+    set out to out & "R|" & (title of r as text) & "|" & x & "|" & y
+    set out to out & "|" & rw & "|" & rh & linefeed
+  end repeat
+  return out
+end tell
+"#
+    );
+    let text = macos::osascript(&script, Duration::from_secs(15))?;
+    Ok(parse_header_points(&text, names))
+}
+
+fn raise_if_refused() -> Result<(), Stop> {
+    if let Some(dialog) = read_live_dialog()
+        && dialog.buttons.len() == 1
+        && dialog.buttons[0] != "Cancel"
+        && !dialog.message.is_empty()
+    {
+        click_button(&dialog.buttons[0])?;
+        return Err(fail(
+            "INTERNAL_ERROR",
+            format!("Live refused: {}", dialog.message),
+            "Fix what Live says, then try again.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn index_ref(index: i64) -> Value {
+    json!({ "mode": "index", "index": index })
+}
+
+fn track_names(client: &mut AbletonClient) -> Result<Vec<String>, Stop> {
+    let res = call(client, "tracks_list", json!({}))?;
+    let tracks = res
+        .get("tracks")
+        .and_then(Value::as_array)
+        .ok_or_else(internal_error)?;
+    tracks
+        .iter()
+        .map(|t| {
+            t.get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(internal_error)
+        })
+        .collect()
+}
+
+fn track_flag(client: &mut AbletonClient, track: i64, key: &str) -> Result<bool, Stop> {
+    let res = call(
+        client,
+        "lom_get",
+        json!({ "kind": "track", "track": track }),
+    )?;
+    let values = res
+        .get("values")
+        .and_then(Value::as_object)
+        .ok_or_else(internal_error)?;
+    Ok(values.get(key).is_some_and(py_truthy))
+}
+
+fn select_track(
+    client: &mut AbletonClient,
+    track: i64,
+    names: &[String],
+    clip: Option<i64>,
+) -> Result<(), Stop> {
+    if track < 0 || (track as usize) >= names.len() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("track {track} is not in the set"),
+            "Use an index from tracks list.",
+        )
+        .into());
+    }
+    let track_name = &names[track as usize];
+    if names.iter().filter(|n| *n == track_name).count() > 1 {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!(
+                "Track names must be unique to pick the right header: {}",
+                pystr::repr_str(track_name)
+            ),
+            "Rename the duplicate tracks first.",
+        )
+        .into());
+    }
+    call(client, "view_show", json!({ "view": "session" }))?;
+    call(
+        client,
+        "view_select",
+        json!({
+            "track_ref": index_ref(track),
+            "scene": Value::Null,
+            "clip": Value::Null,
+            "device_ref": Value::Null,
+        }),
+    )?;
+    activate()?;
+    thread::sleep(Duration::from_millis(400));
+
+    let points = match header_points(std::slice::from_ref(track_name)) {
+        Ok(pts) => Some(pts),
+        Err(err) if err.is_assistive_denied() => None,
+        Err(_) => return Err(Stop::Fallback),
+    };
+    if let Some(pts) = points {
+        let Some(&pt) = pts.get(track_name) else {
+            return Err(fail(
+                "INTERNAL_ERROR",
+                "The track header is not visible",
+                "Scroll Live to show it.",
+            )
+            .into());
+        };
+        macos::post_clicks(&[pt]);
+        thread::sleep(Duration::from_millis(300));
+    }
+    if let Some(clip_idx) = clip {
+        call(
+            client,
+            "view_select",
+            json!({
+                "track_ref": index_ref(track),
+                "scene": Value::Null,
+                "clip": clip_idx,
+                "device_ref": Value::Null,
+            }),
+        )?;
+        thread::sleep(Duration::from_millis(300));
+    }
+    Ok(())
+}
+
+pub fn group_tracks(
+    client: &mut AbletonClient,
+    first: i64,
+    last: i64,
+) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let names = track_names(client)?;
+    if first < 0 || first > last || (last as usize) >= names.len() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("tracks {first}..{last} are not in the set"),
+            "Use indexes from tracks list.",
+        )
+        .into());
+    }
+    let wanted: Vec<String> = names[(first as usize)..=(last as usize)].to_vec();
+    let unique: BTreeSet<&String> = wanted.iter().collect();
+    let has_dup = unique.len() != wanted.len()
+        || wanted
+            .iter()
+            .any(|w| names.iter().filter(|n| *n == w).count() > 1);
+    if has_dup {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            "The tracks to group need unique names",
+            "Rename duplicates first.",
+        )
+        .into());
+    }
+
+    call(client, "view_show", json!({ "view": "session" }))?;
+    call(
+        client,
+        "view_select",
+        json!({
+            "track_ref": index_ref(first),
+            "scene": Value::Null,
+            "clip": Value::Null,
+            "device_ref": Value::Null,
+        }),
+    )?;
+    activate()?;
+    thread::sleep(Duration::from_millis(400));
+
+    let first_name = &wanted[0];
+    let last_name = &wanted[wanted.len() - 1];
+    let ends = if first == last {
+        vec![first_name.clone()]
+    } else {
+        vec![first_name.clone(), last_name.clone()]
+    };
+    let points = match header_points(&ends) {
+        Ok(pts) => pts,
+        Err(err) if err.is_assistive_denied() => {
+            return Err(fail(
+                "INTERNAL_ERROR",
+                "Grouping needs to click track headers, which needs Accessibility permission",
+                "Give the terminal Accessibility permission, or select the tracks in Live and use live-menu run Edit 'Group Tracks'.",
+            )
+            .into());
+        }
+        Err(_) => return Err(Stop::Fallback),
+    };
+
+    let mut missing = Vec::new();
+    for target in [first_name, last_name] {
+        if !points.contains_key(target) {
+            missing.push(target.as_str());
+        }
+    }
+    if !missing.is_empty() {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            format!("Track headers not visible in Live: {}", missing.join(", ")),
+            "Scroll Live's Session View so both tracks show, or group fewer tracks.",
+        )
+        .into());
+    }
+
+    let click_pts = if first == last {
+        vec![points[first_name]]
+    } else {
+        vec![points[first_name], points[last_name]]
+    };
+    macos::post_clicks(&click_pts);
+    thread::sleep(Duration::from_millis(300));
+    click_menu("Edit", "Group Tracks")?;
+    thread::sleep(Duration::from_millis(800));
+
+    let after = track_names(client)?;
+    let mut grouped = Vec::new();
+    for (i, name) in after.iter().enumerate() {
+        if wanted.contains(name) && track_flag(client, i as i64, "is_grouped")? {
+            grouped.push(i as i64);
+        }
+    }
+    if after.len() != names.len() + 1 || grouped.len() != wanted.len() {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            "Live did not group the tracks as asked",
+            "Check Live's selection and undo if something else was grouped.",
+        )
+        .into());
+    }
+    Ok(output::object(json!({
+        "group_track": first,
+        "grouped": grouped,
+        "track_count": after.len(),
+    })))
+}
+
+pub fn ungroup_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let names = track_names(client)?;
+    if track < 0 || (track as usize) >= names.len() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("track {track} is not in the set"),
+            "Use an index from tracks list.",
+        )
+        .into());
+    }
+    if !track_flag(client, track, "is_foldable")? {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Track {track} is not a group track"),
+            "Ungroup a group track.",
+        )
+        .into());
+    }
+    select_track(client, track, &names, None)?;
+    click_menu("Edit", "Ungroup Tracks")?;
+    thread::sleep(Duration::from_millis(800));
+    let after = track_names(client)?;
+    Ok(output::object(json!({
+        "ungrouped": track,
+        "track_count": after.len(),
+    })))
+}
+
+fn select_frozen_track(client: &mut AbletonClient, track: i64) -> Result<(), Stop> {
+    let names = track_names(client)?;
+    if track < 0 || (track as usize) >= names.len() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("track {track} is not in the set"),
+            "Use an index from tracks list.",
+        )
+        .into());
+    }
+    if !track_flag(client, track, "is_frozen")? {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Track {track} is not frozen"),
+            "Freeze the track first.",
+        )
+        .into());
+    }
+    select_track(client, track, &names, None)
+}
+
+fn wait_frozen(
+    client: &mut AbletonClient,
+    track: i64,
+    want_frozen: bool,
+    wait_seconds: f64,
+) -> Result<bool, Stop> {
+    let deadline = Instant::now() + Duration::from_secs_f64(wait_seconds.max(0.0));
+    loop {
+        thread::sleep(Duration::from_millis(500));
+        raise_if_refused()?;
+        let is_frozen = track_flag(client, track, "is_frozen")?;
+        if is_frozen == want_frozen {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+    }
+}
+
+pub fn freeze_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let names = track_names(client)?;
+    select_track(client, track, &names, None)?;
+    click_menu("Edit", "Freeze Track")?;
+    if wait_frozen(client, track, true, 120.0)? {
+        Ok(output::object(json!({ "track": track, "frozen": true })))
+    } else {
+        Ok(output::object(json!({
+            "track": track,
+            "frozen": false,
+            "note": "Live is still freezing",
+        })))
+    }
+}
+
+pub fn unfreeze_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    select_frozen_track(client, track)?;
+    click_menu("Edit", "Unfreeze Track")?;
+    if wait_frozen(client, track, false, 30.0)? {
+        Ok(output::object(json!({ "track": track, "frozen": false })))
+    } else {
+        Ok(output::object(json!({
+            "track": track,
+            "frozen": true,
+            "note": "Live is still unfreezing",
+        })))
+    }
+}
+
+pub fn flatten_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    select_frozen_track(client, track)?;
+    let exists_script = format!(
+        "tell application \"System Events\" to exists {}",
+        menu_item_expr("Edit", "Flatten")
+    );
+    let flatten_exists = match macos::osascript(&exists_script, Duration::from_secs(15)) {
+        Ok(out) => out,
+        Err(err) if err.is_assistive_denied() => "true".to_string(),
+        Err(_) => return Err(Stop::Fallback),
+    };
+    if flatten_exists.trim() == "false" {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            "This Live version has no Edit > Flatten",
+            &format!("Bounce the frozen track instead: ableton-cli live-menu bounce {track} --yes"),
+        )
+        .into());
+    }
+    click_menu("Edit", "Flatten")?;
+    if wait_frozen(client, track, false, 30.0)? {
+        let dialog = read_live_dialog()
+            .map(|d| d.to_value())
+            .unwrap_or(Value::Null);
+        Ok(output::object(json!({
+            "track": track,
+            "flattened": true,
+            "dialog": dialog,
+        })))
+    } else {
+        Ok(output::object(json!({
+            "track": track,
+            "flattened": false,
+            "note": "Live is still flattening",
+        })))
+    }
+}
+
+pub fn bounce_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let names = track_names(client)?;
+    select_track(client, track, &names, None)?;
+    click_menu("Edit", "Bounce Track in Place")?;
+    thread::sleep(Duration::from_secs(1));
+    raise_if_refused()?;
+    let dialog = read_live_dialog()
+        .map(|d| d.to_value())
+        .unwrap_or(Value::Null);
+    Ok(output::object(json!({
+        "track": track,
+        "bounced": true,
+        "dialog": dialog,
+    })))
+}
+
+pub fn clip_to_midi(
+    client: &mut AbletonClient,
+    kind: &str,
+    track: i64,
+    clip: i64,
+) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let Some(menu_item) = to_midi_item(kind) else {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            "kind must be one of slice, melody, harmony, drums",
+            "Pick a conversion.",
+        )
+        .into());
+    };
+    let names = track_names(client)?;
+    let before = names.len();
+    select_track(client, track, &names, Some(clip))?;
+    click_menu("Create", menu_item)?;
+    thread::sleep(Duration::from_secs(2));
+    raise_if_refused()?;
+    let dialog = read_live_dialog()
+        .map(|d| d.to_value())
+        .unwrap_or(Value::Null);
+    let after = track_names(client)?.len();
+    let new_track = if after > before {
+        json!(track + 1)
+    } else {
+        Value::Null
+    };
+    Ok(output::object(json!({
+        "kind": kind,
+        "new_track": new_track,
+        "track_count": after,
+        "dialog": dialog,
+    })))
+}
+
+fn check_quoted<'a>(label: &'a str, what: &str) -> Result<&'a str, Stop> {
+    if label.contains('"') || label.contains('\\') {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("{what} must not contain quotes or backslashes"),
+            "Use Live's exact name.",
+        )
+        .into());
+    }
+    Ok(label)
+}
+
+pub fn run_menu_item(
+    client: &mut AbletonClient,
+    menu: &str,
+    item: &str,
+    track: Option<i64>,
+    yes: bool,
+) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    check_quoted(menu, "menu")?;
+    check_quoted(item, "item")?;
+    let lower_item = item.to_lowercase();
+    if !yes && DESTRUCTIVE_WORDS.iter().any(|w| lower_item.contains(w)) {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("{menu} > {item} discards or replaces data and requires --yes"),
+            "Add --yes to confirm.",
+        )
+        .into());
+    }
+    if let Some(track_idx) = track {
+        let names = track_names(client)?;
+        select_track(client, track_idx, &names, None)?;
+    }
+    click_menu(menu, item)?;
+    thread::sleep(Duration::from_secs(1));
+    raise_if_refused()?;
+    let dialog = read_live_dialog()
+        .map(|d| d.to_value())
+        .unwrap_or(Value::Null);
+    Ok(output::object(json!({
+        "menu": menu,
+        "item": item,
+        "track": track,
+        "dialog": dialog,
+    })))
+}
+
+pub fn parse_menu_list_output(text: &str) -> Vec<Value> {
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let Some((menu_name, rest)) = line.split_once('|') else {
+            continue;
+        };
+        let Some((name, enabled)) = rest.rsplit_once('|') else {
+            continue;
+        };
+        if !name.is_empty() {
+            items.push(json!({
+                "menu": menu_name,
+                "item": name,
+                "enabled": enabled.trim() == "true",
+            }));
+        }
+    }
+    items
+}
+
+pub fn list_menu_items(menu: Option<&str>) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let bars = match menu {
+        Some(m) => {
+            check_quoted(m, "menu")?;
+            format!("{{menu bar item \"{m}\" of menu bar 1}}")
+        }
+        None => "menu bar items of menu bar 1".to_string(),
+    };
+    let script = format!(
+        r#"
+tell application "System Events" to tell process "{PROCESS_NAME}"
+  set out to ""
+  repeat with mb in ({bars})
+    set mn to name of mb
+    try
+      set ns to name of every menu item of menu 1 of mb
+      set es to enabled of every menu item of menu 1 of mb
+      repeat with i from 1 to count of ns
+        set n to item i of ns
+        if n is not missing value then
+          set out to out & mn & "|" & n & "|" & (item i of es) & linefeed
+        end if
+      end repeat
+    end try
+  end repeat
+  return out
+end tell
+"#
+    );
+    let text = match macos::osascript(&script, Duration::from_secs(15)) {
+        Ok(out) => out,
+        Err(OsaError::Failed(msg)) => {
+            return Err(fail(
+                "INTERNAL_ERROR",
+                "Could not read Live's menus",
+                &format!("{msg}. Is Live running?"),
+            )
+            .into());
+        }
+        Err(OsaError::Subprocess(_)) => return Err(Stop::Fallback),
+    };
+    let items = parse_menu_list_output(&text);
+    if let Some(m) = menu
+        && items.is_empty()
+    {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Live has no menu named {}", pystr::repr_str(m)),
+            "Run live-menu list without a menu to see them.",
+        )
+        .into());
+    }
+    Ok(output::object(json!({ "items": items })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_name_strips_frozen_and_deactivated_suffixes() {
+        assert_eq!(header_name("Cover Vox, Frozen"), "Cover Vox");
+        assert_eq!(header_name("Orig Vox, Deactivated"), "Orig Vox");
+        assert_eq!(header_name("A|B, Frozen"), "A|B");
+    }
+
+    #[test]
+    fn parse_header_points_handles_pipes_in_track_names_and_bounds() {
+        let output = "\
+W|0|0|1500|900
+R|Kick|100|100|100|60
+R|A|B, Frozen|100|160|100|60
+R|Offscreen|100|950|100|60
+";
+        let names = vec![
+            "Kick".to_string(),
+            "A|B".to_string(),
+            "Offscreen".to_string(),
+        ];
+        let pts = parse_header_points(output, &names);
+        assert_eq!(pts.get("Kick"), Some(&(150.0, 108.0)));
+        assert_eq!(pts.get("A|B"), Some(&(150.0, 168.0)));
+        assert!(!pts.contains_key("Offscreen"));
+    }
+
+    #[test]
+    fn parse_menu_list_output_preserves_pipes_in_menu_names() {
+        let raw = "Edit|Undo|true\nEdit|Group Tracks|false\nEdit|Bad\n";
+        let items = parse_menu_list_output(raw);
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items[1],
+            json!({"menu": "Edit", "item": "Group Tracks", "enabled": false})
+        );
+    }
+}

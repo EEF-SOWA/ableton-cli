@@ -43,6 +43,12 @@ pub enum Command {
     Arrangement(crate::arrangement_cmds::Arrangement),
     Clip(crate::clip_cmds::Clip),
     Batch(crate::batch_cmds::Batch),
+    Set(crate::liveset_cmds::SetCommand),
+    LiveDialog(crate::gui_cmds::LiveDialogCmd),
+    LiveMenu(crate::gui_cmds::LiveMenuCmd),
+    LiveSet(crate::gui_cmds::LiveSetCmd),
+    PluginWindow(crate::gui_cmds::PluginWindowCmd),
+    Screenshot(crate::gui_cmds::ScreenshotCmd),
     ConfigInit {
         dry_run: bool,
     },
@@ -121,6 +127,14 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
         ("arrangement", rest) => crate::arrangement_cmds::parse(rest).map(Command::Arrangement),
         ("clip", rest) => crate::clip_cmds::parse(rest).map(Command::Clip),
         ("batch", rest) => crate::batch_cmds::parse(rest).map(Command::Batch),
+        ("set", rest) => crate::liveset_cmds::parse(rest).map(Command::Set),
+        ("live-dialog", rest) => crate::gui_cmds::parse_live_dialog(rest).map(Command::LiveDialog),
+        ("live-menu", rest) => crate::gui_cmds::parse_live_menu(rest).map(Command::LiveMenu),
+        ("live-set", rest) => crate::gui_cmds::parse_live_set(rest).map(Command::LiveSet),
+        ("plugin-window", rest) => {
+            crate::gui_cmds::parse_plugin_window(rest).map(Command::PluginWindow)
+        }
+        ("screenshot", rest) => crate::gui_cmds::parse_screenshot(rest).map(Command::Screenshot),
         ("config", [sub, rest @ ..]) => match (sub.as_str(), rest) {
             ("init", []) => Some(Command::ConfigInit { dry_run: false }),
             ("init", [flag]) if flag == "--dry-run" => Some(Command::ConfigInit { dry_run: true }),
@@ -320,6 +334,12 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
         Command::Arrangement(arr) => crate::arrangement_cmds::execute(arr, runtime),
         Command::Clip(clip) => crate::clip_cmds::execute(clip, runtime),
         Command::Batch(batch) => crate::batch_cmds::execute(batch, runtime),
+        Command::Set(set_cmd) => crate::liveset_cmds::execute(set_cmd, runtime),
+        Command::LiveDialog(cmd) => crate::gui_cmds::execute_live_dialog(cmd, runtime),
+        Command::LiveMenu(cmd) => crate::gui_cmds::execute_live_menu(cmd, runtime),
+        Command::LiveSet(cmd) => crate::gui_cmds::execute_live_set(cmd, runtime),
+        Command::PluginWindow(cmd) => crate::gui_cmds::execute_plugin_window(cmd, runtime),
+        Command::Screenshot(cmd) => crate::gui_cmds::execute_screenshot(cmd, runtime),
         Command::ConfigInit { dry_run } => {
             let args = json!({ "path": config_path, "dry_run": dry_run });
             execute_command(runtime, "config init", args, || {
@@ -501,15 +521,20 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
                     )
                     .into());
                 }
-                if *restart_live && !dry_run {
-                    // Check install targets first so missing-target failures run natively;
-                    // actual Live restart stays with the original until Wave 6 lands.
-                    let candidates = runtime.platform_paths.remote_script_candidate_dirs();
-                    installer::select_target_roots(&candidates)?;
-                    return Err(Stop::Fallback);
-                }
                 let mut result =
                     installer::install_remote_script(*dry_run, *yes, &runtime.platform_paths)?;
+                if *restart_live && !dry_run {
+                    let mut recover_fn = || {
+                        crate::gui::live_dialog::wait_and_recover(45.0, 15.0, !*no_recover, true)
+                    };
+                    let restart_result = crate::gui::live_restart::restart_live(
+                        app,
+                        *grace_seconds,
+                        None,
+                        Some(&mut recover_fn),
+                    )?;
+                    result.insert("restart".to_string(), Value::Object(restart_result));
+                }
                 if *verify {
                     let health = plugins::plugin_health(runtime.plugins_enabled)?;
                     let doctor_result =
