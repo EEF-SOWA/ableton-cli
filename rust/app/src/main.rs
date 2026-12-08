@@ -1,4 +1,5 @@
 mod assets;
+mod browser_cmds;
 mod capabilities;
 mod cli;
 mod client;
@@ -24,8 +25,10 @@ mod remote;
 mod return_tracks_cmds;
 mod runtime;
 mod scenes_cmds;
+mod session_cmds;
 mod shortcuts;
 mod song_cmds;
+mod track_cmds;
 mod tracks_cmds;
 mod transport_cmds;
 mod units;

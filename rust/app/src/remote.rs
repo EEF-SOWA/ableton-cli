@@ -99,6 +99,84 @@ pub fn require_non_empty_string(name: &str, value: &str, hint: &str) -> Result<S
     Ok(stripped.to_string())
 }
 
+/// `_validation.require_float_in_range`: enforces finite bounds matching Python float formatting.
+pub fn require_float_in_range(
+    name: &str,
+    value: f64,
+    minimum: f64,
+    maximum: f64,
+    hint: &str,
+) -> Result<f64, Stop> {
+    if !value.is_finite() {
+        return Err(AppError::invalid_argument(
+            format!("{name} must be finite, got {value}"),
+            hint,
+        )
+        .into());
+    }
+    if value < minimum || value > maximum {
+        return Err(AppError::invalid_argument(
+            format!(
+                "{name} must be between {} and {}, got {}",
+                pystr::format_py_float(minimum),
+                pystr::format_py_float(maximum),
+                pystr::format_py_float(value),
+            ),
+            hint,
+        )
+        .into());
+    }
+    Ok(value)
+}
+
+/// `_validation.require_volume_value`: normalized volume in [0.0, 1.0].
+pub fn require_volume_value(value: f64) -> Result<f64, Stop> {
+    require_float_in_range(
+        "value",
+        value,
+        0.0,
+        1.0,
+        "Use a normalized volume value such as 0.75.",
+    )
+}
+
+/// `_validation.require_pan_value`: normalized panning in [-1.0, 1.0].
+pub fn require_pan_value(value: f64) -> Result<f64, Stop> {
+    require_float_in_range(
+        "value",
+        value,
+        -1.0,
+        1.0,
+        "Use a normalized panning value such as -0.25.",
+    )
+}
+
+/// `_validation.resolve_uri_or_path_target`: distinguishes `uri` (`:`) vs `path` (`/`).
+pub fn resolve_uri_or_path_target(target: &str) -> Result<(Option<String>, Option<String>), Stop> {
+    let parsed = require_non_empty_string("target", target, "Pass a non-empty target.")?;
+    let first_colon = parsed.find(':');
+    let first_slash = parsed.find('/');
+    if let Some(colon) = first_colon
+        && first_slash.is_none_or(|slash| colon < slash)
+    {
+        return Ok((Some(parsed), None));
+    }
+    if first_slash.is_some() {
+        return Ok((None, Some(parsed)));
+    }
+    if first_colon.is_some() {
+        return Ok((Some(parsed), None));
+    }
+    Err(AppError::invalid_argument(
+        format!(
+            "target must include '/' (path) or ':' (uri), got {}",
+            pystr::repr_str(&parsed)
+        ),
+        "Use a browser path like instruments/Operator or URI like query:Synths#Operator.",
+    )
+    .into())
+}
+
 /// Splits `--name value` / `--name=value` pairs. Returns the raw value of each wanted option, in
 /// `wanted` order. Anything else (positionals, unknown or repeated options, a missing value)
 /// returns `None` so the original reports it.
@@ -297,5 +375,35 @@ mod tests {
         assert_eq!(parse_bool_arg("TRUE"), None);
         assert!(!py_truthy(&json!(0)) && !py_truthy(&json!(null)) && !py_truthy(&json!([])));
         assert!(py_truthy(&json!(1)) && py_truthy(&json!("x")) && py_truthy(&json!({"a": 1})));
+    }
+
+    #[test]
+    fn volume_pan_and_target_validators_match_python() {
+        assert_eq!(require_volume_value(0.75).ok(), Some(0.75));
+        assert!(matches!(
+            require_volume_value(1.5),
+            Err(Stop::Error(e)) if e.message == "value must be between 0.0 and 1.0, got 1.5"
+        ));
+        assert_eq!(require_pan_value(-0.25).ok(), Some(-0.25));
+        assert!(matches!(
+            require_pan_value(-2.0),
+            Err(Stop::Error(e)) if e.message == "value must be between -1.0 and 1.0, got -2.0"
+        ));
+        assert_eq!(
+            resolve_uri_or_path_target("query:Synths#Operator").ok(),
+            Some((Some("query:Synths#Operator".to_string()), None))
+        );
+        assert_eq!(
+            resolve_uri_or_path_target("instruments/Drift").ok(),
+            Some((None, Some("instruments/Drift".to_string())))
+        );
+        assert_eq!(
+            resolve_uri_or_path_target("query:Plugins#VST3:a/b").ok(),
+            Some((Some("query:Plugins#VST3:a/b".to_string()), None))
+        );
+        assert!(matches!(
+            resolve_uri_or_path_target("Drift"),
+            Err(Stop::Error(e)) if e.message == "target must include '/' (path) or ':' (uri), got 'Drift'"
+        ));
     }
 }

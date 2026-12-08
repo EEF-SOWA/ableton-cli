@@ -1,13 +1,13 @@
 # Handoff — `ableton-cli` Whole-App Rust Port
 
 ## Current Status (2026-12-09)
-- **Phase:** Wave 1 & Wave 2 complete (`adb99dc`); Wave 5 partially landed (`transport` + `song`, `tracks`, `mixer`, `master`, `scenes`, `return-tracks`, `return-track`, `effect`, `synth`, `lom`, `arrange`, `clip-edit`, `rack`, `view`, `record`).
+- **Phase:** Wave 1 & Wave 2 complete (`adb99dc`); Wave 5 partially landed (`transport`, `song`, `tracks`, `track`, `mixer`, `master`, `scenes`, `session`, `browser`, `return-tracks`, `return-track`, `effect`, `synth`, `lom`, `arrange`, `clip-edit`, `rack`, `view`, `record`).
 - **Replay:** `809/810` (`rust/app-cases/replay-report.md`). The one failure, `example-210-screenshot`, also fails on the unmodified original: it recorded a Live window that is not on screen now. Never re-record it to hide this.
-- **Fallback rate:** `75.1%` (`608/810`, **202 native cases**).
+- **Fallback rate:** `69.5%` (`563/810`, **247 native cases**).
 - **Already gated unit:** `rust/audio-analysis-rs` (`onset_candidates`, 18/18 gate, 432/432 cases).
-- **Wave 5 remaining:** `track`, `clip`, `arrangement`, `device`, `session`, `browser`, `batch` (plus `song build`, `song undo-step`, `mixer audit` which intentionally stay with the original for now).
+- **Wave 5 remaining:** `clip`, `arrangement`, `device`, `batch` (plus `song build`, `song undo-step`, `mixer audit`, `session capture*/watch/events` which intentionally stay with the original for now).
 - **Note on paused subagent worktrees:** Their work (`song`, `tracks`, `mixer`, `master`, `scenes`, `return-tracks`, `return-track`) has been integrated into `main` directly; leave/delete those worktrees only when desired.
-- **Next wave / unit:** Continue Wave 5 remaining groups (`track`, `session`, `browser`, `clip`, `arrangement`, `device`, `batch`), and review/merge Codex Waves 3, 4, and 6 worktrees once complete.
+- **Next wave / unit:** Continue Wave 5 remaining groups (`clip`, `arrangement`, `device`, `batch`), and review/merge Codex Waves 3, 4, and 6 worktrees once complete.
 
 ## How the native routes run
 - `main.rs` calls `runtime::run` before the clap front door. `RUST_ANYTHING_UNIT_CORE=original` sends those routes back to the original.

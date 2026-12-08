@@ -36,6 +36,9 @@ pub enum Command {
     ReturnTrack(crate::return_tracks_cmds::ReturnTrack),
     DeviceFamily(crate::device_family_cmds::DeviceFamilyCommand),
     LomGroup(crate::lom_cmds::LomGroup),
+    Track(crate::track_cmds::Track),
+    Session(crate::session_cmds::Session),
+    Browser(crate::browser_cmds::Browser),
     ConfigInit {
         dry_run: bool,
     },
@@ -107,6 +110,9 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
         ("rack", rest) => crate::lom_cmds::parse_rack(rest).map(Command::LomGroup),
         ("view", rest) => crate::lom_cmds::parse_view(rest).map(Command::LomGroup),
         ("record", rest) => crate::lom_cmds::parse_record(rest).map(Command::LomGroup),
+        ("track", rest) => crate::track_cmds::parse(rest).map(Command::Track),
+        ("session", rest) => crate::session_cmds::parse(rest).map(Command::Session),
+        ("browser", rest) => crate::browser_cmds::parse(rest).map(Command::Browser),
         ("config", [sub, rest @ ..]) => match (sub.as_str(), rest) {
             ("init", []) => Some(Command::ConfigInit { dry_run: false }),
             ("init", [flag]) if flag == "--dry-run" => Some(Command::ConfigInit { dry_run: true }),
@@ -299,6 +305,9 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
         Command::ReturnTrack(track) => crate::return_tracks_cmds::execute_track(track, runtime),
         Command::DeviceFamily(df) => crate::device_family_cmds::execute(df, runtime),
         Command::LomGroup(lom) => crate::lom_cmds::execute(lom, runtime),
+        Command::Track(track) => crate::track_cmds::execute(track, runtime),
+        Command::Session(session) => crate::session_cmds::execute(session, runtime),
+        Command::Browser(browser) => crate::browser_cmds::execute(browser, runtime),
         Command::ConfigInit { dry_run } => {
             let args = json!({ "path": config_path, "dry_run": dry_run });
             execute_command(runtime, "config init", args, || {
