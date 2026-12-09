@@ -143,7 +143,17 @@ pub fn run(args: &[String]) -> ExitCode {
         cli_surface::print_help(root_node);
         return ExitCode::from(2);
     };
-    let Some(command) = commands::parse(name, command_args) else {
+    let command = commands::parse(name, command_args).or_else(|| {
+        let pos = command_args.iter().position(|a| a == "--")?;
+        if command_args[pos + 1..].iter().any(|a| a.starts_with('-')) {
+            return None;
+        }
+        let mut stripped = Vec::with_capacity(command_args.len() - 1);
+        stripped.extend_from_slice(&command_args[..pos]);
+        stripped.extend_from_slice(&command_args[pos + 1..]);
+        commands::parse(name, &stripped)
+    });
+    let Some(command) = command else {
         return cli_surface::handle_command(rest);
     };
     let output = root.output;
@@ -448,6 +458,18 @@ mod tests {
         assert!(root.dry_run);
         assert!(!root.version);
         assert_eq!(rest, ["config", "show", "--version"]);
+    }
+
+    #[test]
+    fn mcp_double_dash_with_safe_positionals_parses_natively() {
+        let args = words("--output json --require-confirmation tracks list --");
+        let (_, rest) = parse_root(&args).unwrap();
+        let (name, cmd_args) = rest.split_first().unwrap();
+        assert!(commands::parse(name, cmd_args).is_none());
+        let pos = cmd_args.iter().position(|a| a == "--").unwrap();
+        assert!(!cmd_args[pos + 1..].iter().any(|a| a.starts_with('-')));
+        let stripped: Vec<String> = cmd_args.iter().filter(|a| *a != "--").cloned().collect();
+        assert!(commands::parse(name, &stripped).is_some());
     }
 
     #[test]

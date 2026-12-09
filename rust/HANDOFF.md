@@ -17,8 +17,8 @@
   - **Wave 7 (`ableton-cli-mcp`):** `rust/app/src/{mcp/{mod,guide,tools,server}.rs,bin/ableton_cli_mcp.rs}` + `[[bin]] name = "ableton-cli-mcp"` — embeds `tests/snapshots/command_surface_snapshot.json` for all 347 tools (296 default-exposed), stdio JSON-RPC, spawns sibling `ableton-cli` with SIGINT 10s grace.
   - **Wave 8 (Help/Usage Parity & Standalone Lift):** `rust/app/src/cli_surface.rs` (native `--help`, `--install-completion`/`--show-completion`, Click/Rich usage errors), ADR-012 (6 exit-99 fixes in Python + Rust), ADR-013 (`example-210-screenshot` removed -> 809 deterministic cases), ADR-014 (standalone pure-Rust lift removing `original.rs`, `cli.rs`, `units/`, and `RUST_ANYTHING_UNIT_CORE`).
 - **Verified Checks on Wave 8:**
-  - `cd rust/app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo build --bins`: **182 passed** (3 suites: 166 `ableton-cli` unit + 15 `ableton-cli-mcp` unit + `app_cases_match_pure_rust_binary` running all **809/809** recorded cases), **0** clippy warnings, both binaries built cleanly as standalone Rust.
-  - Full replay (`./rust/safe-env.sh rust-anything app replay . --build "$PWD/rust/app/target/debug/ableton-cli"`): **809/809 passed**, **0.0%** fallback (pure Rust standalone binary).
+  - `cd rust/app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo build --bins`: **183 passed** (3 suites: 167 `ableton-cli` unit + 15 `ableton-cli-mcp` unit + `app_cases_match_pure_rust_binary` running all **809/809** recorded cases), **0** clippy warnings, both binaries built cleanly as standalone Rust.
+  - Release build & cutover (`cd rust/app && cargo build --release --bins`): `ableton-cli` (`8.7M`, arm64) and `ableton-cli-mcp` (`4.0M`, arm64) installed into `~/.local/bin/`; `app replay` on release binary **809/809 passed** (`0.0%` fallback); startup `--version` avg `14.3ms` vs Python `268.6ms` (**18.8x faster**), `shortcuts --limit 5` avg `15.7ms` vs `92.7ms` (**5.9x faster**); `ableton-cli` (`wait-ready`, `doctor` 11/11) and `ableton-cli-mcp` (`initialize`, `tools/call tracks_list`, `tools/call track_volume_get`) verified from `PATH` against live Ableton Live 12.4.6.
   - Full Python gate: `uv run python -m ableton_cli.dev_checks && uv run ruff check . && uv run ruff format --check .`: **1987 passed**, lint clean, 443 files formatted.
   - Smoke check: `ableton-cli --version` (`0.6.0`), `ableton-cli --help`, `ableton-cli song --help`.
 - **Live verification against Ableton Live 12 Suite (2026-12-09, scratch Untitled set, Remote Script 0.6.0, protocol 3):**
@@ -38,7 +38,7 @@
 
 ### 1. Cutover & Housekeeping (Complete except optional live/packaging steps)
 - **Worktree cleanup:** Done — all 20 integrated wave worktrees (17 subagent + 3 Codex wave worktrees) and their temporary branches were removed (`../ableton-cli-wt-follow-actions` and `../ableton-cli-wt-osa-fallback` preserved).
-- **Optional release/cutover:** `cargo build --release --manifest-path rust/app/Cargo.toml --bins` and replacing `~/.local/bin/ableton-cli` / `ableton-cli-mcp` when ready.
+- **Release build & `~/.local/bin` cutover:** Done (2026-12-09) — `~/.local/bin/{ableton-cli,ableton-cli-mcp}` now point to the standalone Rust release binaries. Rollback to Python CLI anytime via `uv tool install -e . --force`.
 - **Manual E2E tests that need Ableton Live open (status per item):**
   - Wave 2 / Wave 5 / Wave 7 / Wave 8 live RPC & MCP verification: **done 2026-12-09** (including destructive `tracks delete`/`clip delete`, routing changes, `song undo-step`, `clip {chords,melody} set --mode replace`; `song save`/`song export audio`/`song new` confirmed `not_supported_by_live_api` in Live 12.4.6).
   - Wave 3 real-DAW `.als` compatibility: **done 2026-12-09** (`set tempo set`, `set locators replace`, and `set group create` all verified in real Ableton Live 12.4.6).
