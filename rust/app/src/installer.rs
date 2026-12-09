@@ -219,6 +219,18 @@ pub fn install_skill(
     } else {
         "install"
     };
+    // A target linked to the checkout would get build-time bytes over newer edits;
+    // Python's shutil.copyfile refuses the same file too.
+    if is_same_file(&target_path, Path::new(&assets::skill_source_label())) {
+        return Err(AppError::invalid_argument(
+            format!(
+                "Skill target is the source file: {}",
+                target_path.to_string_lossy()
+            ),
+            "The target already links to the checkout SKILL.md; remove the link to install a copy.",
+        )
+        .into());
+    }
     if !dry_run {
         if let Some(parent) = target_path.parent() {
             fs::create_dir_all(parent).map_err(|_| Stop::Fallback)?;
@@ -237,9 +249,28 @@ pub fn install_skill(
     })))
 }
 
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_same_file_follows_symlinks() {
+        let dir =
+            std::env::temp_dir().join(format!("ableton-cli-same-file-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("SKILL.md");
+        let link = dir.join("link.md");
+        fs::write(&source, "x").unwrap();
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        assert!(is_same_file(&link, &source));
+        assert!(!is_same_file(&dir.join("missing.md"), &source));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn utc_timestamp_has_14_digits() {

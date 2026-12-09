@@ -145,8 +145,12 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let command = commands::parse(name, command_args).or_else(|| {
         let pos = command_args.iter().position(|a| a == "--")?;
-        if command_args[pos + 1..].iter().any(|a| a.starts_with('-')) {
+        // `--x` stays rejected: once `--` is stripped a native parser could read it as an option.
+        if command_args[pos + 1..].iter().any(|a| a.starts_with("--")) {
             return None;
+        }
+        if command_args[pos + 1..].iter().any(|a| a.starts_with('-')) {
+            crate::remote::allow_dash_text(true);
         }
         let mut stripped = Vec::with_capacity(command_args.len() - 1);
         stripped.extend_from_slice(&command_args[..pos]);
@@ -470,6 +474,23 @@ mod tests {
         assert!(!cmd_args[pos + 1..].iter().any(|a| a.starts_with('-')));
         let stripped: Vec<String> = cmd_args.iter().filter(|a| *a != "--").cloned().collect();
         assert!(commands::parse(name, &stripped).is_some());
+    }
+
+    #[test]
+    fn mcp_double_dash_accepts_a_dash_prefixed_name() {
+        let parse = |line: &str| {
+            let args = words(line);
+            let pos = args.iter().position(|a| a == "--").unwrap();
+            if !args[pos + 1..].iter().any(|a| a.starts_with("--")) {
+                crate::remote::allow_dash_text(true);
+            }
+            let stripped: Vec<String> = args.iter().filter(|a| *a != "--").cloned().collect();
+            let parsed = commands::parse("scenes", &stripped).is_some();
+            crate::remote::allow_dash_text(false);
+            parsed
+        };
+        assert!(parse("name set -- 0 -Intro"));
+        assert!(!commands::parse("scenes", &words("name set 0 -Intro")).is_some());
     }
 
     #[test]

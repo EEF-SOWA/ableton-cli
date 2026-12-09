@@ -535,13 +535,65 @@ pub fn require_mutually_exclusive_note_sources(
     Ok(())
 }
 
+/// `json.JSONDecodeError.msg` for a serde error. Inputs with NaN/Infinity, which Python accepts,
+/// stay `None`.
+// shortcut: unclosed objects/arrays use the last character only; Python tracks the parser state.
+pub(crate) fn py_json_decode_msg(raw: &str, err: &serde_json::Error) -> Option<String> {
+    let text = err.to_string();
+    let text = text.split(" at line ").next().unwrap_or_default();
+    let last = raw.trim_end().chars().last();
+    let msg = match text {
+        "expected value" | "expected ident" | "EOF while parsing a value" => {
+            if raw.contains("NaN") || raw.contains("Infinity") {
+                return None;
+            }
+            "Expecting value"
+        }
+        "EOF while parsing a string" => "Unterminated string starting at",
+        "trailing characters" => "Extra data",
+        "trailing comma" => {
+            let line = raw.lines().nth(err.line().saturating_sub(1)).unwrap_or("");
+            match line.chars().nth(err.column().saturating_sub(1)) {
+                Some(']') => "Illegal trailing comma before end of array",
+                _ => "Illegal trailing comma before end of object",
+            }
+        }
+        "key must be a string" => "Expecting property name enclosed in double quotes",
+        "EOF while parsing an object" => match last {
+            Some('{' | ',') => "Expecting property name enclosed in double quotes",
+            _ => "Expecting ',' delimiter",
+        },
+        "EOF while parsing a list" => match last {
+            Some('[' | ',') => "Expecting value",
+            _ => "Expecting ',' delimiter",
+        },
+        "expected `,` or `]`" | "expected `,` or `}`" => "Expecting ',' delimiter",
+        "expected `:`" => "Expecting ':' delimiter",
+        "invalid escape" => "Invalid \\escape",
+        "control character (\\u0000-\\u001F) found while parsing a string" => {
+            "Invalid control character at"
+        }
+        other => other,
+    };
+    Some(msg.to_string())
+}
+
 pub fn parse_envelope_points_json(
     points_json: &str,
     allow_curve: bool,
 ) -> Result<Vec<Value>, Stop> {
-    let Value::Array(items) =
-        serde_json::from_str::<Value>(points_json).map_err(|_| Stop::Fallback)?
-    else {
+    let decoded =
+        serde_json::from_str::<Value>(points_json).map_err(|err| {
+            match py_json_decode_msg(points_json, &err) {
+                Some(msg) => AppError::invalid_argument(
+                    format!("points_json must be valid JSON: {msg}"),
+                    "Pass a JSON array like '[{\"time\":0.0,\"value\":0.5}]'.",
+                )
+                .into(),
+                None => Stop::Fallback,
+            }
+        })?;
+    let Value::Array(items) = decoded else {
         return Err(AppError::invalid_argument(
             "points_json must decode to a non-empty array",
             "Pass a JSON array of {time, value} objects.",
@@ -618,6 +670,44 @@ pub fn parse_envelope_points_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_decode_messages_match_python() {
+        for (raw, msg) in [
+            ("", "Expecting value"),
+            ("nope", "Expecting value"),
+            ("[", "Expecting value"),
+            ("[1,", "Expecting value"),
+            ("[1", "Expecting ',' delimiter"),
+            ("[1 2]", "Expecting ',' delimiter"),
+            ("{", "Expecting property name enclosed in double quotes"),
+            ("{1:2}", "Expecting property name enclosed in double quotes"),
+            ("{\"a\" 1}", "Expecting ':' delimiter"),
+            ("{\"a\":1 \"b\"}", "Expecting ',' delimiter"),
+            ("[1,]", "Illegal trailing comma before end of array"),
+            ("{\"a\":1,}", "Illegal trailing comma before end of object"),
+            ("\"abc", "Unterminated string starting at"),
+            ("[] x", "Extra data"),
+            ("[\"a\\q\"]", "Invalid \\escape"),
+            ("[\"a\u{1}\"]", "Invalid control character at"),
+        ] {
+            let err = serde_json::from_str::<Value>(raw).unwrap_err();
+            assert_eq!(
+                py_json_decode_msg(raw, &err).as_deref(),
+                Some(msg),
+                "{raw:?}"
+            );
+        }
+        let err = serde_json::from_str::<Value>("[NaN]").unwrap_err();
+        assert_eq!(py_json_decode_msg("[NaN]", &err), None);
+        match parse_envelope_points_json("[1,]", true) {
+            Err(Stop::Error(error)) => assert_eq!(
+                error.message,
+                "points_json must be valid JSON: Illegal trailing comma before end of array"
+            ),
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
 
     #[test]
     fn notes_json_validates_required_and_optional_fields() {

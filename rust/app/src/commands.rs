@@ -654,11 +654,8 @@ fn parse_set_value(raw_key: &str, raw_value: &str) -> Result<(String, Scalar), S
         )
         .into());
     }
-    // shortcut: non-ASCII keys fall back, they need Python's full lowercase rules.
-    if !raw_key.is_ascii() {
-        return Err(Stop::Fallback);
-    }
-    let key = pystr::strip(raw_key).to_ascii_lowercase().replace('-', "_");
+    // Unicode lowercase as Python's `lower()`, so non-ASCII keys reach the unsupported-key error.
+    let key = pystr::strip(raw_key).to_lowercase().replace('-', "_");
     match key.as_str() {
         "host" | "auth_token" => Ok((key, Scalar::Str(value.to_string()))),
         "port" | "timeout_ms" | "protocol_version" => match pystr::parse_int(value) {
@@ -768,6 +765,9 @@ mod tests {
         let (key, value) = parse_set_value(" Timeout-MS ", " 250 ").ok().unwrap();
         assert_eq!(key, "timeout_ms");
         assert!(matches!(value, Scalar::Int(250)));
+        // Kelvin sign lowercases to `k` in Python too.
+        let (key, _) = parse_set_value("AUTH_TO\u{212A}EN", "t").ok().unwrap();
+        assert_eq!(key, "auth_token");
         for (key, value, message) in [
             ("port", "  ", "value must not be empty"),
             (
@@ -776,6 +776,7 @@ mod tests {
                 "value for port must be an integer, got \"x'y\"",
             ),
             ("nope", "1", "unsupported config key: nope"),
+            ("포트", "1", "unsupported config key: 포트"),
         ] {
             match parse_set_value(key, value) {
                 Err(Stop::Error(error)) => assert_eq!(error.message, message),

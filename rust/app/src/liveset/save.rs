@@ -109,6 +109,18 @@ fn create_unique_temp(
     ))
 }
 
+/// Python lets the OSError reach its generic INTERNAL_ERROR handler; the cause is kept in the message.
+fn write_failed(error: std::io::Error) -> Stop {
+    AppError::with_code(
+        "INTERNAL_ERROR",
+        format!("Unexpected internal error: {error}"),
+        Some("Run with --verbose and check stderr/log-file for details.".to_string()),
+        ExitCode::InternalError,
+        None,
+    )
+    .into()
+}
+
 pub fn save_live_set(document: &LiveSetDocument, out_raw: &str) -> Result<(), Stop> {
     require_new_output(&document.path_str, out_raw)?;
     require_integrity(document)?;
@@ -125,7 +137,7 @@ pub fn save_live_set(document: &LiveSetDocument, out_raw: &str) -> Result<(), St
     payload.push_str(XML_DECLARATION);
     payload.push_str(&document.root.to_xml_string());
 
-    let (file, tmp_path) = create_unique_temp(parent, out_name).map_err(|_| Stop::Fallback)?;
+    let (file, tmp_path) = create_unique_temp(parent, out_name).map_err(write_failed)?;
     let write_res = (|| -> std::io::Result<()> {
         let mut encoder = GzEncoder::new(file, Compression::default());
         encoder.write_all(payload.as_bytes())?;
@@ -134,9 +146,27 @@ pub fn save_live_set(document: &LiveSetDocument, out_raw: &str) -> Result<(), St
         fs::rename(&tmp_path, out_path)?;
         Ok(())
     })();
-    if write_res.is_err() {
+    if let Err(error) = write_res {
         let _ = fs::remove_file(&tmp_path);
-        return Err(Stop::Fallback);
+        return Err(write_failed(error));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_failure_is_internal_error_with_cause() {
+        let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        match write_failed(error) {
+            Stop::Error(error) => {
+                assert_eq!(error.code, "INTERNAL_ERROR");
+                assert_eq!(error.message, "Unexpected internal error: denied");
+                assert!(matches!(error.exit_code, ExitCode::InternalError));
+            }
+            Stop::Fallback => panic!("expected INTERNAL_ERROR"),
+        }
+    }
 }

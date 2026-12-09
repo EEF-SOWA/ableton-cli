@@ -7,6 +7,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, Stop};
+use crate::liveset::model::py_float_repr;
 use crate::output;
 use crate::pystr::{self, IntParse};
 
@@ -20,6 +21,11 @@ pub enum Scalar {
     Int(i64),
     Bool(bool),
     Str(String),
+    Float(f64),
+    /// An integer past i64, which Python's int still holds.
+    BigInt(i128),
+    /// An array, table or date, by its Python type name.
+    Other(&'static str),
 }
 
 impl Scalar {
@@ -30,17 +36,98 @@ impl Scalar {
             Self::Bool(true) => "True".to_string(),
             Self::Bool(false) => "False".to_string(),
             Self::Str(value) => value.clone(),
+            Self::Float(value) => py_float_repr(*value),
+            Self::BigInt(value) => value.to_string(),
+            Self::Other(type_name) => type_name.to_string(),
         }
     }
 
     /// `_serialize_toml_value`.
-    fn toml_text(&self) -> String {
-        match self {
+    fn toml_text(&self) -> Result<String, Stop> {
+        Ok(match self {
             Self::Int(value) => value.to_string(),
             Self::Bool(value) => value.to_string(),
             // INFALLIBLE: a string always serializes to JSON.
             Self::Str(value) => serde_json::to_string(value).unwrap(),
+            Self::Float(value) => py_float_repr(*value),
+            Self::BigInt(value) => value.to_string(),
+            Self::Other(type_name) => {
+                return Err(AppError::config_invalid(
+                    format!("Unsupported value type for config serialization: {type_name}"),
+                    "Use scalar TOML values for config entries.",
+                )
+                .into());
+            }
+        })
+    }
+}
+
+/// A config file value read with Python's types: big integers, floats and the type of the rest.
+struct FileValue(Scalar);
+
+impl<'de> serde::Deserialize<'de> for FileValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(FileValueVisitor)
+    }
+}
+
+struct FileValueVisitor;
+
+impl<'de> serde::de::Visitor<'de> for FileValueVisitor {
+    type Value = FileValue;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a TOML value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<FileValue, E> {
+        Ok(FileValue(Scalar::Bool(value)))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<FileValue, E> {
+        Ok(FileValue(Scalar::Int(value)))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<FileValue, E> {
+        Ok(FileValue(match i64::try_from(value) {
+            Ok(value) => Scalar::Int(value),
+            Err(_) => Scalar::BigInt(i128::from(value)),
+        }))
+    }
+
+    fn visit_i128<E>(self, value: i128) -> Result<FileValue, E> {
+        Ok(FileValue(Scalar::BigInt(value)))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<FileValue, E> {
+        Ok(FileValue(Scalar::Float(value)))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<FileValue, E> {
+        Ok(FileValue(Scalar::Str(value.to_string())))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<FileValue, A::Error> {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(FileValue(Scalar::Other("list")))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<FileValue, A::Error> {
+        // The toml crate hands a date over as a one-entry map under this key.
+        let mut type_name = "dict";
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "$__toml_private_datetime" {
+                let text: String = map.next_value()?;
+                type_name = match (text.contains('-'), text.contains(':')) {
+                    (true, true) => "datetime",
+                    (true, false) => "date",
+                    _ => "time",
+                };
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
         }
+        Ok(FileValue(Scalar::Other(type_name)))
     }
 }
 
@@ -145,12 +232,24 @@ fn normalize_int(name: &str, value: &Scalar) -> Result<i64, Stop> {
             .into()),
             IntParse::Unsupported => Err(Stop::Fallback),
         },
+        // `int()` truncates; NaN is a ValueError, infinity an OverflowError that the fallback's
+        // INTERNAL_ERROR already matches.
+        Scalar::Float(value) if value.is_nan() => Err(AppError::config_invalid(
+            format!("Invalid integer for '{name}': nan"),
+            FIX_VALUE_HINT,
+        )
+        .into()),
+        Scalar::Float(value) if value.abs() < 9e18 => Ok(value.trunc() as i64),
+        // shortcut: big integers and arrays/tables/dates on known keys fall back, port them when a config needs them.
+        Scalar::Float(_) | Scalar::BigInt(_) | Scalar::Other(_) => Err(Stop::Fallback),
     }
 }
 
 fn normalize_str(name: &str, value: &Scalar) -> Result<String, Stop> {
     match value {
         Scalar::Str(text) => Ok(text.clone()),
+        // shortcut: Python prints `str()` of the list, dict or date; not modeled.
+        Scalar::Other(_) => Err(Stop::Fallback),
         other => Err(AppError::config_invalid(
             format!("Invalid string for '{name}': {}", other.python_str()),
             FIX_VALUE_HINT,
@@ -177,24 +276,14 @@ fn load_file_values(path: &str) -> Result<Values, Stop> {
     if text.starts_with('\u{feff}') {
         return Err(unreadable());
     }
-    let table: toml::Table = match text.parse() {
+    let table: BTreeMap<String, FileValue> = match toml::from_str(&text) {
         Ok(table) => table,
-        // Python integers have no upper limit, so it reads a file that the toml crate cannot.
-        Err(error) if error.message().starts_with("invalid type: integer") => {
-            return Err(Stop::Fallback);
-        }
         Err(_) => return Err(unreadable()),
     };
-    // shortcut: floats, dates, arrays and tables fall back to the original, port them when a config file needs them.
-    table
+    Ok(table
         .into_iter()
-        .map(|(key, value)| match value {
-            toml::Value::Integer(value) => Ok((key, Scalar::Int(value))),
-            toml::Value::Boolean(value) => Ok((key, Scalar::Bool(value))),
-            toml::Value::String(value) => Ok((key, Scalar::Str(value))),
-            _ => Err(Stop::Fallback),
-        })
-        .collect()
+        .map(|(key, FileValue(value))| (key, value))
+        .collect())
 }
 
 fn settings_from_merged(merged: &Values, resolved_path: &str) -> Result<Settings, Stop> {
@@ -268,7 +357,7 @@ fn settings_from_merged(merged: &Values, resolved_path: &str) -> Result<Settings
     })
 }
 
-fn render_config_content(values: &Values) -> String {
+fn render_config_content(values: &Values) -> Result<String, Stop> {
     const ORDERED_KEYS: [&str; 7] = [
         "host",
         "port",
@@ -287,9 +376,9 @@ fn render_config_content(values: &Values) -> String {
     let mut content = String::new();
     // `BTreeMap` iterates in code point order, as `sorted()` does in the original.
     for (key, value) in known.chain(extra) {
-        content.push_str(&format!("{key} = {}\n", value.toml_text()));
+        content.push_str(&format!("{key} = {}\n", value.toml_text()?));
     }
-    content
+    Ok(content)
 }
 
 pub fn resolve_settings(overrides: Overrides, config_path: Option<&str>) -> Result<Settings, Stop> {
@@ -359,7 +448,7 @@ pub fn update_config_value(
     let mut merged = load_file_values(path)?;
     merged.insert(key.to_string(), value);
     let settings = settings_from_merged(&merged, path)?;
-    write_config(path, &render_config_content(&merged))?;
+    write_config(path, &render_config_content(&merged)?)?;
 
     let public = settings.to_public_dict();
     Ok(output::object(json!({
@@ -402,13 +491,50 @@ mod tests {
     }
 
     #[test]
-    fn values_the_port_does_not_model_fall_back() {
-        for content in [
-            "port = 99999999999999999999",
-            "port = 1.5",
-            "[table]\nx = 1",
+    fn non_scalar_values_load_like_tomllib() {
+        let values = read(
+            "port = 9000.7\nbig = 99999999999999999999\nf = 1e16\nlist = [1]\nd = 2024-01-01\nt = 07:32:00\ndt = 2024-01-01T07:32:00Z\n[tbl]\nx = 1\n",
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(normalize_int("port", &values["port"]).ok(), Some(9000));
+        assert!(matches!(
+            values["big"],
+            Scalar::BigInt(99999999999999999999)
+        ));
+        for (key, type_name) in [
+            ("list", "list"),
+            ("d", "date"),
+            ("t", "time"),
+            ("dt", "datetime"),
+            ("tbl", "dict"),
         ] {
-            assert!(matches!(read(content), Err(Stop::Fallback)), "{content}");
+            assert!(
+                matches!(values[key], Scalar::Other(name) if name == type_name),
+                "{key}"
+            );
+        }
+        assert_eq!(values["f"].toml_text().ok().as_deref(), Some("1e+16"));
+        assert_eq!(
+            values["big"].toml_text().ok().as_deref(),
+            Some("99999999999999999999")
+        );
+        match render_config_content(&values) {
+            Err(Stop::Error(error)) => assert_eq!(
+                error.message,
+                "Unsupported value type for config serialization: date"
+            ),
+            _ => panic!("expected CONFIG_INVALID"),
+        }
+        let settings = settings_from_merged(&values, "c.toml").ok().unwrap();
+        assert_eq!(settings.port, 9000);
+        match normalize_str("host", &Scalar::Float(1.5)) {
+            Err(Stop::Error(error)) => assert_eq!(error.message, "Invalid string for 'host': 1.5"),
+            _ => panic!("expected CONFIG_INVALID"),
+        }
+        match normalize_int("port", &Scalar::Float(f64::NAN)) {
+            Err(Stop::Error(error)) => assert_eq!(error.message, "Invalid integer for 'port': nan"),
+            _ => panic!("expected CONFIG_INVALID"),
         }
     }
 
@@ -420,7 +546,7 @@ mod tests {
         values.insert("host".to_string(), Scalar::Str("h".to_string()));
         values.insert("alpha".to_string(), Scalar::Bool(true));
         assert_eq!(
-            render_config_content(&values),
+            render_config_content(&values).ok().unwrap(),
             "host = \"h\"\nport = 1\nalpha = true\nzeta = \"z\\\"\"\n"
         );
     }

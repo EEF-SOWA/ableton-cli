@@ -15,8 +15,17 @@ fn invalid(message: impl Into<String>, hint: &str) -> Stop {
 }
 
 pub fn parse_locators_json(locators_json: &str) -> Result<Vec<(f64, String)>, Stop> {
-    // Fallback on invalid JSON so Python emits exact json.JSONDecodeError.msg and handles NaN/Infinity.
-    let parsed: Value = serde_json::from_str(locators_json).map_err(|_| Stop::Fallback)?;
+    // NaN/Infinity, which Python accepts, still fall back.
+    let parsed: Value =
+        serde_json::from_str(locators_json).map_err(
+            |err| match crate::notes::py_json_decode_msg(locators_json, &err) {
+                Some(msg) => invalid(
+                    format!("locators_json must be valid JSON: {msg}"),
+                    "Pass a JSON array.",
+                ),
+                None => Stop::Fallback,
+            },
+        )?;
     let Some(items) = parsed.as_array() else {
         return Err(invalid(
             "locators_json must decode to an array",
@@ -101,4 +110,30 @@ pub fn replace_locators(
         "replaced_count": replaced_count,
         "locators": payload_locators,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_json_is_invalid_argument_with_python_message() {
+        for (raw, message) in [
+            ("", "locators_json must be valid JSON: Expecting value"),
+            (
+                "[{\"time\":0,\"name\":\"a\"},]",
+                "locators_json must be valid JSON: Illegal trailing comma before end of array",
+            ),
+            ("[] x", "locators_json must be valid JSON: Extra data"),
+        ] {
+            match parse_locators_json(raw) {
+                Err(Stop::Error(error)) => {
+                    assert_eq!(error.code, "INVALID_ARGUMENT");
+                    assert_eq!(error.message, message);
+                }
+                _ => panic!("expected INVALID_ARGUMENT for {raw:?}"),
+            }
+        }
+        assert!(matches!(parse_locators_json("[NaN]"), Err(Stop::Fallback)));
+    }
 }

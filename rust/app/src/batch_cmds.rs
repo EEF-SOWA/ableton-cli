@@ -1275,19 +1275,40 @@ pub fn execute(command: &Batch, runtime: &Runtime) -> Option<std::process::ExitC
 
             let stdin = io::stdin();
             let mut reader = stdin.lock();
-            let mut raw_line = String::new();
+            let mut raw_line = Vec::new();
             let mut line_number: usize = 0;
             loop {
                 raw_line.clear();
-                let bytes_read = match reader.read_line(&mut raw_line) {
+                let bytes_read = match reader.read_until(b'\n', &mut raw_line) {
                     Ok(n) => n,
-                    Err(_) => break,
+                    Err(err) => {
+                        // Ending with exit 0 here would claim every input line was processed.
+                        let error = AppError::with_code(
+                            "BATCH_STREAM_READ_FAILED",
+                            format!("failed to read stdin after line {line_number}: {err}"),
+                            Some("Check the process feeding stdin.".to_string()),
+                            AppExitCode::ExecutionFailed,
+                            None,
+                        );
+                        emit_stream_line(None, false, Value::Null, Some(error.to_payload()));
+                        return Some(std::process::ExitCode::from(
+                            AppExitCode::ExecutionFailed as u8,
+                        ));
+                    }
                 };
                 if bytes_read == 0 {
                     break;
                 }
                 line_number += 1;
-                let line = pystr::strip(&raw_line);
+                let Ok(text) = std::str::from_utf8(&raw_line) else {
+                    let error = AppError::invalid_argument(
+                        format!("line {line_number} must be valid UTF-8"),
+                        "Send UTF-8 encoded JSON, one object per line.",
+                    );
+                    emit_stream_line(None, false, Value::Null, Some(error.to_payload()));
+                    continue;
+                };
+                let line = pystr::strip(text);
                 if line.is_empty() {
                     continue;
                 }

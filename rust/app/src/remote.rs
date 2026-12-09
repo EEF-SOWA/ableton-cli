@@ -1,6 +1,7 @@
 //! Shared pieces of the remote command groups (Wave 5): argument parsing that mirrors typer,
 //! validation helpers, meter sampling, and Python-style values read from remote results.
 
+use std::cell::Cell;
 use std::thread;
 use std::time::Duration;
 
@@ -77,7 +78,16 @@ pub fn py_strip(text: &str) -> Option<&str> {
 /// A free-text positional argument whose `str.strip()` matches `pystr::strip`, excluding a leading
 /// `-` that click would treat as an option.
 pub fn parse_text_arg(text: &str) -> Option<String> {
-    (!text.starts_with('-')).then(|| text.to_string())
+    (!text.starts_with('-') || DASH_TEXT_ALLOWED.get()).then(|| text.to_string())
+}
+
+/// Set when the positionals came after `--`, where click takes `-Intro` as text, not an option.
+pub fn allow_dash_text(allowed: bool) {
+    DASH_TEXT_ALLOWED.set(allowed);
+}
+
+thread_local! {
+    static DASH_TEXT_ALLOWED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// `value >= 0` check of `_validation.require_non_negative`.
@@ -334,6 +344,14 @@ pub fn sample_meter(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn dash_text_is_accepted_only_after_double_dash() {
+        assert_eq!(parse_text_arg("-Intro"), None);
+        allow_dash_text(true);
+        assert_eq!(parse_text_arg("-Intro").as_deref(), Some("-Intro"));
+        allow_dash_text(false);
+    }
 
     #[test]
     fn float_args_accept_only_plain_decimals() {

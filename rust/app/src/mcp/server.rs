@@ -134,7 +134,11 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
     let stdout_rx = read_pipe_in_background(child.stdout.take());
     let stderr_rx = read_pipe_in_background(child.stderr.take());
 
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
+    // A huge timeout_ms (1e22) overflows Instant; treat it as effectively unbounded.
+    let wait = Duration::try_from_secs_f64(timeout_s.max(0.0)).unwrap_or(Duration::MAX);
+    let deadline = Instant::now()
+        .checked_add(wait)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600));
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),

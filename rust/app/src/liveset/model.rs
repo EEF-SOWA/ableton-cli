@@ -165,14 +165,65 @@ pub fn format_xml_number(value: f64) -> Result<String, Stop> {
     if value == 0.0 {
         return Ok("0".to_string());
     }
+    if value.fract() == 0.0 {
+        return Ok(py_int_str(value));
+    }
+    Ok(py_float_repr(value))
+}
+
+/// `str(int(value))` for an integral finite float, exact past i64 like Python's unbounded int.
+fn py_int_str(value: f64) -> String {
+    if value.abs() < 9e18 {
+        return format!("{}", value as i64);
+    }
+    // value = mantissa * 2^shift exactly; double base-1e9 limbs to print every digit.
+    let bits = value.abs().to_bits();
+    let shift = ((bits >> 52) & 0x7ff) - 1075;
+    let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
+    let mut limbs = vec![mantissa % 1_000_000_000, mantissa / 1_000_000_000];
+    for _ in 0..shift {
+        let mut carry = 0;
+        for limb in &mut limbs {
+            let doubled = *limb * 2 + carry;
+            *limb = doubled % 1_000_000_000;
+            carry = doubled / 1_000_000_000;
+        }
+        if carry > 0 {
+            limbs.push(carry);
+        }
+    }
+    let mut digits = if value < 0.0 { "-" } else { "" }.to_string();
+    let mut rev = limbs.iter().rev().skip_while(|limb| **limb == 0);
+    if let Some(top) = rev.next() {
+        digits.push_str(&top.to_string());
+    }
+    for limb in rev {
+        digits.push_str(&format!("{limb:09}"));
+    }
+    digits
+}
+
+/// Python's `repr(float)`: shortest round-trip digits, exponent form below 1e-4 or from 1e16.
+pub fn py_float_repr(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".to_string();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "inf" } else { "-inf" }.to_string();
+    }
     let abs = value.abs();
-    if value.fract() == 0.0 && abs <= 9_007_199_254_740_992.0 {
-        return Ok(format!("{}", value as i64));
+    if abs != 0.0 && !(1e-4..1e16).contains(&abs) {
+        let text = format!("{value:e}");
+        let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
+        let exp: i32 = exp.parse().unwrap_or(0);
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{mantissa}e{sign}{:02}", exp.abs());
     }
-    if !(1e-4..1e16).contains(&abs) {
-        return Err(Stop::Fallback);
+    if value.fract() == 0.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
     }
-    Ok(format!("{value}"))
 }
 
 /// Formats a float using Python's `f"{value:g}"` semantics (6 significant digits).
@@ -223,6 +274,26 @@ mod tests {
         assert_eq!(format_xml_number(-0.0).ok().as_deref(), Some("0"));
         assert!(format_xml_number(f64::NAN).is_err());
         assert!(format_xml_number(f64::INFINITY).is_err());
+        assert_eq!(
+            format_xml_number(1.2246467991473532e-16).ok().as_deref(),
+            Some("1.2246467991473532e-16")
+        );
+        assert_eq!(format_xml_number(-1e-5).ok().as_deref(), Some("-1e-05"));
+        assert_eq!(
+            format_xml_number(1e16).ok().as_deref(),
+            Some("10000000000000000")
+        );
+        assert_eq!(
+            format_xml_number(1e23).ok().as_deref(),
+            Some("99999999999999991611392")
+        );
+        assert_eq!(
+            format_xml_number(-1e40).ok().as_deref(),
+            Some("-10000000000000000303786028427003666890752")
+        );
+        assert_eq!(py_float_repr(1e16), "1e+16");
+        assert_eq!(py_float_repr(9000.0), "9000.0");
+        assert_eq!(py_float_repr(-0.0), "-0.0");
 
         assert_eq!(format_py_g(20.0).ok().as_deref(), Some("20"));
         assert_eq!(format_py_g(128.5).ok().as_deref(), Some("128.5"));

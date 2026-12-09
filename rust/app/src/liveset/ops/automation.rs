@@ -145,7 +145,7 @@ pub fn resolve_owner(
                     }
                 }
                 if matches.len() != 1 {
-                    let shown = pystr::repr_ascii(target_name).ok_or(Stop::Fallback)?;
+                    let shown = pystr::repr_str(target_name);
                     let msg = if matches.is_empty() {
                         format!("no track named {shown}")
                     } else {
@@ -656,4 +656,32 @@ pub fn parse_points_json(points_json: &str) -> Result<Vec<AutomationPoint>, Stop
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::liveset::document::load_live_set;
+    use std::path::Path;
+
+    #[test]
+    fn unknown_non_ascii_track_name_is_invalid_argument() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .unwrap()
+            .join("rust/fixtures/Song.als");
+        let doc = load_live_set(&fixture.to_string_lossy()).ok().unwrap();
+        let scope = AutomationScope::Track {
+            index: None,
+            name: Some("없는트랙".to_string()),
+        };
+        match resolve_owner(&doc, &scope) {
+            Err(Stop::Error(error)) => {
+                assert_eq!(error.code, "INVALID_ARGUMENT");
+                assert_eq!(error.message, "no track named '없는트랙'");
+            }
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
 }
