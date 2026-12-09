@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -109,7 +110,7 @@ def _plan_single_track(
         steps.append(
             {
                 "name": "set_track_name",
-                "args": {"track": idx, "name": name},
+                "args": {"track_ref": {"mode": "index", "index": idx}, "name": name},
                 "label": f"name track {name}",
             }
         )
@@ -184,8 +185,64 @@ def _plan_scenes(
     return scene_indices
 
 
+_NOTE_TOLERANCE = 1e-4
+
+
+def _notes_match(compiled: Sequence[dict[str, Any]], existing: Sequence[dict[str, Any]]) -> bool:
+    """Compare compiled notes with Live's read-back, ignoring note ids and float noise."""
+    if len(compiled) != len(existing):
+        return False
+    left = sorted(compiled, key=lambda note: (float(note["start_time"]), int(note["pitch"])))
+    right = sorted(existing, key=lambda note: (float(note["start_time"]), int(note["pitch"])))
+    for expected, actual in zip(left, right, strict=True):
+        if int(expected["pitch"]) != int(actual["pitch"]):
+            return False
+        if int(expected.get("velocity", 100)) != int(actual.get("velocity", 100)):
+            return False
+        if bool(expected.get("mute", False)) != bool(actual.get("mute", False)):
+            return False
+        if int(expected.get("release_velocity", 64)) != int(actual.get("release_velocity", 64)):
+            return False
+        for field, default in (
+            ("start_time", 0.0),
+            ("duration", 0.0),
+            ("probability", 1.0),
+            ("velocity_deviation", 0.0),
+        ):
+            if abs(float(expected.get(field, default)) - float(actual.get(field, default))) > (
+                _NOTE_TOLERANCE
+            ):
+                return False
+    return True
+
+
+def _validate_notes_within_length(
+    target_key: str, notes: Sequence[dict[str, Any]], length: float
+) -> None:
+    for note in notes:
+        start = float(note["start_time"])
+        if start < 0 or start >= length:
+            raise SongBuildError(
+                f"clip {target_key!r} has a note at beat {start} outside its length {length}"
+            )
+
+
+def _scale_matches(current: Any, target: dict[str, Any]) -> bool:
+    if not isinstance(current, dict):
+        return False
+    if current.get("root_note") != target["root_note"]:
+        return False
+    for field in ("scale_name", "scale_mode"):
+        if target[field] is not None and current.get(field) != target[field]:
+            return False
+    return True
+
+
 def _plan_key(
-    spec: dict[str, Any], steps: list[dict[str, Any]], changes: list[dict[str, Any]]
+    spec: dict[str, Any],
+    scale_payload: dict[str, Any] | None,
+    steps: list[dict[str, Any]],
+    changes: list[dict[str, Any]],
 ) -> None:
     key_spec = spec.get("key")
     if not isinstance(key_spec, dict):
@@ -195,14 +252,17 @@ def _plan_key(
         root_num = root_pitch_class(root_raw)
     except ValueError as exc:
         raise SongBuildError(f"invalid song key root: {root_raw!r}") from exc
+    target = {
+        "root_note": root_num,
+        "scale_name": key_spec.get("name"),
+        "scale_mode": key_spec.get("mode"),
+    }
+    if _scale_matches(scale_payload, target):
+        return
     steps.append(
         {
             "name": "song_scale_set",
-            "args": {
-                "root_note": root_num,
-                "scale_name": key_spec.get("name"),
-                "scale_mode": key_spec.get("mode"),
-            },
+            "args": target,
             "label": "set song scale",
         }
     )
@@ -216,6 +276,9 @@ def _plan_single_clip(
     scene_indices: dict[str, int],
     steps: list[dict[str, Any]],
     changes: list[dict[str, Any]],
+    *,
+    occupied_clips: dict[int, frozenset[int]] | None,
+    clip_notes_reader: Callable[[int, int], dict[str, Any] | None] | None,
 ) -> None:
     if "/" not in target_key:
         raise SongBuildError(f"clip target must be Track/Scene, got {target_key!r}")
@@ -226,6 +289,56 @@ def _plan_single_clip(
         raise SongBuildError(f"unknown scene in clips: {scene_name!r}")
     t_idx, s_idx = track_indices[track_name], scene_indices[scene_name]
     length = float(clip_spec.get("length", 4.0))
+    notes = _compile_clip_notes(clip_spec)
+    _validate_notes_within_length(target_key, notes, length)
+
+    occupied = occupied_clips is not None and s_idx in occupied_clips.get(t_idx, frozenset())
+    if occupied:
+        if clip_notes_reader is None:
+            raise SongBuildError(
+                f"clip {target_key!r} already exists; pass clip notes to reconcile it"
+            )
+        existing = clip_notes_reader(t_idx, s_idx)
+        if existing is None:
+            raise SongBuildError(
+                f"clip {target_key!r} is occupied by a non-MIDI clip; clear the slot first"
+            )
+        if abs(float(existing["length"]) - length) > _NOTE_TOLERANCE:
+            steps.append(
+                {
+                    "name": "clip_loop_set",
+                    "args": {
+                        "track": t_idx,
+                        "clip": s_idx,
+                        "start": 0.0,
+                        "end": length,
+                        "enabled": True,
+                    },
+                    "label": f"resize clip {target_key}",
+                }
+            )
+            if notes:
+                steps.append(
+                    {
+                        "name": "replace_clip_notes",
+                        "args": {"track": t_idx, "clip": s_idx, "notes": notes},
+                        "label": f"repopulate clip {target_key}",
+                    }
+                )
+            changes.append({"kind": "clip", "target": target_key, "note_count": len(notes)})
+            return
+        if _notes_match(notes, existing["notes"]):
+            return
+        steps.append(
+            {
+                "name": "replace_clip_notes",
+                "args": {"track": t_idx, "clip": s_idx, "notes": notes},
+                "label": f"repopulate clip {target_key}",
+            }
+        )
+        changes.append({"kind": "clip", "target": target_key, "note_count": len(notes)})
+        return
+
     steps.append(
         {
             "name": "create_clip",
@@ -233,7 +346,6 @@ def _plan_single_clip(
             "label": f"create clip {target_key}",
         }
     )
-    notes = _compile_clip_notes(clip_spec)
     if notes:
         steps.append(
             {
@@ -251,9 +363,21 @@ def _plan_clips(
     scene_indices: dict[str, int],
     steps: list[dict[str, Any]],
     changes: list[dict[str, Any]],
+    *,
+    occupied_clips: dict[int, frozenset[int]] | None,
+    clip_notes_reader: Callable[[int, int], dict[str, Any] | None] | None,
 ) -> None:
     for target_key, clip_spec in clips_spec.items():
-        _plan_single_clip(target_key, clip_spec, track_indices, scene_indices, steps, changes)
+        _plan_single_clip(
+            target_key,
+            clip_spec,
+            track_indices,
+            scene_indices,
+            steps,
+            changes,
+            occupied_clips=occupied_clips,
+            clip_notes_reader=clip_notes_reader,
+        )
 
 
 def _plan_tempo(
@@ -278,11 +402,14 @@ def compile_song_build_plan(
     song_info: dict[str, Any],
     tracks_payload: dict[str, Any],
     scenes_payload: dict[str, Any],
+    scale_payload: dict[str, Any] | None = None,
+    occupied_clips: dict[int, frozenset[int]] | None = None,
+    clip_notes_reader: Callable[[int, int], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     steps: list[dict[str, Any]] = []
     changes: list[dict[str, Any]] = []
     _plan_tempo(spec, song_info, steps, changes)
-    _plan_key(spec, steps, changes)
+    _plan_key(spec, scale_payload, steps, changes)
     existing_tracks = list(tracks_payload.get("tracks") or [])
     existing_scenes = list(scenes_payload.get("scenes") or [])
     track_indices = _plan_tracks(list(spec.get("tracks") or []), existing_tracks, steps, changes)
@@ -294,7 +421,15 @@ def compile_song_build_plan(
     clips_spec = spec.get("clips") or {}
     if not isinstance(clips_spec, dict):
         raise SongBuildError("clips must be a mapping of Track/Scene -> clip spec")
-    _plan_clips(clips_spec, track_indices, scene_indices, steps, changes)
+    _plan_clips(
+        clips_spec,
+        track_indices,
+        scene_indices,
+        steps,
+        changes,
+        occupied_clips=occupied_clips,
+        clip_notes_reader=clip_notes_reader,
+    )
     return {
         "in_sync": len(steps) == 0,
         "step_count": len(steps),

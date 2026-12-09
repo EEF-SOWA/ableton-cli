@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from ..errors import AppError
 from ..music_theory import root_pitch_class
 from ..runtime import execute_command, get_client
 from ..song_build import SongBuildError, compile_song_build_plan, load_song_spec
@@ -279,12 +280,31 @@ def song_build(
                 message=str(exc), hint="Pass a valid JSON or TOML song spec."
             ) from exc
         client = get_client(ctx)
+        snapshot = dict(client.session_snapshot())
+        occupied: dict[int, frozenset[int]] = {}
+        for track in snapshot.get("tracks_detail") or []:
+            clip_indices = frozenset(int(clip["index"]) for clip in track.get("clips") or [])
+            if clip_indices:
+                occupied[int(track["index"])] = clip_indices
+
+        def _read_clip_state(track: int, clip: int) -> dict[str, object] | None:
+            # Only called for occupied slots; a read failure means the slot holds a non-MIDI clip.
+            try:
+                props = client.clip_props_get(track, clip)
+                payload = client.get_clip_notes(track, clip, None, None, None)
+            except AppError:
+                return None
+            return {"length": props["length"], "notes": list(payload["notes"])}
+
         try:
             built = compile_song_build_plan(
                 loaded,
-                song_info=client.song_info(),
-                tracks_payload=client.list_tracks(),
-                scenes_payload=client.list_scenes(),
+                song_info=snapshot["song_info"],
+                tracks_payload=snapshot["tracks_list"],
+                scenes_payload=snapshot["scenes_list"],
+                scale_payload=client.song_scale_get(),
+                occupied_clips=occupied,
+                clip_notes_reader=_read_clip_state,
             )
         except SongBuildError as exc:
             raise invalid_argument(

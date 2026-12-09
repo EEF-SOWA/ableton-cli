@@ -52,17 +52,131 @@ pub fn load_song_spec(path: &str) -> Result<Map<String, Value>, Stop> {
 }
 
 /// Compiles a declarative song spec against live `song_info`, `tracks`, and `scenes` payloads.
+/// Session facts the compiler needs to keep `song build` idempotent.
+///
+/// `clip_notes` is only called for slots listed in `occupied`. It returns a map
+/// with `length` and `notes`; `None` means the slot holds a clip whose notes
+/// cannot be read (for example audio).
+#[derive(Default)]
+pub struct SessionState<'a> {
+    pub scale: Option<&'a Map<String, Value>>,
+    pub occupied: Option<&'a HashMap<i64, Vec<i64>>>,
+    pub clip_notes: Option<&'a mut dyn FnMut(i64, i64) -> Result<Option<Map<String, Value>>, Stop>>,
+}
+
+const NOTE_TOLERANCE: f64 = 1e-4;
+
+fn note_f64(note: &Value, field: &str, default: f64) -> f64 {
+    note.get(field).and_then(Value::as_f64).unwrap_or(default)
+}
+
+fn note_i64(note: &Value, field: &str, default: i64) -> i64 {
+    note.get(field).and_then(Value::as_i64).unwrap_or(default)
+}
+
+fn note_bool(note: &Value, field: &str, default: bool) -> bool {
+    note.get(field).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn notes_match(compiled: &[Value], existing: &[Value]) -> bool {
+    if compiled.len() != existing.len() {
+        return false;
+    }
+    let sort_key = |note: &Value| {
+        (
+            note_f64(note, "start_time", 0.0),
+            note_i64(note, "pitch", 0),
+        )
+    };
+    let mut left: Vec<&Value> = compiled.iter().collect();
+    let mut right: Vec<&Value> = existing.iter().collect();
+    left.sort_by(|a, b| {
+        sort_key(a)
+            .partial_cmp(&sort_key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    right.sort_by(|a, b| {
+        sort_key(a)
+            .partial_cmp(&sort_key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for (expected, actual) in left.iter().zip(right.iter()) {
+        if note_i64(expected, "pitch", 0) != note_i64(actual, "pitch", 0)
+            || note_i64(expected, "velocity", 100) != note_i64(actual, "velocity", 100)
+            || note_bool(expected, "mute", false) != note_bool(actual, "mute", false)
+            || note_i64(expected, "release_velocity", 64)
+                != note_i64(actual, "release_velocity", 64)
+        {
+            return false;
+        }
+        for (field, default) in [
+            ("start_time", 0.0),
+            ("duration", 0.0),
+            ("probability", 1.0),
+            ("velocity_deviation", 0.0),
+        ] {
+            if (note_f64(expected, field, default) - note_f64(actual, field, default)).abs()
+                > NOTE_TOLERANCE
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn validate_notes_within_length(
+    target_key: &str,
+    notes: &[Value],
+    length: f64,
+) -> Result<(), Stop> {
+    for note in notes {
+        let start = note_f64(note, "start_time", 0.0);
+        if start < 0.0 || start >= length {
+            return Err(song_build_err(format!(
+                "clip {} has a note at beat {} outside its length {}",
+                pystr::repr_str(target_key),
+                pystr::format_py_float(start),
+                pystr::format_py_float(length),
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn scale_matches(current: Option<&Map<String, Value>>, target: &Map<String, Value>) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    if current.get("root_note") != target.get("root_note") {
+        return false;
+    }
+    for field in ["scale_name", "scale_mode"] {
+        let Some(expected) = target.get(field) else {
+            continue;
+        };
+        if expected.is_null() {
+            continue;
+        }
+        if current.get(field) != Some(expected) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn compile_song_build_plan(
     spec: &Map<String, Value>,
     song_info: &Map<String, Value>,
     tracks_payload: &Map<String, Value>,
     scenes_payload: &Map<String, Value>,
+    session: &mut SessionState<'_>,
 ) -> Result<Map<String, Value>, Stop> {
     let mut steps: Vec<Value> = Vec::new();
     let mut changes: Vec<Value> = Vec::new();
 
     plan_tempo(spec, song_info, &mut steps, &mut changes)?;
-    plan_key(spec, &mut steps, &mut changes)?;
+    plan_key(spec, session.scale, &mut steps, &mut changes)?;
 
     let existing_tracks = extract_object_list(tracks_payload.get("tracks"))?;
     let existing_scenes = extract_object_list(scenes_payload.get("scenes"))?;
@@ -92,6 +206,7 @@ pub fn compile_song_build_plan(
                 &scene_indices,
                 &mut steps,
                 &mut changes,
+                session,
             )?;
         }
         Some(_) => {
@@ -240,6 +355,7 @@ fn plan_tempo(
 
 fn plan_key(
     spec: &Map<String, Value>,
+    current_scale: Option<&Map<String, Value>>,
     steps: &mut Vec<Value>,
     changes: &mut Vec<Value>,
 ) -> Result<(), Stop> {
@@ -258,13 +374,16 @@ fn plan_key(
     };
     let scale_name = key_spec.get("name").cloned().unwrap_or(Value::Null);
     let scale_mode = key_spec.get("mode").cloned().unwrap_or(Value::Null);
+    let mut target = Map::new();
+    target.insert("root_note".to_string(), json!(root_num));
+    target.insert("scale_name".to_string(), scale_name);
+    target.insert("scale_mode".to_string(), scale_mode);
+    if scale_matches(current_scale, &target) {
+        return Ok(());
+    }
     steps.push(json!({
         "name": "song_scale_set",
-        "args": {
-            "root_note": root_num,
-            "scale_name": scale_name,
-            "scale_mode": scale_mode,
-        },
+        "args": target,
         "label": "set song scale",
     }));
     changes.push(json!({
@@ -367,7 +486,7 @@ fn plan_tracks(
             }));
             steps.push(json!({
                 "name": "set_track_name",
-                "args": { "track": idx, "name": name },
+                "args": { "track_ref": { "mode": "index", "index": idx }, "name": name },
                 "label": format!("name track {name}"),
             }));
             changes.push(json!({
@@ -444,6 +563,7 @@ fn plan_clips(
     scene_indices: &HashMap<String, i64>,
     steps: &mut Vec<Value>,
     changes: &mut Vec<Value>,
+    session: &mut SessionState<'_>,
 ) -> Result<(), Stop> {
     for (target_key, raw_clip) in clips_spec {
         let Some(clip_spec) = raw_clip.as_object() else {
@@ -472,13 +592,84 @@ fn plan_clips(
             None => 4.0,
             Some(v) => as_f64_or_fallback(v)?,
         };
+        let notes = compile_clip_notes(clip_spec)?;
+        validate_notes_within_length(target_key, &notes, length)?;
+        let note_count = notes.len();
+
+        let occupied = session
+            .occupied
+            .and_then(|occupied| occupied.get(&t_idx))
+            .is_some_and(|clips| clips.contains(&s_idx));
+        if occupied {
+            let Some(reader) = session.clip_notes.as_mut() else {
+                return Err(song_build_err(format!(
+                    "clip {} already exists; pass clip notes to reconcile it",
+                    pystr::repr_str(target_key)
+                )));
+            };
+            let existing = reader(t_idx, s_idx)?;
+            let Some(existing) = existing else {
+                return Err(song_build_err(format!(
+                    "clip {} is occupied by a non-MIDI clip; clear the slot first",
+                    pystr::repr_str(target_key)
+                )));
+            };
+            let existing_length = existing
+                .get("length")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let existing_notes = existing
+                .get("notes")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if (existing_length - length).abs() > NOTE_TOLERANCE {
+                steps.push(json!({
+                    "name": "clip_loop_set",
+                    "args": {
+                        "track": t_idx,
+                        "clip": s_idx,
+                        "start": 0.0,
+                        "end": length,
+                        "enabled": true,
+                    },
+                    "label": format!("resize clip {target_key}"),
+                }));
+                if !notes.is_empty() {
+                    steps.push(json!({
+                        "name": "replace_clip_notes",
+                        "args": { "track": t_idx, "clip": s_idx, "notes": notes },
+                        "label": format!("repopulate clip {target_key}"),
+                    }));
+                }
+                changes.push(json!({
+                    "kind": "clip",
+                    "target": target_key,
+                    "note_count": note_count,
+                }));
+                continue;
+            }
+            if notes_match(&notes, &existing_notes) {
+                continue;
+            }
+            steps.push(json!({
+                "name": "replace_clip_notes",
+                "args": { "track": t_idx, "clip": s_idx, "notes": notes },
+                "label": format!("repopulate clip {target_key}"),
+            }));
+            changes.push(json!({
+                "kind": "clip",
+                "target": target_key,
+                "note_count": note_count,
+            }));
+            continue;
+        }
+
         steps.push(json!({
             "name": "create_clip",
             "args": { "track": t_idx, "clip": s_idx, "length": length },
             "label": format!("create clip {target_key}"),
         }));
-        let notes = compile_clip_notes(clip_spec)?;
-        let note_count = notes.len();
         if !notes.is_empty() {
             steps.push(json!({
                 "name": "replace_clip_notes",
@@ -1173,6 +1364,202 @@ mod tests {
     }
 
     #[test]
+    fn compile_plan_skips_matching_scale_and_clip_notes() {
+        let spec = output::object(json!({
+            "tempo": 120.0,
+            "key": {"root": "F#", "name": "Minor", "mode": true},
+            "tracks": [{"name": "Bass", "type": "midi"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": {"length": 4.0, "notes": [
+                {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false},
+                {"pitch": 38, "start_time": 2.0, "duration": 1.0, "velocity": 100, "mute": false}
+            ]}},
+        }));
+        let song_info = output::object(json!({"tempo": 120.0}));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass", "kind": "midi", "devices": []}]
+        }));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+        let scale = output::object(json!({
+            "root_note": 6, "scale_name": "Minor", "scale_mode": true
+        }));
+        let mut occupied: HashMap<i64, Vec<i64>> = HashMap::new();
+        occupied.insert(0, vec![0]);
+        let mut reader = |_track: i64, _clip: i64| {
+            Ok(Some(output::object(json!({
+                "length": 4.0,
+                "notes": [
+                    {"note_id": 1, "pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false, "probability": 1.0, "velocity_deviation": 0.0, "release_velocity": 64},
+                    {"note_id": 2, "pitch": 38, "start_time": 2.0, "duration": 1.0, "velocity": 100, "mute": false, "probability": 1.0, "velocity_deviation": 0.0, "release_velocity": 64},
+                ],
+            }))))
+        };
+        let mut session = SessionState {
+            scale: Some(&scale),
+            occupied: Some(&occupied),
+            clip_notes: Some(&mut reader),
+        };
+
+        let plan = compile_song_build_plan(&spec, &song_info, &tracks, &scenes, &mut session)
+            .ok()
+            .unwrap();
+        assert_eq!(plan["in_sync"], json!(true));
+        assert_eq!(plan["steps"], json!([]));
+    }
+
+    #[test]
+    fn compile_plan_repopulates_notes_when_the_slot_differs() {
+        let spec = output::object(json!({
+            "tracks": [{"name": "Bass", "type": "midi"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": {"length": 4.0, "notes": [
+                {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false}
+            ]}},
+        }));
+        let song_info = output::object(json!({"tempo": 120.0}));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass", "kind": "midi", "devices": []}]
+        }));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+        let mut occupied: HashMap<i64, Vec<i64>> = HashMap::new();
+        occupied.insert(0, vec![0]);
+        let mut reader = |_track: i64, _clip: i64| {
+            Ok(Some(output::object(json!({
+                "length": 4.0,
+                "notes": [
+                    {"pitch": 40, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false},
+                ],
+            }))))
+        };
+        let mut session = SessionState {
+            scale: None,
+            occupied: Some(&occupied),
+            clip_notes: Some(&mut reader),
+        };
+
+        let plan = compile_song_build_plan(&spec, &song_info, &tracks, &scenes, &mut session)
+            .ok()
+            .unwrap();
+        let names: Vec<&str> = plan["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["replace_clip_notes"]);
+        assert_eq!(plan["steps"][0]["label"], json!("repopulate clip Bass/Intro"));
+    }
+
+    #[test]
+    fn compile_plan_resizes_an_existing_clip_with_a_different_length() {
+        let spec = output::object(json!({
+            "tracks": [{"name": "Bass", "type": "midi"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": {"length": 8.0, "notes": [
+                {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false}
+            ]}},
+        }));
+        let song_info = output::object(json!({"tempo": 120.0}));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass", "kind": "midi", "devices": []}]
+        }));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+        let mut occupied: HashMap<i64, Vec<i64>> = HashMap::new();
+        occupied.insert(0, vec![0]);
+        let mut reader = |_track: i64, _clip: i64| {
+            Ok(Some(output::object(json!({
+                "length": 4.0,
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false},
+                ],
+            }))))
+        };
+        let mut session = SessionState {
+            scale: None,
+            occupied: Some(&occupied),
+            clip_notes: Some(&mut reader),
+        };
+
+        let plan = compile_song_build_plan(&spec, &song_info, &tracks, &scenes, &mut session)
+            .ok()
+            .unwrap();
+        let names: Vec<&str> = plan["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["clip_loop_set", "replace_clip_notes"]);
+        assert_eq!(
+            plan["steps"][0]["args"],
+            json!({"track": 0, "clip": 0, "start": 0.0, "end": 8.0, "enabled": true})
+        );
+    }
+
+    #[test]
+    fn compile_plan_rejects_an_unreadable_clip_in_the_target_slot() {
+        let spec = output::object(json!({
+            "tracks": [{"name": "Bass", "type": "midi"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": {"length": 4.0, "notes": [
+                {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false}
+            ]}},
+        }));
+        let song_info = output::object(json!({"tempo": 120.0}));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass", "kind": "midi", "devices": []}]
+        }));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+        let mut occupied: HashMap<i64, Vec<i64>> = HashMap::new();
+        occupied.insert(0, vec![0]);
+        let mut reader = |_track: i64, _clip: i64| Ok(None);
+        let mut session = SessionState {
+            scale: None,
+            occupied: Some(&occupied),
+            clip_notes: Some(&mut reader),
+        };
+
+        let err = compile_song_build_plan(&spec, &song_info, &tracks, &scenes, &mut session)
+            .err()
+            .unwrap();
+        assert!(matches!(
+            err,
+            Stop::Error(e) if e.message.contains("non-MIDI clip")
+        ));
+    }
+
+    #[test]
+    fn compile_plan_rejects_notes_beyond_the_clip_length() {
+        let spec = output::object(json!({
+            "tracks": [{"name": "Bass", "type": "midi"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": {"length": 4.0, "notes": [
+                {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 100, "mute": false},
+                {"pitch": 36, "start_time": 8.0, "duration": 1.0, "velocity": 100, "mute": false}
+            ]}},
+        }));
+        let song_info = output::object(json!({"tempo": 120.0}));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass", "kind": "midi", "devices": []}]
+        }));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+
+        let err = compile_song_build_plan(
+            &spec,
+            &song_info,
+            &tracks,
+            &scenes,
+            &mut SessionState::default(),
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(
+            err,
+            Stop::Error(e) if e.message == "clip 'Bass/Intro' has a note at beat 8.0 outside its length 4.0"
+        ));
+    }
+
+    #[test]
     fn compile_plan_is_idempotent_when_session_matches() {
         let spec = output::object(json!({
             "tempo": 124.0,
@@ -1187,9 +1574,15 @@ mod tests {
             "scenes": [{"index": 0, "name": "Intro"}, {"index": 1, "name": "Drop"}]
         }));
 
-        let plan = compile_song_build_plan(&spec, &song_info, &tracks, &scenes)
-            .ok()
-            .unwrap();
+        let plan = compile_song_build_plan(
+            &spec,
+            &song_info,
+            &tracks,
+            &scenes,
+            &mut SessionState::default(),
+        )
+        .ok()
+        .unwrap();
         assert_eq!(plan["in_sync"], json!(true));
         assert_eq!(plan["steps"], json!([]));
     }
@@ -1208,9 +1601,15 @@ mod tests {
         let tracks = output::object(json!({"tracks": []}));
         let scenes = output::object(json!({"scenes": []}));
 
-        let plan = compile_song_build_plan(&spec, &song_info, &tracks, &scenes)
-            .ok()
-            .unwrap();
+        let plan = compile_song_build_plan(
+            &spec,
+            &song_info,
+            &tracks,
+            &scenes,
+            &mut SessionState::default(),
+        )
+        .ok()
+        .unwrap();
         assert_eq!(plan["in_sync"], json!(false));
         let names: Vec<&str> = plan["steps"]
             .as_array()
@@ -1238,6 +1637,12 @@ mod tests {
         assert_eq!(notes[0]["start_time"], json!(0.0));
         assert_eq!(notes[1]["pitch"], json!(38));
         assert_eq!(notes[1]["start_time"], json!(2.0));
+
+        // set_track_name goes through the remote ref validator, so it needs a track_ref object.
+        assert_eq!(
+            plan["steps"][2]["args"],
+            json!({"track_ref": {"mode": "index", "index": 0}, "name": "Drums"})
+        );
     }
 
     #[test]
@@ -1265,6 +1670,7 @@ mod tests {
             &output::object(json!({"tempo": 120.0})),
             &output::object(json!({"tracks": []})),
             &output::object(json!({"scenes": []})),
+            &mut SessionState::default(),
         )
         .ok()
         .unwrap();
@@ -1280,9 +1686,15 @@ mod tests {
             "scenes": [],
             "clips": {"Drums": {}}
         }));
-        let err = compile_song_build_plan(&bad_target, &Map::new(), &Map::new(), &Map::new())
-            .err()
-            .unwrap();
+        let err = compile_song_build_plan(
+            &bad_target,
+            &Map::new(),
+            &Map::new(),
+            &Map::new(),
+            &mut SessionState::default(),
+        )
+        .err()
+        .unwrap();
         assert!(matches!(
             err,
             Stop::Error(e) if e.code == "INVALID_ARGUMENT" && e.message == "clip target must be Track/Scene, got 'Drums'"

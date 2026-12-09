@@ -206,15 +206,90 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
         if let Song::Build { spec, plan } = command {
             let loaded = song_build::load_song_spec(spec)?;
             let mut client = runtime.client()?;
-            let song_info = call(&mut client, "song_info", json!({}))?;
-            let tracks_payload = call(&mut client, "tracks_list", json!({}))?;
-            let scenes_payload = call(&mut client, "scenes_list", json!({}))?;
-            let built = song_build::compile_song_build_plan(
-                &loaded,
-                &song_info,
-                &tracks_payload,
-                &scenes_payload,
-            )?;
+            let snapshot = call(&mut client, "session_snapshot", json!({}))?;
+            let song_info = snapshot
+                .get("song_info")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let tracks_payload = snapshot
+                .get("tracks_list")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let scenes_payload = snapshot
+                .get("scenes_list")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let mut occupied: std::collections::HashMap<i64, Vec<i64>> =
+                std::collections::HashMap::new();
+            if let Some(details) = snapshot.get("tracks_detail").and_then(Value::as_array) {
+                for track in details {
+                    let Some(track) = track.as_object() else {
+                        continue;
+                    };
+                    let Some(index) = track.get("index").and_then(Value::as_i64) else {
+                        continue;
+                    };
+                    let clips: Vec<i64> = track
+                        .get("clips")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|clip| clip.get("index").and_then(Value::as_i64))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !clips.is_empty() {
+                        occupied.insert(index, clips);
+                    }
+                }
+            }
+            let scale = call(&mut client, "song_scale_get", json!({}))?;
+            let built = {
+                let mut reader = |track: i64, clip: i64| -> Result<Option<Map<String, Value>>, crate::errors::Stop> {
+                    let props = match call(
+                        &mut client,
+                        "clip_props_get",
+                        json!({ "track": track, "clip": clip }),
+                    ) {
+                        Ok(props) => props,
+                        Err(_) => return Ok(None),
+                    };
+                    let payload = match call(
+                        &mut client,
+                        "get_clip_notes",
+                        json!({ "track": track, "clip": clip }),
+                    ) {
+                        Ok(payload) => payload,
+                        Err(_) => return Ok(None),
+                    };
+                    let mut state = Map::new();
+                    state.insert(
+                        "length".to_string(),
+                        props.get("length").cloned().unwrap_or(json!(0.0)),
+                    );
+                    state.insert(
+                        "notes".to_string(),
+                        payload.get("notes").cloned().unwrap_or(json!([])),
+                    );
+                    Ok(Some(state))
+                };
+                let mut session = song_build::SessionState {
+                    scale: Some(&scale),
+                    occupied: Some(&occupied),
+                    clip_notes: Some(&mut reader),
+                };
+                song_build::compile_song_build_plan(
+                    &loaded,
+                    &song_info,
+                    &tracks_payload,
+                    &scenes_payload,
+                    &mut session,
+                )?
+            };
             let in_sync = built
                 .get("in_sync")
                 .and_then(Value::as_bool)
