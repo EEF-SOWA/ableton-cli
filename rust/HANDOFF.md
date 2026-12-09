@@ -59,6 +59,15 @@
 - **Public build:** Rebuild `rust/app/target/debug/ableton-cli` (`cd rust/app && cargo build`) before every `app replay`.
 - **Single source of truth:** Keep port status in tracked `rust/HANDOFF.md` and `rust/MAP.md` only (untracked root duplicates removed).
 
+## Live-Test Gotchas (2026-12-09)
+- **SIGINT needs job control:** a background job started from a non-interactive shell ignores SIGINT. Run `set -m` in the same bash command before backgrounding, then `kill -INT $pid` and `wait $pid`.
+- **zsh does not word-split variables:** loops that pass multi-word commands (`$c`) must run under bash, or spell the commands out.
+- **`clip notes get` only returns notes inside the clip loop.** Notes stored past `loop_end` are invisible until `clip loop set --start 0 --end <n> --enabled true` widens it; this is not data loss.
+- **`osascript` / System Events is blocked** in the sandbox (`privilege violation`), and the `agent-desktop` MCP may not be loaded. Use `screencapture` and crop with `sips` for GUI checks.
+- **`ps` is blocked** (`PermissionError: [Errno 1]`), which is why the two completion replay cases fail inside the sandbox.
+- **pytest needs no TMPDIR workaround anymore:** `tests/conftest.py` restores `mkdir(exist_ok=True)` when `CODEBUDDY_BROKERED_FS_HOOK_ENABLED=1`, because the broker drops `exist_ok` semantics and `TempPathFactory` relies on it.
+- **Scratch set used for live verification:** Untitled, `1-MIDI`, `2-MIDI`, `3-Audio`, `4-Audio`, `Bass`, `Pad`; tempo 128, F# Minor; `song build --plan` on the test spec reports `in_sync: true` with zero steps.
+
 ## Key References
 - Plan & ADRs: `rust/MAP.md`, `rust/DECISIONS.md`, `rust/GLOSSARY.md`, `rust/PORT_MAP.md`
 - Dependency research: `rust/research/{platformdirs,macos-automation,liveset-xml,mcp}.md`

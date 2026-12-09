@@ -60,3 +60,21 @@ Status: accepted (2026-12-09)
 Context: `analyze` marks `src/ableton_cli/` (errors, output, config, shortcuts, runtime) as one `blocked` unit, so there is no bridgeable unit crate or `port.rs` for `app wire` to attach. `units/mod.rs` is rewritten by every `app wire`.
 Decision: Port the CLI core (`errors`, `output`, `config`, `shortcuts`, `runtime`, `commands`) and wave command modules directly into `rust/app` (`src/`) and call `runtime::run` from `main.rs` before the clap front door. `runtime::run` handles an argv only when the original's parser would accept it and every value stays inside what the port models. Unmodeled inputs (`--help`, Click usage/trap errors, deferred Wave 4/5/7 subcommands, non-ASCII or oversized integers, floats/tables/dates in TOML config files, and edge values such as `NaN`/malformed JSON error messages) return `None` or `Stop::Fallback` so the original answers. `RUST_ANYTHING_UNIT_CORE=original` sends every ported route back to the original.
 Consequences: `app wire` is not used for Wave 1. The original stays the oracle for each declined case, so parity holds by construction there. The ported set grows by removing a decline once the code behind it is ported.
+
+## ADR-010: `song build` Reconciles Existing State Instead of Re-Applying
+Status: accepted (2026-12-09)
+Context: the compiler emitted `create_clip` for every clip in the spec and `song_scale_set` whenever a key was present, without comparing the session. A second apply therefore failed with "Clip slot already has a clip" and `in_sync` was permanently false for any spec with `key` or `clips`. The `set_track_name` step also sent `{"track": idx}` while the remote handler requires a `track_ref` object, so every apply with a new track died with `BATCH_STEP_FAILED` (the Rust port had copied the same bug).
+Decision: `song build` reads the session before compiling (`session_snapshot` for scale payload, track/scene lists and occupied clip slots, `clip_props_get` + `get_clip_notes` per occupied target) and compares:
+- scale: `root_note` plus whichever of `scale_name`/`scale_mode` the spec sets;
+- clip length: emit `clip_loop_set` when it differs, then rewrite the notes;
+- clip notes: exact pitch/velocity/mute/release_velocity and 1e-4 tolerance on start_time/duration/probability/velocity_deviation, ignoring `note_id`;
+- notes whose `start_time` is at or past the clip length are rejected as a `SongBuildError` instead of being silently hidden outside the loop;
+- a target slot holding a non-MIDI clip fails explicitly.
+`set_track_name` now sends `{"track_ref": {"mode": "index", "index": n}, "name": ...}`.
+Consequences: reruns report `in_sync: true` with zero steps and never touch Live; `--plan` output changes (track_ref args, `clip_loop_set` steps, empty plans when in sync), which is a deliberate contract change from the broken behaviour. Recorded case `example-258-song` only exercises the missing-spec path and is unaffected.
+
+## ADR-011: Interrupted Captures Stop Playback and Exit 130
+Status: accepted (2026-12-09)
+Context: `session capture*` starts the transport, moves the playhead and fires the target slot before waiting. On Ctrl-C the wait was abandoned, so Live kept playing the clip the command had just fired; the Python client also read a partial response and the cleanup calls then failed with `PROTOCOL_REQUEST_ID_MISMATCH` (exit 13 instead of 130).
+Decision: both implementations clean up on the interrupt path — stop the clip, then the transport — and ignore cleanup errors so the interrupt still reaches the top level as exit 130. Python guards everything after `transport_play` (an interrupt can land before the clip is fired) and its transport closes the connection and reconnects when a read is interrupted. `stop_clip` failures such as "No clip in slot" are tolerated because a queued launch may not have created the clip yet.
+Consequences: an interrupted capture leaves the temporary track deleted, the transport stopped and exit code 130, identical in Rust and Python. Verified live at 2/4/6/8 s interrupt points.
