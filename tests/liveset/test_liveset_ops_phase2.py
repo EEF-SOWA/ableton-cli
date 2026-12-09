@@ -144,3 +144,9 @@ def test_set_group_create_inserts_group_track_and_assigns_children(
         ("audio", "Snare", group_id),
         ("midi", "Lead", None),
     ]
+    gt = doc.live_set.find("./Tracks/GroupTrack")
+    assert gt is not None
+    assert gt.find("./DeviceChain/AudioOutputRouting") is not None
+    assert gt.find("./DeviceChain/FreezeSequencer") is not None
+    assert gt.find("./DeviceChain/Mixer/Speaker") is not None
+    assert gt.find("./TrackDelay") is not None

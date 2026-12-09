@@ -105,6 +105,28 @@ def test_group_clicks_the_first_and_last_header_then_reports_the_members() -> No
     assert result == {"group_track": 1, "grouped": [2, 3], "track_count": 4}
 
 
+def test_group_succeeds_when_live_renumbers_auto_named_tracks() -> None:
+    class _RenumberingLive(_FakeLive):
+        def group(self, _first: int, _last: int) -> None:
+            # Live shifts N-MIDI -> (N+1)-MIDI when inserting the Group track at `first`.
+            self.names[0:2] = ["8-MIDI", "9-MIDI"]
+            self.names.insert(0, "7-Group")
+            self.foldable.add("7-Group")
+            self.grouped.update(["8-MIDI", "9-MIDI"])
+
+    client = _RenumberingLive(["7-MIDI", "8-MIDI"])
+    headers = "W|0|0|1500|900\nR|7-MIDI|100|100|100|60\nR|8-MIDI|100|160|100|60\n"
+    result = group_tracks(
+        client,
+        0,
+        1,
+        osascript=_live(client, headers=headers),
+        click=lambda _pts: None,
+        sleep=_no_wait,
+    )
+    assert result == {"group_track": 0, "grouped": [1, 2], "track_count": 3}
+
+
 @pytest.mark.parametrize(
     "headers",
     [

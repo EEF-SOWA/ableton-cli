@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any
 
 from ...errors import AppError, ErrorCode, ExitCode
@@ -10,6 +12,8 @@ from ..document import LiveSetDocument
 from ..ids import global_id_elements
 from ..model import parse_number, require, require_value, track_name
 from .automation import REGULAR_TRACK_TAGS
+
+_GROUP_TEMPLATE_PATH = Path(__file__).with_name("group_track_template.xml")
 
 
 def _invalid(message: str, hint: str) -> AppError:
@@ -31,24 +35,18 @@ def _allocate_ids(document: LiveSetDocument) -> list[int]:
     return [start]
 
 
-def _add_param(
-    parent: ET.Element,
-    tag: str,
-    value: str,
-    next_id: list[int],
-    bounds: tuple[str, str],
-    *,
-    mod_tag: str = "ModulationTarget",
-) -> None:
-    param = ET.SubElement(parent, tag)
-    ET.SubElement(param, "Manual", Value=value)
-    rng = ET.SubElement(param, "MidiControllerRange")
-    ET.SubElement(rng, "Min", Value=bounds[0])
-    ET.SubElement(rng, "Max", Value=bounds[1])
-    ET.SubElement(param, "AutomationTarget", Id=str(next_id[0]))
-    next_id[0] += 1
-    ET.SubElement(param, mod_tag, Id=str(next_id[0]))
-    next_id[0] += 1
+def _resize_indexed_children(parent: ET.Element | None, count: int) -> None:
+    if parent is None:
+        return
+    children = list(parent)
+    if not children:
+        return
+    template = copy.deepcopy(children[0])
+    parent.clear()
+    for idx in range(count):
+        item = copy.deepcopy(template)
+        item.set("Id", str(idx))
+        parent.append(item)
 
 
 def _build_group_track(
@@ -57,31 +55,30 @@ def _build_group_track(
     name: str,
     color: int,
     send_count: int,
+    scene_count: int,
     next_id: list[int],
 ) -> ET.Element:
-    group = ET.Element("GroupTrack", Id=str(track_id))
-    name_el = ET.SubElement(group, "Name")
-    ET.SubElement(name_el, "EffectiveName", Value=name)
-    ET.SubElement(name_el, "UserName", Value=name)
-    ET.SubElement(group, "Color", Value=str(color))
-    ET.SubElement(ET.SubElement(group, "AutomationEnvelopes"), "Envelopes")
-    ET.SubElement(group, "TrackGroupId", Value="-1")
-    chain = ET.SubElement(group, "DeviceChain")
-    mixer = ET.SubElement(chain, "Mixer")
-    sends = ET.SubElement(mixer, "Sends")
-    for idx in range(send_count):
-        holder = ET.SubElement(sends, "TrackSendHolder", Id=str(idx))
-        _add_param(holder, "Send", "0.0003162277571", next_id, ("0.0003162277571", "1"))
-    _add_param(mixer, "Pan", "0", next_id, ("-1", "1"))
-    _add_param(
-        mixer,
-        "Volume",
-        "1",
-        next_id,
-        ("0.0003162277571", "1.99526238"),
-        mod_tag="VolumeModulationTarget",
-    )
-    ET.SubElement(ET.SubElement(chain, "DeviceChain"), "Devices")
+    group = ET.fromstring(_GROUP_TEMPLATE_PATH.read_text(encoding="utf-8"))
+    group.set("Id", str(track_id))
+    for tag in ("EffectiveName", "UserName"):
+        el = group.find(f"./Name/{tag}")
+        if el is not None:
+            el.set("Value", name)
+    color_el = group.find("./Color")
+    if color_el is not None:
+        color_el.set("Value", str(color))
+    tgid_el = group.find("./TrackGroupId")
+    if tgid_el is not None:
+        tgid_el.set("Value", "-1")
+
+    _resize_indexed_children(group.find("./DeviceChain/Mixer/Sends"), send_count)
+    slot_count = max(scene_count, 1)
+    _resize_indexed_children(group.find("./Slots"), slot_count)
+    _resize_indexed_children(group.find("./DeviceChain/FreezeSequencer/ClipSlotList"), slot_count)
+
+    for el in global_id_elements(group):
+        el.set("Id", str(next_id[0]))
+        next_id[0] += 1
     return group
 
 
@@ -106,9 +103,18 @@ def _assign_group_id(
     document: LiveSetDocument, regular: list[ET.Element], indices: list[int], group_id: int
 ) -> list[str]:
     for idx in indices:
-        require(document, regular[idx], "TrackGroupId", where=regular[idx].tag).set(
-            "Value", str(group_id)
-        )
+        tr = regular[idx]
+        require(document, tr, "TrackGroupId", where=tr.tag).set("Value", str(group_id))
+        aor = tr.find("./DeviceChain/AudioOutputRouting")
+        if aor is not None:
+            for tag, val in (
+                ("Target", "AudioOut/GroupTrack"),
+                ("UpperDisplayString", "Group"),
+                ("LowerDisplayString", ""),
+            ):
+                el = aor.find(tag)
+                if el is not None:
+                    el.set("Value", val)
     return [track_name(document, regular[idx]) for idx in indices]
 
 
@@ -159,11 +165,14 @@ def _insert_group_track(
     color: int,
     next_id: Any,
 ) -> None:
+    scenes_el = document.live_set.find("Scenes")
+    scene_count = sum(1 for c in scenes_el if c.tag == "Scene") if scenes_el is not None else 0
     group_el = _build_group_track(
         track_id=group_id,
         name=name,
         color=color,
         send_count=sum(1 for tr in all_tracks if tr.tag == "ReturnTrack"),
+        scene_count=scene_count,
         next_id=next_id,
     )
     tracks_el.insert(all_tracks.index(regular[min(unique_indices)]), group_el)

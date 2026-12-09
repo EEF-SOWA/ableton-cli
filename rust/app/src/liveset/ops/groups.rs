@@ -9,10 +9,13 @@ use crate::output;
 use crate::pystr;
 
 use super::super::document::LiveSetDocument;
-use super::super::ids::global_id_elements;
+use super::super::ids::{global_id_elements, is_global_id_tag};
 use super::super::model::{parse_int, require, require_mut_by_path, require_value, track_name};
-use super::super::xml::XmlNode;
+use super::super::xml::{XmlNode, parse_xml};
 use super::automation::is_regular_track_tag;
+
+const GROUP_TRACK_TEMPLATE: &str =
+    include_str!("../../../../../src/ableton_cli/liveset/ops/group_track_template.xml");
 
 fn invalid(message: impl Into<String>, hint: &str) -> Stop {
     AppError::invalid_argument(message, hint).into()
@@ -33,26 +36,26 @@ fn allocate_start_id(document: &LiveSetDocument) -> Result<i64, Stop> {
     Ok(current_next.max(max_used.map_or(0, |m| m + 1)))
 }
 
-fn add_param(
-    parent: &mut XmlNode,
-    tag: &str,
-    value: &str,
-    next_id: &mut i64,
-    min_bound: &str,
-    max_bound: &str,
-    mod_tag: &str,
-) {
-    let param = parent.sub_element(tag);
-    param.sub_element("Manual").set("Value", value);
-    let rng = param.sub_element("MidiControllerRange");
-    rng.sub_element("Min").set("Value", min_bound);
-    rng.sub_element("Max").set("Value", max_bound);
-    param
-        .sub_element("AutomationTarget")
-        .set("Id", next_id.to_string());
-    *next_id += 1;
-    param.sub_element(mod_tag).set("Id", next_id.to_string());
-    *next_id += 1;
+fn resize_indexed_children(parent: &mut XmlNode, count: usize) {
+    let Some(template) = parent.children.first().cloned() else {
+        return;
+    };
+    parent.children.clear();
+    for idx in 0..count {
+        let mut item = template.clone();
+        item.set("Id", idx.to_string());
+        parent.children.push(item);
+    }
+}
+
+fn reassign_global_ids(node: &mut XmlNode, next_id: &mut i64) {
+    if is_global_id_tag(&node.tag) {
+        node.set("Id", next_id.to_string());
+        *next_id += 1;
+    }
+    for child in &mut node.children {
+        reassign_global_ids(child, next_id);
+    }
 }
 
 fn build_group_track(
@@ -60,48 +63,47 @@ fn build_group_track(
     name: &str,
     color: i64,
     send_count: usize,
+    scene_count: usize,
     next_id: &mut i64,
 ) -> XmlNode {
-    let mut group = XmlNode::new("GroupTrack");
+    // INFALLIBLE: `group_track_template.xml` is a checked-in static asset.
+    let mut group = parse_xml(GROUP_TRACK_TEMPLATE.as_bytes()).unwrap();
     group.set("Id", track_id.to_string());
 
-    let name_el = group.sub_element("Name");
-    name_el.sub_element("EffectiveName").set("Value", name);
-    name_el.sub_element("UserName").set("Value", name);
-
-    group.sub_element("Color").set("Value", color.to_string());
-    group
-        .sub_element("AutomationEnvelopes")
-        .sub_element("Envelopes");
-    group.sub_element("TrackGroupId").set("Value", "-1");
-
-    let chain = group.sub_element("DeviceChain");
-    let mixer = chain.sub_element("Mixer");
-    let sends = mixer.sub_element("Sends");
-    for idx in 0..send_count {
-        let holder = sends.sub_element("TrackSendHolder");
-        holder.set("Id", idx.to_string());
-        add_param(
-            holder,
-            "Send",
-            "0.0003162277571",
-            next_id,
-            "0.0003162277571",
-            "1",
-            "ModulationTarget",
-        );
+    if let Some(name_el) = group.child_mut("Name") {
+        for tag in ["EffectiveName", "UserName"] {
+            if let Some(el) = name_el.child_mut(tag) {
+                el.set("Value", name);
+            }
+        }
     }
-    add_param(mixer, "Pan", "0", next_id, "-1", "1", "ModulationTarget");
-    add_param(
-        mixer,
-        "Volume",
-        "1",
-        next_id,
-        "0.0003162277571",
-        "1.99526238",
-        "VolumeModulationTarget",
-    );
-    chain.sub_element("DeviceChain").sub_element("Devices");
+    if let Some(color_el) = group.child_mut("Color") {
+        color_el.set("Value", color.to_string());
+    }
+    if let Some(tgid_el) = group.child_mut("TrackGroupId") {
+        tgid_el.set("Value", "-1");
+    }
+
+    let slot_count = scene_count.max(1);
+    if let Some(slots) = group.child_mut("Slots") {
+        resize_indexed_children(slots, slot_count);
+    }
+    if let Some(chain) = group.child_mut("DeviceChain") {
+        if let Some(sends) = chain
+            .child_mut("Mixer")
+            .and_then(|mixer| mixer.child_mut("Sends"))
+        {
+            resize_indexed_children(sends, send_count);
+        }
+        if let Some(clip_slots) = chain
+            .child_mut("FreezeSequencer")
+            .and_then(|fs| fs.child_mut("ClipSlotList"))
+        {
+            resize_indexed_children(clip_slots, slot_count);
+        }
+    }
+
+    reassign_global_ids(&mut group, next_id);
     group
 }
 
@@ -202,7 +204,19 @@ pub fn create_group(
         )
     };
 
-    let group_el = build_group_track(group_id, cleaned_name, color, send_count, &mut next_id);
+    let scene_count = document
+        .live_set()
+        .child("Scenes")
+        .map(|s| s.children.iter().filter(|c| c.tag == "Scene").count())
+        .unwrap_or(0);
+    let group_el = build_group_track(
+        group_id,
+        cleaned_name,
+        color,
+        send_count,
+        scene_count,
+        &mut next_id,
+    );
 
     let group_id_str = group_id.to_string();
     let doc_path = document.path_str.clone();
@@ -219,6 +233,20 @@ pub fn create_group(
                 &format!("missing element {tag}/TrackGroupId"),
             ));
         }
+        if let Some(aor) = tr
+            .child_mut("DeviceChain")
+            .and_then(|dc| dc.child_mut("AudioOutputRouting"))
+        {
+            for (el_tag, val) in [
+                ("Target", "AudioOut/GroupTrack"),
+                ("UpperDisplayString", "Group"),
+                ("LowerDisplayString", ""),
+            ] {
+                if let Some(el) = aor.child_mut(el_tag) {
+                    el.set("Value", val);
+                }
+            }
+        }
     }
     tracks_mut.children.insert(insert_pos, group_el);
 
@@ -231,4 +259,57 @@ pub fn create_group(
         "name": cleaned_name,
         "member_tracks": members,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::liveset::document::load_live_set;
+    use crate::liveset::lint::lint_live_set;
+    use std::path::Path;
+
+    #[test]
+    fn group_track_template_builds_valid_live12_group_and_passes_lint() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .unwrap()
+            .join("rust/fixtures/Song.als");
+        let mut doc = load_live_set(&fixture.to_string_lossy()).ok().unwrap();
+        let res = create_group(&mut doc, &[0, 1], "E2E-Group", 0)
+            .ok()
+            .unwrap();
+        assert_eq!(res["name"], "E2E-Group");
+
+        let lint = lint_live_set(&doc);
+        assert_eq!(lint["error_count"], 0);
+        assert_eq!(lint["warning_count"], 0);
+
+        let gt = doc
+            .live_set()
+            .child("Tracks")
+            .unwrap()
+            .children
+            .iter()
+            .find(|c| c.tag == "GroupTrack")
+            .expect("GroupTrack inserted");
+        assert!(gt.find("DeviceChain/AudioOutputRouting").is_some());
+        assert!(gt.find("DeviceChain/FreezeSequencer").is_some());
+        assert!(gt.find("DeviceChain/Mixer/Speaker").is_some());
+        assert!(gt.find("TrackDelay").is_some());
+
+        // Member tracks with AudioOutputRouting are routed to AudioOut/GroupTrack.
+        for tr in &doc.live_set().child("Tracks").unwrap().children {
+            if tr.tag != "GroupTrack"
+                && tr.child("TrackGroupId").and_then(|e| e.get("Value"))
+                    == Some(&res["group_id"].as_i64().unwrap().to_string())
+                && let Some(aor) = tr.find("DeviceChain/AudioOutputRouting")
+            {
+                assert_eq!(
+                    aor.child("Target").and_then(|e| e.get("Value")),
+                    Some("AudioOut/GroupTrack")
+                );
+            }
+        }
+    }
 }

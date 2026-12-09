@@ -428,13 +428,21 @@ pub fn group_tracks(
     thread::sleep(Duration::from_millis(800));
 
     let after = track_names(client)?;
+    if after.len() != names.len() + 1 || !track_flag(client, first, "is_foldable")? {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            "Live did not group the tracks as asked",
+            "Check Live's selection and undo if something else was grouped.",
+        )
+        .into());
+    }
     let mut grouped = Vec::new();
-    for (i, name) in after.iter().enumerate() {
-        if wanted.contains(name) && track_flag(client, i as i64, "is_grouped")? {
-            grouped.push(i as i64);
+    for i in (first + 1)..=(last + 1) {
+        if track_flag(client, i, "is_grouped")? {
+            grouped.push(i);
         }
     }
-    if after.len() != names.len() + 1 || grouped.len() != wanted.len() {
+    if grouped.len() != wanted.len() {
         return Err(fail(
             "INTERNAL_ERROR",
             "Live did not group the tracks as asked",

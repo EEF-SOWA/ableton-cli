@@ -322,13 +322,19 @@ def group_tracks(
     click_menu("Edit", "Group Tracks", osascript)
     sleep(0.8)
     after = _track_names(client)
+    if len(after) != len(names) + 1 or not client.lom_get({"kind": "track", "track": first})[
+        "values"
+    ].get("is_foldable"):
+        raise _fail(
+            "Live did not group the tracks as asked",
+            "Check Live's selection and undo if something else was grouped.",
+        )
     grouped = [
         i
-        for i, name in enumerate(after)
-        if name in wanted
-        and client.lom_get({"kind": "track", "track": i})["values"].get("is_grouped")
+        for i in range(first + 1, last + 2)
+        if client.lom_get({"kind": "track", "track": i})["values"].get("is_grouped")
     ]
-    if len(after) != len(names) + 1 or len(grouped) != len(wanted):
+    if len(grouped) != len(wanted):
         raise _fail(
             "Live did not group the tracks as asked",
             "Check Live's selection and undo if something else was grouped.",
