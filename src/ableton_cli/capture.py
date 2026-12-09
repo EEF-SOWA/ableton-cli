@@ -176,14 +176,30 @@ def _record_into_slot(
     # transport restarts the song at 0. So start playback, then move the playhead one
     # bar before start and fire: launch quantization begins the recording at start.
     client.track_arm_set(track_ref, True)
-    client.transport_play()
-    client.transport_position_set(start - beats_per_bar)
-    client.fire_clip(track, slot)
+    fired = False
+    try:
+        client.transport_play()
+        client.transport_position_set(start - beats_per_bar)
+        client.fire_clip(track, slot)
+        fired = True
 
-    seconds_per_bar = beats_per_bar * 60.0 / tempo
-    wait_seconds = bars * seconds_per_bar
-    wait_fn(seconds_per_bar + wait_seconds + _WAIT_PAD_SECONDS)
-
+        seconds_per_bar = beats_per_bar * 60.0 / tempo
+        wait_seconds = bars * seconds_per_bar
+        wait_fn(seconds_per_bar + wait_seconds + _WAIT_PAD_SECONDS)
+    except BaseException:
+        # An interrupt or failure after playback started must not leave Live playing.
+        # Cleanup is best effort so the original error survives, and stop_clip can find
+        # no clip when the queued launch has not materialized yet.
+        try:
+            if fired:
+                client.stop_clip(track, slot)
+        except AppError:
+            pass
+        try:
+            client.transport_stop()
+        except AppError:
+            pass
+        raise
     client.stop_clip(track, slot)
     client.transport_stop()
     stop_beat = float(client.song_info().get("current_time", 0.0))

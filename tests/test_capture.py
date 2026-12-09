@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from ableton_cli.capture import capture_direct, capture_session
-from ableton_cli.errors import AppError
+from ableton_cli.errors import AppError, ErrorCode
 
 
 class _FakeCaptureClient:
@@ -179,6 +179,79 @@ def test_capture_session_needs_one_bar_of_pre_roll_before_start() -> None:
 
     assert excinfo.value.details["step"] == "validate_start"
     assert "transport_play" not in [call[0] for call in client.calls]
+
+
+def test_interrupted_capture_stops_the_clip_and_the_transport() -> None:
+    client, recorded_seconds = _client_recording_from(32.0, tempo=120.0)
+
+    def _interrupt(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        capture_session(
+            client,
+            track=0,
+            slot=0,
+            bars=8,
+            start=32.0,
+            wait_fn=_interrupt,
+            recorded_seconds_fn=recorded_seconds,
+        )
+
+    assert [call[0] for call in client.calls][-2:] == ["stop_clip", "transport_stop"]
+
+
+def test_interrupt_during_transport_play_still_stops_the_transport() -> None:
+    class _InterruptingClient(_FakeCaptureClient):
+        def transport_play(self):  # noqa: ANN201
+            self.calls.append(("transport_play",))
+            raise KeyboardInterrupt
+
+    client = _InterruptingClient()
+
+    with pytest.raises(KeyboardInterrupt):
+        capture_session(client, track=0, slot=0, bars=8, start=32.0, wait_fn=lambda _s: None)
+
+    assert [call[0] for call in client.calls][-1] == "transport_stop"
+
+
+def test_interrupt_before_the_clip_fires_still_stops_the_transport() -> None:
+    class _InterruptingClient(_FakeCaptureClient):
+        def transport_position_set(self, beats):  # noqa: ANN001, ANN201
+            self.calls.append(("transport_position_set", beats))
+            raise KeyboardInterrupt
+
+    client = _InterruptingClient()
+
+    with pytest.raises(KeyboardInterrupt):
+        capture_session(client, track=0, slot=0, bars=8, start=32.0, wait_fn=lambda _s: None)
+
+    names = [call[0] for call in client.calls]
+    assert "stop_clip" not in names
+    assert names[-1] == "transport_stop"
+
+
+def test_interrupted_capture_stops_the_transport_when_the_clip_is_gone() -> None:
+    # A queued launch may not have created the clip yet, so stop_clip can fail.
+    class _MissingClipClient(_FakeCaptureClient):
+        def stop_clip(self, track, clip):  # noqa: ANN001, ANN201
+            self.calls.append(("stop_clip", track, clip))
+            raise AppError(
+                error_code=ErrorCode.INVALID_ARGUMENT,
+                message="No clip in slot",
+                hint="Create a clip in the target slot before stopping.",
+            )
+
+    client = _MissingClipClient()
+
+    def _interrupt(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        capture_session(client, track=0, slot=0, bars=8, start=32.0, wait_fn=_interrupt)
+
+    names = [call[0] for call in client.calls]
+    assert names[-2:] == ["stop_clip", "transport_stop"]
 
 
 def test_capture_session_fails_when_recording_did_not_begin_at_start() -> None:

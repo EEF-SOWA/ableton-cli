@@ -179,13 +179,17 @@ fn record_into_slot(
     let seconds_per_bar = beats_per_bar * 60.0 / tempo;
     let wait_seconds = bars * seconds_per_bar;
     wait_fn(seconds_per_bar + wait_seconds + WAIT_PAD_SECONDS);
-    if interrupt::interrupted() {
-        // Python's KeyboardInterrupt skips the rest; callers still undo their Live changes on Err.
+    let interrupted = interrupt::interrupted();
+    // Stop even when Ctrl-C cut the wait short: an interrupted capture must not leave
+    // Live playing the clip it was recording. Errors are ignored on the interrupt path
+    // so the caller still reports the interrupt.
+    let stop_res = client.call("stop_clip", json!({"track": track, "clip": slot}));
+    let transport_res = client.call("transport_stop", json!({}));
+    if interrupted {
         return Err(internal_error());
     }
-
-    client.call("stop_clip", json!({"track": track, "clip": slot}))?;
-    client.call("transport_stop", json!({}))?;
+    stop_res?;
+    transport_res?;
     let stop_song = client.call("song_info", json!({}))?;
     let stop_beat = value_as_f64(stop_song.get("current_time")).unwrap_or(0.0);
 
