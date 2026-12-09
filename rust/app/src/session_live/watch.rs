@@ -141,7 +141,7 @@ pub fn run_watch_loop(
         interval,
         count,
         include_position,
-        |payload| println!("{}", output::dumps(payload)),
+        |payload| crate::output::outln!("{}", output::dumps(payload)),
         |duration| {
             thread::sleep(duration);
             Ok(())

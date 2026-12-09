@@ -6,6 +6,24 @@ use crate::errors::AppError;
 pub use crate::pyjson::dumps;
 pub(crate) use crate::pyjson::dumps_indented;
 
+/// `println!` that exits 1 without a message when stdout is a closed pipe, as Click does.
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        $crate::output::write_stdout_line(format_args!($($arg)*))
+    };
+}
+pub(crate) use outln;
+
+pub fn write_stdout_line(line: std::fmt::Arguments) {
+    use std::io::Write;
+    if let Err(err) = writeln!(std::io::stdout().lock(), "{line}") {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(1);
+        }
+        panic!("failed printing to stdout: {err}");
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum OutputMode {
     Human,
@@ -46,7 +64,7 @@ pub fn object(value: Value) -> Map<String, Value> {
 }
 
 pub fn emit_json(payload: &Value) {
-    println!("{}", dumps(payload));
+    crate::output::outln!("{}", dumps(payload));
 }
 
 /// `format_human_result` for a result that is a JSON object.
@@ -54,7 +72,7 @@ pub fn emit_human_result(command: &str, result: &Map<String, Value>, quiet: bool
     if quiet {
         return;
     }
-    println!(
+    crate::output::outln!(
         "OK: {command}\n{}",
         dumps_indented(&Value::Object(result.clone()))
     );

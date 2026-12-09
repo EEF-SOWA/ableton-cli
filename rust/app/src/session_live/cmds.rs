@@ -605,7 +605,8 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                 stream.close();
                 return Some(emit_app_error(runtime, "session events", args, &err));
             }
-            let stream_res = stream.stream(*count, |ev| println!("{}", output::dumps(ev)));
+            let stream_res =
+                stream.stream(*count, |ev| crate::output::outln!("{}", output::dumps(ev)));
             stream.close();
             match stream_res {
                 Ok(()) => Some(ExitCode::SUCCESS),

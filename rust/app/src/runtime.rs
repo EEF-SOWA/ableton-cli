@@ -133,7 +133,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if root.version {
-        println!("{VERSION}");
+        crate::output::outln!("{VERSION}");
         return ExitCode::SUCCESS;
     }
     if root.install_completion || root.show_completion {
@@ -408,7 +408,9 @@ pub fn execute_command_resolved(
                     }
                     output::emit_json(&payload);
                 }
-                (OutputMode::Human, Some(text)) if !runtime.quiet => println!("{text}"),
+                (OutputMode::Human, Some(text)) if !runtime.quiet => {
+                    crate::output::outln!("{text}")
+                }
                 (OutputMode::Human, _) => {
                     output::emit_human_result(command, &done.result, runtime.quiet);
                 }

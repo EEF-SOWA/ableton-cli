@@ -167,7 +167,7 @@ fn rewrite_usage_line(line: &str, path: &[String]) -> String {
 
 pub fn print_help(node: &Node) {
     for line in &node.help_text {
-        println!("{}", rewrite_usage_line(line, &node.path));
+        crate::output::outln!("{}", rewrite_usage_line(line, &node.path));
     }
 }
 
@@ -717,20 +717,20 @@ pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>
             eprintln!("Shell {shell} not supported.");
             return ExitCode::from(1);
         };
-        println!("{script}");
+        crate::output::outln!("{script}");
         return ExitCode::SUCCESS;
     }
     if install {
         let Some(shell) = detected.as_deref() else {
-            println!("Shell None is not supported.");
+            crate::output::outln!("Shell None is not supported.");
             return ExitCode::from(1);
         };
         let Some(script) = completion_script(shell) else {
-            println!("Shell {shell} is not supported.");
+            crate::output::outln!("Shell {shell} is not supported.");
             return ExitCode::from(1);
         };
         let Some(home) = home_dir() else {
-            println!("Shell {shell} is not supported.");
+            crate::output::outln!("Shell {shell} is not supported.");
             return ExitCode::from(1);
         };
         let dest = match shell {
@@ -769,12 +769,12 @@ pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>
                 p
             }
             _ => {
-                println!("Shell {shell} is not supported.");
+                crate::output::outln!("Shell {shell} is not supported.");
                 return ExitCode::from(1);
             }
         };
-        println!("{shell} completion installed in {}", dest.display());
-        println!("Completion will take effect once you restart the terminal");
+        crate::output::outln!("{shell} completion installed in {}", dest.display());
+        crate::output::outln!("Completion will take effect once you restart the terminal");
         return ExitCode::SUCCESS;
     }
     ExitCode::SUCCESS
