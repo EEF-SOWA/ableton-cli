@@ -46,7 +46,11 @@ def _clip_seed(target_key: str) -> int:
 
 def _compile_clip_notes(target_key: str, clip_spec: dict[str, Any]) -> list[dict[str, Any]]:
     if "notes" in clip_spec:
-        return list(clip_spec["notes"])
+        # The remote requires mute on every note; the spec may leave it out like _notes_match does.
+        return [
+            {**note, "mute": bool(note.get("mute", False))} if isinstance(note, dict) else note
+            for note in clip_spec["notes"]
+        ]
     length = float(clip_spec.get("length", 4.0))
     if "pattern" in clip_spec:
         try:

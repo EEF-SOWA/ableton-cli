@@ -452,3 +452,20 @@ def test_cli_song_build_reports_non_midi_only_when_props_say_so(
     res = runner.invoke(app, ["--output", "json", "song", "build", str(spec_path), "--plan"])
     assert res.exit_code == int(ExitCode.INVALID_ARGUMENT), res.stdout
     assert "non-MIDI clip" in json.loads(res.stdout)["error"]["message"]
+
+
+def test_compile_song_build_plan_defaults_mute_on_spec_notes() -> None:
+    # The remote rejects notes without mute, which a hand-written spec usually leaves out.
+    spec = {
+        "tracks": [{"name": "Bass", "type": "midi"}],
+        "scenes": ["Intro"],
+        "clips": {
+            "Bass/Intro": {
+                "length": 4.0,
+                "notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.5, "velocity": 100}],
+            }
+        },
+    }
+    plan = _compile(spec)
+    (step,) = [s for s in plan["steps"] if s["name"] == "replace_clip_notes"]
+    assert step["args"]["notes"][0]["mute"] is False

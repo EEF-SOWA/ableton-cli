@@ -726,7 +726,19 @@ fn compile_clip_notes(
         let Some(items) = raw_notes.as_array() else {
             return Err(Stop::Fallback);
         };
-        return Ok(items.clone());
+        // The remote requires mute on every note; the spec may leave it out like notes_match does.
+        return Ok(items
+            .iter()
+            .map(|note| match note {
+                Value::Object(fields) => {
+                    let mut fields = fields.clone();
+                    let mute = fields.get("mute").is_some_and(py_truthy);
+                    fields.insert("mute".to_string(), Value::Bool(mute));
+                    Value::Object(fields)
+                }
+                other => other.clone(),
+            })
+            .collect());
     }
     let length = match clip_spec.get("length") {
         None => 4.0,
@@ -1397,6 +1409,16 @@ mod tests {
             "pitch out of MIDI range: 'c9223372036854775806'"
         );
         assert_eq!(message("c-"), "missing octave at column 1");
+    }
+
+    #[test]
+    fn spec_notes_without_mute_get_mute_false() {
+        let clip = output::object(json!({
+            "length": 4.0,
+            "notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.5, "velocity": 100}],
+        }));
+        let notes = compile_clip_notes("Bass/Intro", &clip).ok().unwrap();
+        assert_eq!(notes[0]["mute"], json!(false));
     }
 
     #[test]
