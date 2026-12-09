@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1113,10 +1113,7 @@ fn emit_stream_line(request_id: Option<&str>, ok: bool, result: Value, error: Op
         "result": result,
         "error": error,
     });
-    let line = dumps_ascii(&payload);
-    let mut out = io::stdout().lock();
-    let _ = writeln!(out, "{line}");
-    let _ = out.flush();
+    crate::output::outln!("{}", dumps_ascii(&payload));
 }
 
 fn process_stream_line(
