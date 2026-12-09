@@ -206,6 +206,33 @@ fn parse_root_note(root: &str) -> Result<i64, AppError> {
     Ok(pitch_class)
 }
 
+/// `tracks_list` rows carry no devices, so they are merged in from `tracks_detail`; without
+/// them every apply reloads the instrument on an existing track.
+fn tracks_with_devices(snapshot: &Map<String, Value>) -> Map<String, Value> {
+    let mut payload = snapshot
+        .get("tracks_list")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let details = snapshot.get("tracks_detail").and_then(Value::as_array);
+    if let Some(rows) = payload.get_mut("tracks").and_then(Value::as_array_mut) {
+        for row in rows {
+            let index = row.get("index").and_then(Value::as_i64);
+            let devices = details
+                .into_iter()
+                .flatten()
+                .find(|detail| detail.get("index").and_then(Value::as_i64) == index)
+                .and_then(|detail| detail.get("devices"))
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            if let Some(row) = row.as_object_mut() {
+                row.insert("devices".to_string(), devices);
+            }
+        }
+    }
+    payload
+}
+
 pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
     execute_command(runtime, command.name(), command.args(), || {
         if let Song::Build { spec, plan } = command {
@@ -217,11 +244,7 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            let tracks_payload = snapshot
-                .get("tracks_list")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
+            let tracks_payload = tracks_with_devices(&snapshot);
             let scenes_payload = snapshot
                 .get("scenes_list")
                 .and_then(Value::as_object)
@@ -377,6 +400,17 @@ mod tests {
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn tracks_with_devices_merges_devices_from_tracks_detail() {
+        let snapshot = crate::output::object(json!({
+            "tracks_list": {"tracks": [{"index": 0, "name": "Bass"}, {"index": 1, "name": "Pad"}]},
+            "tracks_detail": [{"index": 0, "devices": [{"index": 0, "name": "Operator"}]}],
+        }));
+        let tracks = tracks_with_devices(&snapshot);
+        assert_eq!(tracks["tracks"][0]["devices"][0]["name"], "Operator");
+        assert_eq!(tracks["tracks"][1]["devices"], json!([]));
     }
 
     #[test]

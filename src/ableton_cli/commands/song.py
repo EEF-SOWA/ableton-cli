@@ -283,7 +283,9 @@ def song_build(
         client = get_client(ctx)
         snapshot = dict(client.session_snapshot())
         occupied: dict[int, frozenset[int]] = {}
+        devices_by_track: dict[int, list[object]] = {}
         for track in snapshot.get("tracks_detail") or []:
+            devices_by_track[int(track["index"])] = list(track.get("devices") or [])
             clip_indices = frozenset(int(clip["index"]) for clip in track.get("clips") or [])
             if clip_indices:
                 occupied[int(track["index"])] = clip_indices
@@ -297,11 +299,19 @@ def song_build(
                 return None
             return {"length": props["length"], "notes": list(payload["notes"])}
 
+        # tracks_list rows carry no devices; without them every apply reloads the instrument.
+        tracks_payload = {
+            **snapshot["tracks_list"],
+            "tracks": [
+                {**row, "devices": devices_by_track.get(int(row["index"]), [])}
+                for row in snapshot["tracks_list"].get("tracks") or []
+            ],
+        }
         try:
             built = compile_song_build_plan(
                 loaded,
                 song_info=snapshot["song_info"],
-                tracks_payload=snapshot["tracks_list"],
+                tracks_payload=tracks_payload,
                 scenes_payload=snapshot["scenes_list"],
                 scale_payload=client.song_scale_get(),
                 occupied_clips=occupied,

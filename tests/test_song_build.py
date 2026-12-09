@@ -281,3 +281,26 @@ def test_cli_song_build_plan_and_apply(monkeypatch: pytest.MonkeyPatch, tmp_path
     apply_payload = json.loads(apply_res.stdout)
     assert apply_payload["result"]["applied"] is True
     assert len(client.batches) == 1
+
+
+def test_cli_song_build_does_not_reload_an_instrument_on_a_track_with_devices(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _SongBuildClientStub()
+    # The remote tracks_list rows have no devices key; devices come from tracks_detail.
+    client.session_snapshot = lambda: {  # type: ignore[method-assign]
+        "song_info": {"tempo": 120.0},
+        "tracks_list": {"tracks": [{"index": 0, "name": "Bass"}]},
+        "scenes_list": {"scenes": []},
+        "tracks_detail": [{"index": 0, "clips": [], "devices": [{"index": 0, "name": "Operator"}]}],
+    }
+    monkeypatch.setattr("ableton_cli.commands.song.get_client", lambda _ctx: client)
+    spec_path = tmp_path / "song.json"
+    spec_path.write_text(
+        json.dumps({"tracks": [{"name": "Bass", "type": "midi", "instrument": "Operator"}]}),
+        encoding="utf-8",
+    )
+
+    res = runner.invoke(app, ["--output", "json", "song", "build", str(spec_path), "--plan"])
+    assert res.exit_code == 0, res.stdout
+    assert json.loads(res.stdout)["result"]["steps"] == []

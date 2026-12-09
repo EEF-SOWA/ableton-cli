@@ -169,12 +169,21 @@ fn record_into_slot(
         "track_arm_set",
         json!({"track_ref": track_ref, "value": true}),
     )?;
-    client.call("transport_play", json!({}))?;
-    client.call(
-        "transport_position_set",
-        json!({"beats": start - beats_per_bar}),
-    )?;
-    client.call("fire_clip", json!({"track": track, "clip": slot}))?;
+    let started = client
+        .call("transport_play", json!({}))
+        .and_then(|_| {
+            client.call(
+                "transport_position_set",
+                json!({"beats": start - beats_per_bar}),
+            )
+        })
+        .and_then(|_| client.call("fire_clip", json!({"track": track, "clip": slot})));
+    if let Err(err) = started {
+        // A failure after playback started must not leave Live playing; best effort so
+        // the original error survives.
+        let _ = client.call("transport_stop", json!({}));
+        return Err(err);
+    }
 
     let seconds_per_bar = beats_per_bar * 60.0 / tempo;
     let wait_seconds = bars * seconds_per_bar;
@@ -399,39 +408,51 @@ fn soloed_track_names(client: &mut impl CaptureClient) -> Result<Vec<String>, St
     Ok(soloed)
 }
 
+fn bypass_main_devices<C: CaptureClient>(
+    client: &mut C,
+    bypassed: &mut Vec<i64>,
+) -> Result<(), Stop> {
+    let list = client.call("master_devices_list", json!({}))?;
+    let devices = list
+        .get("devices")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for device in devices {
+        let Some(index) = value_as_i64(device.get("index")) else {
+            continue;
+        };
+        let device_ref = json!({"mode": "index", "index": index});
+        let active_resp = client.call(
+            "device_active_get",
+            json!({"track_ref": {"mode": "main"}, "device_ref": device_ref}),
+        )?;
+        if active_resp.get("active").is_some_and(py_truthy) {
+            client.call(
+                "device_active_set",
+                json!({"track_ref": {"mode": "main"}, "device_ref": device_ref, "value": false}),
+            )?;
+            bypassed.push(index);
+        }
+    }
+
+    Ok(())
+}
+
 fn with_main_devices_bypassed<C: CaptureClient, T>(
     client: &mut C,
     enabled: bool,
     body: impl FnOnce(&mut C) -> Result<T, Stop>,
 ) -> Result<(T, Vec<i64>), Stop> {
     let mut bypassed = Vec::new();
-    if enabled {
-        let list = client.call("master_devices_list", json!({}))?;
-        let devices = list
-            .get("devices")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for device in devices {
-            let Some(index) = value_as_i64(device.get("index")) else {
-                continue;
-            };
-            let device_ref = json!({"mode": "index", "index": index});
-            let active_resp = client.call(
-                "device_active_get",
-                json!({"track_ref": {"mode": "main"}, "device_ref": device_ref}),
-            )?;
-            if active_resp.get("active").is_some_and(py_truthy) {
-                client.call(
-                    "device_active_set",
-                    json!({"track_ref": {"mode": "main"}, "device_ref": device_ref, "value": false}),
-                )?;
-                bypassed.push(index);
-            }
-        }
-    }
+    // A failure part-way must still restore the devices already turned off.
+    let bypass_res = if enabled {
+        bypass_main_devices(client, &mut bypassed)
+    } else {
+        Ok(())
+    };
 
-    let body_res = body(client);
+    let body_res = bypass_res.and_then(|()| body(client));
     let mut cleanup_err = None;
     for &index in &bypassed {
         if let Err(err) = client.call(
@@ -864,6 +885,8 @@ mod tests {
         file_path: Option<String>,
         stop_beat: f64,
         stopped: bool,
+        // (command, 1-based occurrence) that returns an error.
+        fail_on: Option<(&'static str, usize)>,
     }
 
     impl FakeLive {
@@ -886,6 +909,7 @@ mod tests {
                 file_path: Some("/tmp/capture/Track 1.wav".to_string()),
                 stop_beat: 96.0,
                 stopped: false,
+                fail_on: None,
             }
         }
     }
@@ -893,6 +917,12 @@ mod tests {
     impl CaptureClient for FakeLive {
         fn call(&mut self, name: &str, args: Value) -> Result<Map<String, Value>, Stop> {
             self.calls.push((name.to_string(), args.clone()));
+            if let Some((failing, nth)) = self.fail_on
+                && failing == name
+                && self.calls.iter().filter(|(n, _)| n == name).count() == nth
+            {
+                return Err(internal_error());
+            }
             let out = match name {
                 "get_track_info" => json!({
                     "is_audio_track": self.is_audio_track,
@@ -977,6 +1007,36 @@ mod tests {
             };
             Ok(output::object(out))
         }
+    }
+
+    #[test]
+    fn capture_session_stops_the_transport_when_firing_the_clip_fails() {
+        let mut live = FakeLive::new();
+        live.fail_on = Some(("fire_clip", 1));
+        let mut rec = |_p: &str| Ok(0.0);
+        let res = capture_session_with(
+            &mut live,
+            0,
+            0,
+            8.0,
+            32.0,
+            false,
+            None,
+            &mut |_s| {},
+            &mut rec,
+        );
+        assert!(res.is_err());
+        assert_eq!(live.calls.last().unwrap().0, "transport_stop");
+    }
+
+    #[test]
+    fn main_device_bypass_is_restored_when_it_fails_part_way() {
+        let mut live = FakeLive::new();
+        live.main_devices_active = vec![true, true];
+        live.fail_on = Some(("device_active_get", 2));
+        let res = with_main_devices_bypassed(&mut live, true, |_client| Ok(()));
+        assert!(res.is_err());
+        assert_eq!(live.main_devices_active, vec![true, true]);
     }
 
     #[test]
