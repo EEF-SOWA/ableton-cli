@@ -42,7 +42,7 @@
 ### 2. Housekeeping & Human Verification Required
 - **Worktree cleanup (ASK USER FIRST — destructive git action):**
   - 15 integrated subagent worktrees remain under `agent worktrees/` and 3 empty/stub Codex worktrees remain under `~/.codex/worktrees/{wave3-liveset,wave4-audio,wave6-gui}/ableton-cli`.
-- **Manual E2E tests pending a human with Ableton Live open:**
+- **Manual E2E tests that need Ableton Live open (status per item):**
   - Wave 2 / Wave 5 / Wave 7 live RPC & MCP verification: **done 2026-12-09** for read paths, `song build`, seeded theory transforms, capture interrupt, and the MCP handshake/tool calls (see "Live verification" above). Still unverified against a real set: destructive commands (`tracks delete`, `clip delete`), routing changes, export, save, and `song new`.
   - Wave 3 opening Rust-written `.als` files in Ableton Live to confirm real DAW compatibility beyond `set inspect`/`set lint`.
   - Wave 6 live macOS GUI verification (`osascript`, `screencapture`, `live-dialog`, `live-menu`, `live-set`, `plugin-window`, `screenshot`, `install-remote-script --restart-live`).
