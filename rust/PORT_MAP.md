@@ -30,10 +30,10 @@ In the order `analyze` suggests.
 | `src/ableton_cli/commands/live_set.py` | caution | 107 | 4 | 100 |
 | `src/ableton_cli/commands/lom.py` | caution | 369 | 25 | 97 |
 | `src/ableton_cli/commands/return_track.py` | caution | 175 | 10 | 100 |
-| `src/ableton_cli/commands/song.py` | caution | 266 | 14 | 100 |
 | `src/ableton_cli/commands/tracks.py` | caution | 131 | 7 | 100 |
 | `src/ableton_cli/commands/transport.py` | caution | 263 | 15 | 98 |
 | `src/ableton_cli/commands/return_tracks.py` | caution | 74 | 6 | 100 |
+| `src/ableton_cli/commands/song.py` | caution | 284 | 14 | 95 |
 | `src/ableton_cli/commands/arrangement.py` | caution | 67 | 2 | 100 |
 | `src/ableton_cli/commands/session.py` | caution | 449 | 13 | 92 |
 | `src/ableton_cli/commands/track.py` | caution | 311 | 10 | 93 |
@@ -74,9 +74,9 @@ In the order `analyze` suggests.
 | `src/ableton_cli/contracts/` | caution | 1805 | 7 | 40 |
 | `src/ableton_cli/remix/` | caution | 1441 | 47 | 34 |
 | `src/ableton_cli/quality_harness/` | caution | 1688 | 42 | 11 |
-| `src/ableton_cli/client/` | caution | 2007 | 17 | 16 |
+| `src/ableton_cli/client/` | caution | 2010 | 17 | 16 |
 | `remote_script/AbletonCliRemote/live_backend_parts/` | caution | 8619 | 45 | 0 |
-| `src/ableton_cli/` | blocked | 10111 | 223 | 0 |
+| `src/ableton_cli/` | blocked | 10259 | 223 | 0 |
 | `remote_script/AbletonCliRemote/` | caution | 4692 | 33 | 0 |
 | `src/ableton_cli/commands/clip/` | caution | 3373 | 72 | 0 |
 

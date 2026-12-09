@@ -17,9 +17,9 @@
   - **Wave 7 (`ableton-cli-mcp`):** `rust/app/src/{mcp/{mod,guide,tools,server}.rs,bin/ableton_cli_mcp.rs}` + `[[bin]] name = "ableton-cli-mcp"` — embeds `tests/snapshots/command_surface_snapshot.json` for all 347 tools (296 default-exposed), stdio JSON-RPC, spawns sibling `ableton-cli` with SIGINT 10s grace.
   - **Wave 8 (Help/Usage Parity & Standalone Lift):** `rust/app/src/cli_surface.rs` (native `--help`, `--install-completion`/`--show-completion`, Click/Rich usage errors), ADR-012 (6 exit-99 fixes in Python + Rust), ADR-013 (`example-210-screenshot` removed -> 809 deterministic cases), ADR-014 (standalone pure-Rust lift removing `original.rs`, `cli.rs`, `units/`, and `RUST_ANYTHING_UNIT_CORE`).
 - **Verified Checks on Wave 8:**
-  - `cd rust/app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --bins && cargo build --bins`: **180/180** unit tests passed (`ableton-cli` + `ableton-cli-mcp`), **0** clippy warnings, both binaries built cleanly as standalone Rust.
+  - `cd rust/app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo build --bins`: **181 passed** (3 suites: 165 `ableton-cli` unit + 15 `ableton-cli-mcp` unit + `app_cases_match_pure_rust_binary` running all **809/809** recorded cases), **0** clippy warnings, both binaries built cleanly as standalone Rust.
   - Full replay (`./rust/safe-env.sh rust-anything app replay . --build "$PWD/rust/app/target/debug/ableton-cli"`): **809/809 passed**, **0.0%** fallback (pure Rust standalone binary).
-  - Python ADR-012 gate: `uv run ruff check . && uv run ruff format --check . && uv run pytest tests/test_clip_notes_theory_commands.py tests/test_live_set.py`: **30 passed**, lint/format clean.
+  - Full Python gate: `uv run python -m ableton_cli.dev_checks && uv run ruff check . && uv run ruff format --check .`: **1986 passed**, lint clean, 443 files formatted.
   - Smoke check: `ableton-cli --version` (`0.6.0`), `ableton-cli --help`, `ableton-cli song --help`.
 - **Live verification against Ableton Live 12 Suite (2026-12-09, scratch Untitled set, Remote Script 0.6.0, protocol 3):**
   - Read paths byte-identical between Rust and Python: `doctor` 11/11 PASS, `tracks list`, `song info`, `session snapshot`, `mixer audit`; `wait-ready` differs only in `elapsed_ms`.
