@@ -1,16 +1,2 @@
-ERROR: Unhandled command failure
-Traceback (most recent call last):
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/runtime.py", line 186, in execute_command
-    result = action()
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/commands/live_set.py", line 41, in _run
-    return save_set()
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_set.py", line 112, in save_set
-    path = document_path(osascript)
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_set.py", line 76, in document_path
-    for line in osascript(_DOCUMENTS_SCRIPT).splitlines():
-                ~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/live_dialog.py", line 79, in _osascript
-    raise OSError(result.stderr.strip() or "osascript failed")
-OSError: osascript disabled in isolated test harness
-ERROR [INTERNAL_ERROR] Unexpected internal error
-Hint: Run with --verbose and check stderr/log-file for details.
+ERROR [INTERNAL_ERROR] Could not read Live's open Set
+Hint: osascript disabled in isolated test harness. Is Live running?

@@ -1157,16 +1157,15 @@ fn write_composition_notes(
     notes: Vec<Value>,
     mode: &str,
 ) -> Result<Map<String, Value>, Stop> {
-    if mode == "replace" {
-        // Python's `_composition_commands._write_clip_notes` calls
-        // `client.replace_clip_notes(track, clip, notes)` omitting 3 required args, raising
-        // TypeError -> exit 99 (recorded in `example-368/369-clip`).
-        return Err(Stop::Fallback);
-    }
     let mut client = runtime.client()?;
+    let remote_cmd = if mode == "replace" {
+        "replace_clip_notes"
+    } else {
+        "add_notes_to_clip"
+    };
     call(
         &mut client,
-        "add_notes_to_clip",
+        remote_cmd,
         json!({
             "track": track,
             "clip": clip,
@@ -1978,5 +1977,28 @@ mod tests {
                 (76, 5.0, 1.0),
             ]
         );
+    }
+
+    #[test]
+    fn parses_chords_and_melody_set_default_replace_mode() {
+        let chords = parse_chords_set(&[
+            "0".into(),
+            "0".into(),
+            "--key".into(),
+            "A minor".into(),
+            "--progression".into(),
+            "i | VI".into(),
+        ]);
+        assert!(matches!(chords, Some(ClipTheoryCmd::ChordsSet { mode, .. }) if mode == "replace"));
+
+        let melody = parse_melody_set(&[
+            "0".into(),
+            "0".into(),
+            "--notation".into(),
+            "compact".into(),
+            "--text".into(),
+            "c3:8 e3:8".into(),
+        ]);
+        assert!(matches!(melody, Some(ClipTheoryCmd::MelodySet { mode, .. }) if mode == "replace"));
     }
 }

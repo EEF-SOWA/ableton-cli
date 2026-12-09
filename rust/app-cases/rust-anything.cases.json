@@ -821,16 +821,8 @@
       "digest": "cd4300c45f5e01767ad52e46a2dd01565fa95477cde9deed9a32f22e4c16cfae",
       "wild": []
     },
-    "example-196-live-set": {
-      "digest": "40bdd6c043fbabf7e4a0631de84f9722d802d0953642679fb01d1f3f8acd9247",
-      "wild": []
-    },
     "example-197-live-set": {
       "digest": "32e6566a85b5f8a3db43ad327fd41848884af4f8327fee685ad6970f6732005d",
-      "wild": []
-    },
-    "example-198-live-set": {
-      "digest": "fd4df80e58fd9ed7c0c8ce77588d2233c9ff1cf46d4957f89126fb9270698aee",
       "wild": []
     },
     "example-199-live-menu": {
@@ -875,10 +867,6 @@
     },
     "example-209-screenshot": {
       "digest": "2630d3c7516517d5aed59f4863f3f20e279abf3e8242b0a09f0face9869c3a3c",
-      "wild": []
-    },
-    "example-210-screenshot": {
-      "digest": "0d5622121dbafa8eae2a2b76768d37771dbb2b519e519454720540cd6dddaebf",
       "wild": []
     },
     "example-211-screenshot": {
@@ -1047,14 +1035,6 @@
     },
     "example-252-song": {
       "digest": "c180c91e912e684f842f1083405c0252992c378c7682ef645a225e869fbe8328",
-      "wild": []
-    },
-    "example-253-song": {
-      "digest": "49d81fcf6058adfd25aaa804f099bc1c0c89e298e8fece9f95216243d03c62f0",
-      "wild": []
-    },
-    "example-254-song": {
-      "digest": "242c87dbab327d645ce89c6de09a24419cb0e6bc09162096a96584336f74fb03",
       "wild": []
     },
     "example-255-song": {
@@ -1507,14 +1487,6 @@
     },
     "example-367-clip": {
       "digest": "025bdd8fc5c1206754e07e426226f2645bf2aa55dbbe0423cf323eb09e744bfd",
-      "wild": []
-    },
-    "example-368-clip": {
-      "digest": "b57913267997d7b75d6088fbee0897a50592efd6710f2873185c962f5d889ecf",
-      "wild": []
-    },
-    "example-369-clip": {
-      "digest": "ff6c7ceb7c4070b9850bb40e5a85cdaec74a6fe6949bec3d2379d10ba2246f20",
       "wild": []
     },
     "example-370-clip": {

@@ -243,3 +243,31 @@ def test_open_matches_symlinked_document_path(tmp_path: Path) -> None:
         str(symlink_path), run=lambda _c: None, osascript=osascript, sleep=lambda _s: None
     )
     assert result == {"opened": True, "path": str(target.resolve()), "dialogs": []}
+
+
+def test_save_and_restart_wrap_osascript_oserror_as_internal_error() -> None:
+    def broken(_script: str) -> str:
+        raise OSError("osascript disabled")
+
+    with pytest.raises(AppError) as save_exc:
+        save_set(broken, sleep=lambda _s: None)
+    assert save_exc.value.error_code == "INTERNAL_ERROR"
+    assert save_exc.value.exit_code == ExitCode.EXECUTION_FAILED
+    assert "Could not read Live's open Set" in save_exc.value.message
+
+    def save_fails(script: str) -> str:
+        if "AXDocument" in script:
+            return "file:///tmp/a.als\n"
+        raise OSError("save failed")
+
+    with pytest.raises(AppError) as save_click_exc:
+        save_set(save_fails, sleep=lambda _s: None)
+    assert save_click_exc.value.error_code == "INTERNAL_ERROR"
+    assert save_click_exc.value.exit_code == ExitCode.EXECUTION_FAILED
+    assert "Could not save Live's open Set" in save_click_exc.value.message
+
+    with pytest.raises(AppError) as restart_exc:
+        restart_set(ping=lambda: True, osascript=broken, sleep=lambda _s: None)
+    assert restart_exc.value.error_code == "INTERNAL_ERROR"
+    assert restart_exc.value.exit_code == ExitCode.EXECUTION_FAILED
+    assert "Could not read Live's open Set" in restart_exc.value.message

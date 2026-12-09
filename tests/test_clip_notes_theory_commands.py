@@ -548,3 +548,95 @@ def test_seed_is_echoed_in_the_command_args(runner, cli_app, monkeypatch) -> Non
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["args"]["seed"] == 5
+
+
+class _PositionalReplaceClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def replace_clip_notes(
+        self,
+        track: int,
+        clip: int,
+        notes: list[dict[str, Any]],
+        start_time: float | None,
+        end_time: float | None,
+        pitch: int | None,
+    ) -> dict[str, Any]:
+        self.calls.append((track, clip, notes, start_time, end_time, pitch))
+        return {
+            "track": track,
+            "clip": clip,
+            "start_time": start_time,
+            "end_time": end_time,
+            "pitch": pitch,
+            "cleared_count": 0,
+            "added_count": len(notes),
+        }
+
+
+def test_chords_and_melody_replace_mode_forward_all_args(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands.clip import _composition_commands
+
+    fake = _PositionalReplaceClient()
+    monkeypatch.setattr(_composition_commands, "resolve_client", lambda _ctx: fake)
+
+    res_chords = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "clip",
+            "chords",
+            "set",
+            "0",
+            "0",
+            "--key",
+            "A minor",
+            "--progression",
+            "i | VI",
+        ],
+    )
+    assert res_chords.exit_code == 0, res_chords.output
+    assert len(fake.calls) == 1
+    assert fake.calls[0][:2] == (0, 0)
+    assert fake.calls[0][3:] == (None, None, None)
+
+    res_melody = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "clip",
+            "melody",
+            "set",
+            "0",
+            "0",
+            "--notation",
+            "compact",
+            "--text",
+            "c3:8 e3:8",
+        ],
+    )
+    assert res_melody.exit_code == 0, res_melody.output
+    assert len(fake.calls) == 2
+    assert fake.calls[1][:2] == (0, 0)
+    assert fake.calls[1][3:] == (None, None, None)
+
+
+def test_song_undo_step_forwards_action_to_client(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import song
+
+    seen: list[str] = []
+
+    class _UndoClient:
+        def song_undo_step(self, action: str) -> dict[str, object]:
+            seen.append(action)
+            return {"undo_step": action}
+
+    monkeypatch.setattr(song, "get_client", lambda _ctx: _UndoClient())
+    for action in ("begin", "end"):
+        result = runner.invoke(cli_app, ["--output", "json", "song", "undo-step", action])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["result"] == {"undo_step": action}
+    assert seen == ["begin", "end"]

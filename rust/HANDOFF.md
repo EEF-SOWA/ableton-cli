@@ -1,7 +1,7 @@
 # Handoff — `ableton-cli` Whole-App Rust Port
 
 ## Current Status (2026-12-09)
-- **Branch / HEAD:** `main` (Waves 0–7 landed; `rust/app/Cargo.toml` dependencies unchanged: `audio-analysis-rs`, `clap`, `flate2`, `quick-xml`, `serde`, `serde_json`, `toml`; added `[[bin]] name = "ableton-cli-mcp"`).
+- **Branch / HEAD:** `main` (Waves 0–8 landed — standalone pure-Rust `ableton-cli` and `ableton-cli-mcp`; `rust/app/Cargo.toml` dependencies unchanged: `audio-analysis-rs`, `clap`, `flate2`, `quick-xml`, `serde`, `serde_json`, `toml`; added `[[bin]] name = "ableton-cli-mcp"`).
 - **Completed Waves:**
   - **Wave 0 (`rust/audio-analysis-rs`):** `onset_candidates` gated (18/18 gate, 432/432 cases).
   - **Wave 1 (Core Runtime):** `errors` (9 `ExitCode`s), `output`, `config`, `shortcuts`, `compact`, `device_profiles`, `command_registry` (358 descriptors + 7 aliases), `--plan`/`--dry-run`/`--require-confirmation`, `--log-file`.
@@ -15,14 +15,12 @@
     - `rust/app/src/{song_build.rs, mix_audit.rs}` + `remix/harmony.rs` (`progression_notes_with_rhythm`): `song build` and `mixer audit`. `song build` also repairs the upstream `list_tracks`/`list_scenes` bug (real `tracks_list`/`scenes_list` RPCs), sends `track_ref` in the `set_track_name` step, and is idempotent: it compares the current scale, clip length and clip notes, skips matching work, resizes with `clip_loop_set` when the length differs, and rejects notes that start past the clip length. (`song undo-step` stays on original fallback per `example-253/254-song`.)
   - **Wave 6 (macOS GUI):** `rust/app/src/{gui/,gui_cmds.rs}` — `live-dialog`, `live-menu`, `live-set`, `plugin-window`, `screenshot`, and `install-remote-script --restart-live` (isolated macOS CoreGraphics/CoreFoundation/ApplicationServices FFI + RAII `CFRelease` guards).
   - **Wave 7 (`ableton-cli-mcp`):** `rust/app/src/{mcp/{mod,guide,tools,server}.rs,bin/ableton_cli_mcp.rs}` + `[[bin]] name = "ableton-cli-mcp"` — embeds `tests/snapshots/command_surface_snapshot.json` for all 347 tools (296 default-exposed), stdio JSON-RPC, spawns sibling `ableton-cli` with SIGINT 10s grace.
-- **Verified Checks on Wave 5 + 7:**
-  - `cd rust/app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo build --bins`: **155/155** (`ableton-cli`) + **15/15** (`ableton-cli-mcp`) unit tests passed, **0** clippy warnings, both binaries built cleanly. After the 2026-12-09 fixes: `cargo test --bins` **175/175**.
-  - Python gate after the same fixes: `uv run python -m ableton_cli.dev_checks` **1983 passed**, `ruff check` / `ruff format --check` clean.
-  - Review fixes: MCP input-schema validation (0/12,191 mismatches vs Python `jsonschema` 4.26), concurrent MCP requests, Ctrl-C cleanup for `session capture*` (exit 130, temporary track deleted, clip and transport stopped) and exit 0 for `session watch|events` (same RPC sequence as Python against a fake Remote Script), CPython `shuffle`/float `//` parity, Python float repr in JSON output.
-  - `song build` idempotency is no longer a known gap: a rerun of the same spec reports `in_sync: true` with zero steps, and an occupied slot is reconciled instead of failing with "Clip slot already has a clip". `clip_loop_set` is now part of a plan when an existing clip's length differs.
-  - Python side of the same fixes (`src/ableton_cli/{song_build.py,commands/song.py,capture.py,client/transport.py}`): real client method names, `track_ref` batch args, idempotent planning, transport stop on interrupt, and a `KeyboardInterrupt`-safe transport read that reconnects instead of desynchronizing the stream.
-  - Mock TCP & stdio differential checks: **15 CLI + 1 native `song build` + 4 MCP JSON-RPC** combined checks on `main` (**0** mismatches), plus subagent isolated diff suites (**98/98** `clip_theory` + **15/15** recorded, **52/52** `session_live`, **12/12 + 13/13 + 17/17** `song_build`/`mix_audit`, **19/19** `mcp`).
-  - Full replay (`./rust/safe-env.sh rust-anything app replay . --build "$PWD/rust/app/target/debug/ableton-cli"`): **808/810 passed** on 2026-12-09, fallback rate **38.8%** (`314/810`, **496 native cases**). Both failures are `example-105-install-completion` / `example-106-show-completion`, which fall back to the Python CLI and need `ps` for click's shell detection — the sandbox blocks `ps` (`PermissionError: [Errno 1]`), so they are environment artifacts, not regressions. `example-210-screenshot` now passes because a Live window is on screen. Last clean run before this session: 809/810 with only `example-210` failing.
+  - **Wave 8 (Help/Usage Parity & Standalone Lift):** `rust/app/src/cli_surface.rs` (native `--help`, `--install-completion`/`--show-completion`, Click/Rich usage errors), ADR-012 (6 exit-99 fixes in Python + Rust), ADR-013 (`example-210-screenshot` removed -> 809 deterministic cases), ADR-014 (standalone pure-Rust lift removing `original.rs`, `cli.rs`, `units/`, and `RUST_ANYTHING_UNIT_CORE`).
+- **Verified Checks on Wave 8:**
+  - `cd rust/app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --bins && cargo build --bins`: **180/180** unit tests passed (`ableton-cli` + `ableton-cli-mcp`), **0** clippy warnings, both binaries built cleanly as standalone Rust.
+  - Full replay (`./rust/safe-env.sh rust-anything app replay . --build "$PWD/rust/app/target/debug/ableton-cli"`): **809/809 passed**, **0.0%** fallback (pure Rust standalone binary).
+  - Python ADR-012 gate: `uv run ruff check . && uv run ruff format --check . && uv run pytest tests/test_clip_notes_theory_commands.py tests/test_live_set.py`: **30 passed**, lint/format clean.
+  - Smoke check: `ableton-cli --version` (`0.6.0`), `ableton-cli --help`, `ableton-cli song --help`.
 - **Live verification against Ableton Live 12 Suite (2026-12-09, scratch Untitled set, Remote Script 0.6.0, protocol 3):**
   - Read paths byte-identical between Rust and Python: `doctor` 11/11 PASS, `tracks list`, `song info`, `session snapshot`, `mixer audit`; `wait-ready` differs only in `elapsed_ms`.
   - Writes on the scratch set: `clip notes add --pattern` (identical note arrays), `clip notes arpeggiate --mode random --seed` on a 4-note chord (seed 42 reproducible, seed 7 differs, Rust == Python), `song build --plan` (identical plans) and apply (11 steps), rerun reports `in_sync: true` with zero steps.
@@ -34,18 +32,13 @@
 
 ## Ordered Next-Agent Checklist
 
-### 1. Wave 8 — `rust-anything app lift` & Cutover
-- Implement native root `--help`, subcommand `--help`, `--install-completion`/`--show-completion`, and Click-parity usage error formatting so `fallback` drops from 38.8% to **0%** and `original.rs` / Python CLI dependency can be removed via `rust-anything app lift`.
-- Decide with user on intentional exit-99 exception parity (`song undo-step` in `example-253/254-song`, `clip {chords,melody} set --mode replace` in `example-368/369-clip`, `example-196/198-live-set`) and `example-210-screenshot`.
-- Clean up `shortcut:` items in `rust/app/src/remote.rs` (Python float formatting below `1e-4` in `sample_meter` and stderr traceback handling if desired).
-
-### 2. Housekeeping & Human Verification Required
-- **Worktree cleanup (ASK USER FIRST — destructive git action):**
-  - 15 integrated subagent worktrees remain under `agent worktrees/` and 3 empty/stub Codex worktrees remain under `~/.codex/worktrees/{wave3-liveset,wave4-audio,wave6-gui}/ableton-cli`.
+### 1. Cutover & Housekeeping (Complete except optional live/packaging steps)
+- **Worktree cleanup:** Done — all 20 integrated wave worktrees (17 subagent + 3 Codex wave worktrees) and their temporary branches were removed (`../ableton-cli-wt-follow-actions` and `../ableton-cli-wt-osa-fallback` preserved).
+- **Optional release/cutover:** `cargo build --release --manifest-path rust/app/Cargo.toml --bins` and replacing `~/.local/bin/ableton-cli` / `ableton-cli-mcp` when ready.
 - **Manual E2E tests that need Ableton Live open (status per item):**
   - Wave 2 / Wave 5 / Wave 7 live RPC & MCP verification: **done 2026-12-09** for read paths, `song build`, seeded theory transforms, capture interrupt, and the MCP handshake/tool calls (see "Live verification" above). Still unverified against a real set: destructive commands (`tracks delete`, `clip delete`), routing changes, export, save, and `song new`.
   - Wave 3 opening Rust-written `.als` files in Ableton Live to confirm real DAW compatibility beyond `set inspect`/`set lint`.
-  - Wave 6 live macOS GUI verification (`osascript`, `screencapture`, `live-dialog`, `live-menu`, `live-set`, `plugin-window`, `screenshot`, `install-remote-script --restart-live`).
+  - Wave 6 live macOS GUI verification (`osascript`, `screencapture`, `live-dialog` status / `live-menu list File` verified 2026-12-09; `live-set`, `plugin-window`, `install-remote-script --restart-live` still pending).
 
 ---
 

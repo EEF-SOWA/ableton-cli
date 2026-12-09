@@ -4,7 +4,7 @@ mod audio_engine;
 mod batch_cmds;
 mod browser_cmds;
 mod capabilities;
-mod cli;
+mod cli_surface;
 mod client;
 mod clip_cmds;
 mod clip_theory;
@@ -28,7 +28,6 @@ mod master_cmds;
 mod mix_audit;
 mod mixer_cmds;
 mod notes;
-mod original;
 mod output;
 mod platform_paths;
 mod plugins;
@@ -49,26 +48,21 @@ mod song_cmds;
 mod track_cmds;
 mod tracks_cmds;
 mod transport_cmds;
-mod units;
 
-use std::ffi::OsString;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    original::report_fallbacks();
-    let argv: Vec<OsString> = std::env::args_os().collect();
-    let utf8_args: Option<Vec<String>> = argv[1..]
-        .iter()
-        .map(|arg| arg.to_str().map(str::to_string))
-        .collect();
-    if let Some(code) = utf8_args.as_deref().and_then(runtime::run) {
-        return code;
+    let mut args = Vec::new();
+    for arg in std::env::args_os().skip(1) {
+        let Some(text) = arg.to_str() else {
+            let err = errors::AppError::invalid_argument(
+                "CLI arguments must be valid UTF-8",
+                "Pass valid UTF-8 arguments.",
+            );
+            output::emit_human_error(&err);
+            return ExitCode::from(errors::ExitCode::InvalidArgument as u8);
+        };
+        args.push(text.to_string());
     }
-    if let Ok(matches) = cli::command().try_get_matches_from(&argv) {
-        let (command, sub) = matches.subcommand().unwrap_or((cli::ROOT, &matches));
-        if let Some(code) = units::dispatch(command, sub) {
-            return code;
-        }
-    }
-    original::run(&argv[1..])
+    runtime::run(&args)
 }

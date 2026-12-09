@@ -78,3 +78,27 @@ Status: accepted (2026-12-09)
 Context: `session capture*` starts the transport, moves the playhead and fires the target slot before waiting. On Ctrl-C the wait was abandoned, so Live kept playing the clip the command had just fired; the Python client also read a partial response and the cleanup calls then failed with `PROTOCOL_REQUEST_ID_MISMATCH` (exit 13 instead of 130).
 Decision: both implementations clean up on the interrupt path — stop the clip, then the transport — and ignore cleanup errors so the interrupt still reaches the top level as exit 130. Python guards everything after `transport_play` (an interrupt can land before the clip is fired) and its transport closes the connection and reconnects when a read is interrupted. `stop_clip` failures such as "No clip in slot" are tolerated because a queued launch may not have created the clip yet.
 Consequences: an interrupted capture leaves the temporary track deleted, the transport stopped and exit code 130, identical in Rust and Python. Verified live at 2/4/6/8 s interrupt points.
+
+## ADR-012: Fix Exit-99 Bugs and Structure `live-set` `OSError`s Before Wave 8 Lift
+Status: accepted (2026-12-09)
+Context: Six recorded cases (`example-196/198-live-set`, `example-253/254-song`, `example-368/369-clip`) exited with `99` (`INTERNAL_ERROR` + Python traceback): `song undo-step` omitted `method_kwargs={"action": action}`, `clip {chords,melody} set --mode replace` omitted 3 required arguments to `replace_clip_notes`, and `live_set.{save_set,restart_set}` let `osascript` `OSError` propagate uncaught instead of raising a structured `AppError` (unlike `live_menu.py`).
+Decision: Fix both Python bugs (`commands/song.py`, `commands/clip/_composition_commands.py`), wrap `osascript` `OSError` in `live_set.py` as structured `INTERNAL_ERROR` (`ExitCode.EXECUTION_FAILED`, 20), mirror the fixes in `rust/app` (`song_cmds.rs`, `clip_theory/cmds.rs`, `gui/live_set.rs`), and re-record only those 6 cases in `rust/app-cases/`.
+Consequences: Zero intentional exit-99 traceback parity exceptions remain; both Python and Rust behave identically and cleanly.
+
+## ADR-013: Remove Host-Screen-Dependent `example-210-screenshot` Case
+Status: accepted (2026-12-09)
+Context: `example-210-screenshot` (`screenshot --window Live --path /tmp/live-window.png`) queries `CGWindowListCopyWindowInfo` for an on-screen window named `Live`. It passes when Ableton Live is open on the host desktop and fails with `INVALID_ARGUMENT` when it is not, making `app replay` and `cargo test` non-deterministic across machines/sessions.
+Decision: Remove `example-210-screenshot` from `rust/app-cases/` (`rust-anything.json` drops from 810 to 809 cases). Keep the 4 deterministic screenshot cases (`example-208`, `209`, `211`, `212`).
+Consequences: `rust/app-cases/` is 100% deterministic regardless of whether Ableton Live's GUI window is open on screen.
+
+## ADR-014: Direct Pure-Rust Lift of `rust/app` (Follow-up to ADR-009)
+Status: accepted (2026-12-09)
+Context: After Wave 8 reached 809/809 `app replay` pass with 0.0% fallback (`0/809`), `rust-anything app lift .` refused because `ADR-009` ported Waves 1–7 directly inside `rust/app/src/` (leaving `"units": []` in `rust/app/rust-anything.json`) and customized `main.rs` around `runtime::run`.
+Decision: Execute the `whole-app.md` §6 lift checklist directly on `rust/app/`: remove `original.rs`, `cli.rs`, `units/mod.rs`, and `RUST_ANYTHING_UNIT_CORE`; link `audio-analysis-rs` with `default-features = false` (pure Rust, zero Python); add `rust/app/tests/app_cases.rs` running all 809 `rust/app-cases/` cases under `cargo test` with full `safe-env` isolation (`/tmp/ableton-cli-isolated-home`, `ABLETON_CLI_PORT=19999`, `ABLETON_CLI_TIMEOUT_MS=150`, `rust/isolated-bin` on `PATH`); and verify both `cargo test` and `app replay` on the lifted binary.
+Consequences: `ableton-cli` and `ableton-cli-mcp` are standalone pure-Rust binaries with zero Python runtime dependency; `cargo test` enforces all 180 unit tests + all 809 recorded CLI cases.
+
+## ADR-014: Direct Standalone Pure-Rust Lift for `rust/app`
+Status: accepted (2026-12-09)
+Context: `rust-anything app lift` expects units wired in `units/mod.rs` via `app wire` and an unmodified `main.rs` front door. Per ADR-008 and ADR-009, Waves 1–8 ported the entire CLI directly inside `rust/app/src/` and linked `audio-analysis-rs` as a Cargo library dependency instead of generating `app wire` shims, reaching 809/809 passing cases at 0.0% fallback.
+Decision: Lift `rust/app` to a standalone pure-Rust binary directly by removing `src/original.rs`, `src/cli.rs`, `src/units/`, `mod original`/`cli`/`units` in `main.rs`, and the `RUST_ANYTHING_UNIT_CORE` kill switch in `runtime.rs`, while retaining `clap` for `ableton-cli-mcp`.
+Consequences: `ableton-cli` and `ableton-cli-mcp` compile and run as standalone Rust binaries with zero fallback to the Python CLI.

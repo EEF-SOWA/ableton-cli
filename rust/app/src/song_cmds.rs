@@ -1,6 +1,4 @@
-//! The `song` command group, as in `commands/song.py`. `song undo-step` (Python omits
-//! `method_kwargs`, raising `TypeError` -> exit 99 in `example-253/254-song`) stays with the
-//! original.
+//! The `song` command group, as in `commands/song.py`.
 
 use std::process::ExitCode;
 
@@ -19,6 +17,7 @@ pub enum Song {
     Info,
     New,
     Undo,
+    UndoStep(String),
     Redo,
     Capture,
     Save(String),
@@ -112,6 +111,10 @@ pub fn parse(args: &[String]) -> Option<Song> {
         ["info"] => Some(Song::Info),
         ["new"] => Some(Song::New),
         ["undo"] => Some(Song::Undo),
+        ["undo-step", "--", action] => Some(Song::UndoStep((*action).to_string())),
+        ["undo-step", action] if !action.starts_with('-') => {
+            Some(Song::UndoStep((*action).to_string()))
+        }
         ["redo"] => Some(Song::Redo),
         ["capture"] => Some(Song::Capture),
         ["save", ..] => path_arg(&args[1..]).map(Song::Save),
@@ -129,6 +132,7 @@ impl Song {
             Self::Info => "song info",
             Self::New => "song new",
             Self::Undo => "song undo",
+            Self::UndoStep(_) => "song undo-step",
             Self::Redo => "song redo",
             Self::Capture => "song capture",
             Self::Save(_) => "song save",
@@ -141,6 +145,7 @@ impl Song {
 
     fn args(&self) -> Value {
         match self {
+            Self::UndoStep(action) => json!({ "action": action }),
             Self::Save(path) | Self::ExportAudio(path) => json!({ "path": path }),
             Self::ScaleSet { root, name, mode } => {
                 json!({ "root": root, "name": name, "mode": mode })
@@ -322,6 +327,7 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
             Song::Info => call(client, "song_info", json!({}))?,
             Song::New => call(client, "song_new", json!({}))?,
             Song::Undo => call(client, "song_undo", json!({}))?,
+            Song::UndoStep(action) => call(client, "song_undo_step", json!({ "action": action }))?,
             Song::Redo => call(client, "song_redo", json!({}))?,
             Song::Capture => call(client, "capture_and_insert_scene", json!({}))?,
             Song::ScaleGet => call(client, "song_scale_get", json!({}))?,
@@ -375,6 +381,14 @@ mod tests {
 
     #[test]
     fn parse_covers_the_group_and_declines_the_rest() {
+        assert!(matches!(
+            parse(&words("undo-step begin")),
+            Some(Song::UndoStep(a)) if a == "begin"
+        ));
+        assert!(matches!(
+            parse(&words("undo-step -- end")),
+            Some(Song::UndoStep(a)) if a == "end"
+        ));
         assert!(matches!(parse(&words("info")), Some(Song::Info)));
         assert!(
             matches!(parse(&words("save --path /a.als")), Some(Song::Save(p)) if p == "/a.als")
@@ -412,8 +426,8 @@ mod tests {
             "build --plan --plan spec.json",
             "build -spec.json",
             "info now",
-            "undo-step begin",
-            "undo-step end",
+            "undo-step",
+            "undo-step --help",
             "save",
             "save /a.als",
             "save --path -x",

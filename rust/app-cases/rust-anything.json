@@ -5,7 +5,7 @@
     ".venv/bin/ableton-cli"
   ],
   "timeout_secs": 75,
-  "float_tolerance": 1e-9,
+  "float_tolerance": 1e-09,
   "fresh": [
     "rust/fixtures"
   ],
@@ -219,7 +219,6 @@
     "example-207-live-menu",
     "example-208-screenshot",
     "example-209-screenshot",
-    "example-210-screenshot",
     "example-211-screenshot",
     "example-212-screenshot",
     "example-213-plugin-window",

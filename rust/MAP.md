@@ -15,6 +15,9 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 - **ADR-009**: Core runtime & command modules live in `rust/app` (`runtime::run` before clap); unmodeled input falls back
 - **ADR-010**: `song build` reconciles existing state (scale, clip length, clip notes) instead of re-applying
 - **ADR-011**: Interrupted captures stop the clip and transport and exit 130
+- **ADR-012**: Fix 6 exit-99 bugs (`song undo-step`, `clip {chords,melody} set --mode replace`, `live-set` `OSError`s) in Python + Rust
+- **ADR-013**: Remove host-screen-dependent `example-210-screenshot` from `rust/app-cases/` (809 deterministic cases)
+- **ADR-014**: Direct standalone pure-Rust lift for `rust/app` (`original.rs`, `cli.rs`, `units/`, `KILL_SWITCH` removed)
 
 ## Research Topics (`rust/research/`)
 - [platformdirs.md](research/platformdirs.md) — `user_config_dir` path exact match on macOS/Linux/Windows
@@ -43,7 +46,7 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 | 5 | Remote command groups (`transport`, `song`, `tracks`, `track`, `clip`, `arrangement`, `device`, `effect`, `synth`, `mixer`, `master`, `scenes`, `session`, `browser`, `return_track*`, `lom`, `batch`) | ~7,000 | `done` (2026-12-09) | Full Wave 5 coverage landed across all 23 command groups + deferred local/theory/capture/streaming subcommands (`clip_theory/`, `session_live/`, `song_build.rs`, `mix_audit.rs`, `arrangement_cmds.rs`, `clip_cmds/`, `session_cmds.rs`, `song_cmds.rs`, `mixer_cmds.rs`). Only `song undo-step` / `clip {chords,melody} set --mode replace` exit-99 parity and `--help`/usage traps defer to original until Wave 8 |
 | 6 | macOS GUI automation (`live_dialog`, `live_menu`, `live_set`, `live_restart`, `plugin_window`, `screenshot`) | ~1,400 | `done` (2026-12-09) | Ported into `rust/app/src/{gui/,gui_cmds.rs}` (`osascript`, `screencapture`, `agent-desktop`, isolated macOS CoreGraphics/CoreFoundation/ApplicationServices FFI with RAII guards) covering `live-dialog`, `live-menu`, `live-set`, `plugin-window`, `screenshot`, and `install-remote-script --restart-live`. Combined Waves 1–3, 5–6 check: **100** cargo tests, `clippy -D warnings` clean, replay **809/810**, fallback **49.1% (398/810, 412 native cases)** |
 | 7 | Phase 2: `src/ableton_cli/mcp_server/` (`ableton-cli-mcp`) | ~886 | `done` (2026-12-09) | Ported into `rust/app/src/{mcp/,bin/ableton_cli_mcp.rs}` (`[[bin]] name = "ableton-cli-mcp"` in `Cargo.toml`): embeds `tests/snapshots/command_surface_snapshot.json` for all 347 tools (296 default-exposed), stdio JSON-RPC, spawns sibling `ableton-cli` with SIGINT 10s grace. Combined Wave 5+7 check: **175** cargo tests, `clippy -D warnings` clean, **15 CLI + 1 `song build` + 4 MCP** diff checks (0 mismatches), live verification against Ableton Live 12 (see `HANDOFF.md`), replay **808/810**, fallback **38.8% (314/810, 496 native cases)** — the two failures are `example-105/106-*-completion`, which need `ps` for click shell detection and the sandbox blocks it |
-| 8 | Lift (`rust-anything app lift`) & Cutover | — | `open` | 0% fallback, pure Rust binary, `cargo test` runs `app-cases` |
+| 8 | Lift (`rust-anything app lift`) & Cutover | — | `done` (2026-12-09) | Native `--help`, `--install-completion`/`--show-completion`, and Click/Rich usage errors in `rust/app/src/cli_surface.rs`, 6 exit-99 fixes (ADR-012), and `example-210-screenshot` removal (ADR-013). Direct standalone lift (ADR-014) removed `original.rs`, `cli.rs`, `units/`, and `KILL_SWITCH`. Verified **180/180** cargo tests, `clippy -D warnings` clean, **809/809** replay passing (**0.0%** fallback), and Python `ruff` + `30` targeted pytest tests passing |
 
 ## Out of Scope (Kept in Python)
 - `remote_script/` and `remote_script/AbletonCliRemote/` (runs inside Ableton Live Python 3.11)
@@ -51,5 +54,4 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 - `src/ableton_cli/plugin_api/` and dynamic Python plugin loading in `src/ableton_cli/plugins/` (ADR-003)
 
 ## Open Questions
-- `example-210-screenshot` records a Live window on screen. It passes while Live is visible and fails when it is not (it fails on the original too), so the suite result swings with the desktop. Decide whether the case should stay.
-- `example-105-install-completion` / `example-106-show-completion` fall back to the Python CLI, where click's shell detection shells out to `ps`. Sandboxed agents that block `ps` get `PermissionError: [Errno 1]` and both cases fail. Run the replay outside the sandbox (or with `ps` allowed) before treating them as regressions.
+- None (both `example-210-screenshot` and `example-105/106-*-completion` resolved in Wave 8 via ADR-013 and `cli_surface.rs`).

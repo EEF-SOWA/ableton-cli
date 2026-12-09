@@ -136,6 +136,7 @@ def song_undo_step(
         ctx,
         spec=SONG_UNDO_STEP_SPEC,
         args={"action": action},
+        method_kwargs={"action": action},
     )
 
 

@@ -212,8 +212,7 @@ pub fn py_truthy(value: &Value) -> bool {
     }
 }
 
-/// What the original reports for an unhandled exception inside a command.
-// shortcut: the original also prints a traceback on stderr, which is not reproduced; port it with the logging setup in Wave 8.
+/// Structured internal error for unhandled command failures.
 pub fn internal_error() -> Stop {
     AppError::with_code(
         "INTERNAL_ERROR",
@@ -279,7 +278,6 @@ pub fn parse_meter_options(args: &[String]) -> Option<(i64, i64)> {
 
 /// `sample_meter` in `meters.py`: validates sampling bounds first, then calls `read()` `samples`
 /// times and reports peak/mean.
-// shortcut: peak/mean print with serde_json's float format, which differs from Python's repr below 1e-4; switch to a Python float writer in Wave 8.
 pub fn sample_meter(
     samples: i64,
     interval_ms: i64,

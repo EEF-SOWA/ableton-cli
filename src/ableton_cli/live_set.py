@@ -109,13 +109,19 @@ def save_set(
 ) -> dict[str, Any]:
     """Save the open Set to its own file, as File > Save Live Set does."""
     _require_macos()
-    path = document_path(osascript)
+    try:
+        path = document_path(osascript)
+    except OSError as error:
+        raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
     if path is None:
         raise _fail(
             "The open Set has never been saved, so it has no file to save to",
             "Save it once in Live (File > Save Live Set As...), then use 'live-set save'.",
         )
-    osascript(_SAVE_SCRIPT)
+    try:
+        osascript(_SAVE_SCRIPT)
+    except OSError as error:
+        raise _fail("Could not save Live's open Set", f"{error}. Is Live running?") from error
     sleep(1.0)
     _, dialogs = handle_dialogs(
         lambda: True, timeout=SAVE_WAIT_SECONDS, sleep=sleep, **_ui(osascript)
@@ -211,7 +217,10 @@ def restart_set(
         handled.extend(saved["dialogs"])
         target = path or saved["path"]
     else:
-        target = path or document_path(osascript)
+        try:
+            target = path or document_path(osascript)
+        except OSError as error:
+            raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
     policy: dict[str, Any] = {"recover": recover, "unsaved": unsaved, **_ui(osascript)}
     restarted = restart(app=app, quit_dialogs=lambda: answer_dialog(handled, **policy))
 

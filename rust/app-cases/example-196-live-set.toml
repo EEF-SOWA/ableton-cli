@@ -1,4 +1,4 @@
 bin.name = "ableton-cli"
 args = ["live-set", "save"]
-status.code = 99
+status.code = 20
 fs.sandbox = true

@@ -1,12 +1,2 @@
-ERROR: Unhandled command failure
-Traceback (most recent call last):
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/runtime.py", line 186, in execute_command
-    result = action()
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/commands/clip/_composition_commands.py", line 108, in _run
-    result = _write_clip_notes(ctx, valid_track, valid_clip, notes, valid_mode)
-  File "/Users/me/dev/ableton-cli/src/ableton_cli/commands/clip/_composition_commands.py", line 32, in _write_clip_notes
-    client.replace_clip_notes(track, clip, notes)
-    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
-TypeError: _AbletonClientTracksClipsMixin.replace_clip_notes() missing 3 required positional arguments: 'start_time', 'end_time', and 'pitch'
-ERROR [INTERNAL_ERROR] Unexpected internal error
-Hint: Run with --verbose and check stderr/log-file for details.
+ERROR [ABLETON_NOT_REACHABLE] Unable to connect to 127.0.0.1:19999
+Hint: Start Ableton Live and enable the Remote Script.

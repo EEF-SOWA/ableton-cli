@@ -1,8 +1,6 @@
 //! The `batch` command group (`run` and `stream`), as in `commands/batch.py`.
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,10 +14,9 @@ use crate::client::AbletonClient;
 use crate::command_registry;
 use crate::commands::Executed;
 use crate::errors::{AppError, ExitCode as AppExitCode, Stop};
-use crate::original;
 use crate::output;
 use crate::pystr::{self, IntParse};
-use crate::remote::require_non_empty_string;
+use crate::remote::{internal_error, require_non_empty_string};
 use crate::runtime::{Runtime, execute_command};
 
 const ASSERT_OPERATORS: [&str; 6] = ["eq", "gt", "gte", "lt", "lte", "ne"];
@@ -1204,8 +1201,7 @@ pub fn execute(command: &Batch, runtime: &Runtime) -> Option<std::process::ExitC
                 "steps_stdin": steps_stdin,
                 "continue_on_error": continue_on_error,
             });
-            let captured_stdin: RefCell<Option<Vec<u8>>> = RefCell::new(None);
-            let outcome = execute_command(runtime, "batch run", args, || {
+            execute_command(runtime, "batch run", args, || {
                 let selected_sources = usize::from(steps_file.is_some())
                     + usize::from(steps_json.is_some())
                     + usize::from(*steps_stdin);
@@ -1224,18 +1220,26 @@ pub fn execute(command: &Batch, runtime: &Runtime) -> Option<std::process::ExitC
                             "Pass a readable UTF-8 JSON file path for --steps-file.",
                         )
                     })?;
-                    let raw = String::from_utf8(bytes).map_err(|_| Stop::Fallback)?;
+                    let raw = String::from_utf8(bytes).map_err(|_| {
+                        AppError::invalid_argument(
+                            format!("steps file is not valid UTF-8: {}", pystr::path_str(path)),
+                            "Pass a readable UTF-8 JSON file path for --steps-file.",
+                        )
+                    })?;
                     parse_batch_payload(&raw, "steps file")?
                 } else if let Some(raw) = steps_json.as_deref() {
                     parse_batch_payload(raw, "steps json")?
                 } else {
                     let mut buf = Vec::new();
                     if io::stdin().read_to_end(&mut buf).is_err() {
-                        return Err(Stop::Fallback);
+                        return Err(internal_error());
                     }
-                    *captured_stdin.borrow_mut() = Some(buf.clone());
                     let Ok(raw) = std::str::from_utf8(&buf) else {
-                        return Err(Stop::Fallback);
+                        return Err(AppError::invalid_argument(
+                            "steps stdin must be valid UTF-8 JSON",
+                            "Provide a valid JSON object or array.",
+                        )
+                        .into());
                     };
                     parse_batch_payload(raw, "steps stdin")?
                 };
@@ -1246,15 +1250,7 @@ pub fn execute(command: &Batch, runtime: &Runtime) -> Option<std::process::ExitC
                     result,
                     human: None,
                 })
-            });
-
-            if outcome.is_none()
-                && let Some(bytes) = captured_stdin.into_inner()
-            {
-                let argv: Vec<OsString> = std::env::args_os().collect();
-                return Some(original::run_with_stdin(&argv[1..], &bytes));
-            }
-            outcome
+            })
         }
         Batch::Stream { continue_on_error } => {
             let args = json!({ "continue_on_error": continue_on_error });

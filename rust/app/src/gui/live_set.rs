@@ -110,9 +110,18 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+fn map_osa_error(action: &str, err: &OsaError) -> Stop {
+    fail(
+        "INTERNAL_ERROR",
+        action,
+        &format!("{}. Is Live running?", err.message()),
+    )
+    .into()
+}
+
 pub fn document_path() -> Result<Option<String>, Stop> {
-    let out =
-        macos::osascript(DOCUMENTS_SCRIPT, Duration::from_secs(15)).map_err(|_| Stop::Fallback)?;
+    let out = macos::osascript(DOCUMENTS_SCRIPT, Duration::from_secs(15))
+        .map_err(|err| map_osa_error("Could not read Live's open Set", &err))?;
     document_path_from_output(&out)
 }
 
@@ -174,7 +183,8 @@ pub fn save_set() -> Result<Map<String, Value>, Stop> {
         )
         .into());
     };
-    macos::osascript(SAVE_SCRIPT, Duration::from_secs(15)).map_err(|_| Stop::Fallback)?;
+    macos::osascript(SAVE_SCRIPT, Duration::from_secs(15))
+        .map_err(|err| map_osa_error("Could not save Live's open Set", &err))?;
     thread::sleep(Duration::from_secs(1));
     let mut dialogs = Vec::new();
     handle_dialogs(|| Ok(true), SAVE_WAIT_SECONDS, false, "fail", &mut dialogs)?;
@@ -370,5 +380,25 @@ mod tests {
             document_path_from_output(nfd).ok().flatten().as_deref(),
             Some("/Users/me/너.als")
         );
+    }
+
+    #[test]
+    fn map_osa_error_formats_internal_error_with_hint() {
+        let stop = map_osa_error(
+            "Could not read Live's open Set",
+            &OsaError::Failed("osascript disabled".to_string()),
+        );
+        match stop {
+            Stop::Error(err) => {
+                assert_eq!(err.code, "INTERNAL_ERROR");
+                assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+                assert_eq!(err.message, "Could not read Live's open Set");
+                assert_eq!(
+                    err.hint.as_deref(),
+                    Some("osascript disabled. Is Live running?")
+                );
+            }
+            Stop::Fallback => panic!("expected Stop::Error"),
+        }
     }
 }

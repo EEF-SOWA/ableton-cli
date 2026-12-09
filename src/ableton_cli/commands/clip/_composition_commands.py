@@ -29,7 +29,7 @@ def _write_clip_notes(
 ) -> dict[str, object]:
     client = resolve_client(ctx)
     result = (
-        client.replace_clip_notes(track, clip, notes)
+        client.replace_clip_notes(track, clip, notes, start_time=None, end_time=None, pitch=None)
         if mode == "replace"
         else client.add_notes_to_clip(track, clip, notes)
     )

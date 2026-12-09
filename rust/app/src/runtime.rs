@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
+use crate::cli_surface;
 use crate::client::AbletonClient;
 use crate::command_registry;
 use crate::commands::{self, Executed};
@@ -19,9 +20,6 @@ use crate::pystr::{self, IntParse};
 
 /// `__version__` in `src/ableton_cli/__init__.py`.
 pub const VERSION: &str = "0.6.0";
-
-/// `RUST_ANYTHING_UNIT_CORE=original` sends every route of this port back to the original.
-const KILL_SWITCH: &str = "RUST_ANYTHING_UNIT_CORE";
 
 pub struct Runtime {
     pub settings: Settings,
@@ -65,15 +63,18 @@ struct Root {
     dry_run: bool,
     compact: bool,
     version: bool,
+    help: bool,
+    install_completion: bool,
+    show_completion: bool,
 }
 
 impl Root {
-    fn set_option(&mut self, name: &str, value: &str) -> Option<()> {
+    fn set_option(&mut self, name: &str, value: &str) -> Result<(), String> {
         match name {
             "--host" => self.overrides.host = Some(value.to_string()),
-            "--port" => self.overrides.port = Some(cli_int(value)?),
-            "--timeout-ms" => self.overrides.timeout_ms = Some(cli_int(value)?),
-            "--protocol-version" => self.overrides.protocol_version = Some(cli_int(value)?),
+            "--port" => self.overrides.port = Some(cli_int(name, value)?),
+            "--timeout-ms" => self.overrides.timeout_ms = Some(cli_int(name, value)?),
+            "--protocol-version" => self.overrides.protocol_version = Some(cli_int(name, value)?),
             "--auth-token" => self.overrides.auth_token = Some(value.to_string()),
             "--log-file" => self.overrides.log_file = Some(value.to_string()),
             "--config" => self.config = Some(value.to_string()),
@@ -83,50 +84,94 @@ impl Root {
                 self.output = match value.to_ascii_lowercase().as_str() {
                     "human" => OutputMode::Human,
                     "json" => OutputMode::Json,
-                    _ => return None,
+                    _ => {
+                        return Err(format!(
+                            "Invalid value for '--output': '{value}' is not one of 'human', 'json'."
+                        ));
+                    }
                 }
             }
-            _ => return None,
+            _ => return Err(format!("No such option: {name}")),
         }
-        Some(())
+        Ok(())
     }
 }
 
-/// An integer option value; anything the original would reject as a usage error stays with it.
-fn cli_int(value: &str) -> Option<i64> {
+/// An integer option value; anything the original would reject as a usage error is reported cleanly.
+fn cli_int(opt_name: &str, value: &str) -> Result<i64, String> {
     match pystr::parse_int(value) {
-        IntParse::Value(number) => Some(number),
-        IntParse::Invalid | IntParse::Unsupported => None,
+        IntParse::Value(number) => Ok(number),
+        IntParse::Invalid | IntParse::Unsupported => Err(format!(
+            "Invalid value for '{opt_name}': '{value}' is not a valid integer."
+        )),
     }
 }
 
-/// Runs `args` (argv without the program name) when this port covers them. `None` means the
-/// original must run them.
-pub fn run(args: &[String]) -> Option<ExitCode> {
-    if std::env::var(KILL_SWITCH).is_ok_and(|value| value == "original") {
-        return None;
+fn fallback_internal_error() -> AppError {
+    AppError::with_code(
+        "INTERNAL_ERROR",
+        "Unexpected internal error",
+        Some("Run with --verbose and check stderr/log-file for details.".to_string()),
+        crate::errors::ExitCode::InternalError,
+        None,
+    )
+}
+
+/// Runs `args` (argv without the program name) natively in Rust.
+pub fn run(args: &[String]) -> ExitCode {
+    let root_node = &cli_surface::surface().root;
+    if args.is_empty() {
+        cli_surface::print_help(root_node);
+        return ExitCode::from(2);
     }
-    let (root, rest) = parse_root(args)?;
+    let (root, rest) = match parse_root(args) {
+        Ok(parsed) => parsed,
+        Err(msg) => return cli_surface::emit_rich_error(root_node, &msg),
+    };
+    if root.help {
+        cli_surface::print_help(root_node);
+        return ExitCode::SUCCESS;
+    }
     if root.version {
         println!("{VERSION}");
-        return Some(ExitCode::SUCCESS);
+        return ExitCode::SUCCESS;
     }
-    let (name, command_args) = rest.split_first()?;
-    let command = commands::parse(name, command_args)?;
+    if root.install_completion || root.show_completion {
+        return cli_surface::handle_completion(root.install_completion, root.show_completion, None);
+    }
+    let Some((name, command_args)) = rest.split_first() else {
+        cli_surface::print_help(root_node);
+        return ExitCode::from(2);
+    };
+    let Some(command) = commands::parse(name, command_args) else {
+        return cli_surface::handle_command(rest);
+    };
     let output = root.output;
     match bootstrap(root) {
-        Ok(runtime) => commands::execute(&command, &runtime),
-        Err(Stop::Error(error)) => Some(report_error(
+        Ok(runtime) => commands::execute(&command, &runtime).unwrap_or_else(|| {
+            report_error(
+                "dispatch",
+                Value::Object(Default::default()),
+                &fallback_internal_error(),
+                output,
+            )
+        }),
+        Err(Stop::Error(error)) => report_error(
             "bootstrap",
             Value::Object(Default::default()),
             &error,
             output,
-        )),
-        Err(Stop::Fallback) => None,
+        ),
+        Err(Stop::Fallback) => report_error(
+            "bootstrap",
+            Value::Object(Default::default()),
+            &fallback_internal_error(),
+            output,
+        ),
     }
 }
 
-fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
+fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
     let mut root = Root {
         overrides: Overrides::default(),
         output: OutputMode::Human,
@@ -141,6 +186,9 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
         dry_run: false,
         compact: false,
         version: false,
+        help: false,
+        install_completion: false,
+        show_completion: false,
     };
     let mut index = 0;
     while let Some(arg) = args
@@ -148,6 +196,9 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
         .filter(|arg| arg.starts_with('-') && arg.len() > 1)
     {
         index += 1;
+        if arg == "--" {
+            break;
+        }
         let (name, inline_value) = match arg.split_once('=') {
             Some((name, value)) if name.starts_with("--") => (name, Some(value)),
             _ => (arg.as_str(), None),
@@ -162,6 +213,9 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
             ("--dry-run", None) => root.dry_run = true,
             ("--compact", None) => root.compact = true,
             ("--version", None) => root.version = true,
+            ("--help", None) => root.help = true,
+            ("--install-completion", None) => root.install_completion = true,
+            ("--show-completion", None) => root.show_completion = true,
             (
                 "--host" | "--port" | "--timeout-ms" | "--protocol-version" | "--auth-token"
                 | "--output" | "--log-file" | "--config" | "--record" | "--replay",
@@ -170,17 +224,19 @@ fn parse_root(args: &[String]) -> Option<(Root, &[String])> {
                 let value = match inline_value {
                     Some(value) => value,
                     None => {
-                        let value = args.get(index)?;
+                        let Some(value) = args.get(index) else {
+                            return Err(format!("Option '{name}' requires an argument."));
+                        };
                         index += 1;
                         value
                     }
                 };
                 root.set_option(name, value)?;
             }
-            _ => return None,
+            _ => return Err(format!("No such option: {name}")),
         }
     }
-    Some((root, &args[index..]))
+    Ok((root, &args[index..]))
 }
 
 fn bootstrap(root: Root) -> Result<Runtime, Stop> {
@@ -277,7 +333,14 @@ pub fn execute_command_resolved(
         Err(Stop::Error(error)) => {
             return Some(report_error(command, raw_args, &error, runtime.output));
         }
-        Err(Stop::Fallback) => return None,
+        Err(Stop::Fallback) => {
+            return Some(report_error(
+                command,
+                raw_args,
+                &fallback_internal_error(),
+                runtime.output,
+            ));
+        }
     };
 
     if runtime.plan || runtime.dry_run {
@@ -286,7 +349,14 @@ pub fn execute_command_resolved(
             Err(Stop::Error(error)) => {
                 return Some(report_error(command, raw_args, &error, runtime.output));
             }
-            Err(Stop::Fallback) => return None,
+            Err(Stop::Fallback) => {
+                return Some(report_error(
+                    command,
+                    raw_args,
+                    &fallback_internal_error(),
+                    runtime.output,
+                ));
+            }
         };
         match runtime.output {
             OutputMode::Json => {
@@ -304,7 +374,12 @@ pub fn execute_command_resolved(
     if let Err(stop) = enforce_destructive_confirmation(runtime, command, &payload_args) {
         return match stop {
             Stop::Error(error) => Some(report_error(command, raw_args, &error, runtime.output)),
-            Stop::Fallback => None,
+            Stop::Fallback => Some(report_error(
+                command,
+                raw_args,
+                &fallback_internal_error(),
+                runtime.output,
+            )),
         };
     }
 
@@ -327,7 +402,12 @@ pub fn execute_command_resolved(
             Some(ExitCode::SUCCESS)
         }
         Err(Stop::Error(error)) => Some(report_error(command, raw_args, &error, runtime.output)),
-        Err(Stop::Fallback) => None,
+        Err(Stop::Fallback) => Some(report_error(
+            command,
+            raw_args,
+            &fallback_internal_error(),
+            runtime.output,
+        )),
     }
 }
 
@@ -371,16 +451,16 @@ mod tests {
     }
 
     #[test]
-    fn unknown_or_invalid_root_options_fall_back() {
+    fn unknown_or_invalid_root_options_return_errors() {
+        assert!(parse_root(&words("--help")).unwrap().0.help);
         for line in [
-            "--help",
             "--port abc config show",
             "--output yaml config show",
             "--verbose=1 config show",
             "--host",
             "-q",
         ] {
-            assert!(parse_root(&words(line)).is_none(), "{line}");
+            assert!(parse_root(&words(line)).is_err(), "{line}");
         }
     }
 }
