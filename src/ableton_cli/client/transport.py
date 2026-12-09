@@ -104,6 +104,11 @@ class TcpJsonlTransport:
             file_obj.write(serialized.encode("utf-8"))
             file_obj.flush()
             raw = file_obj.readline()
+        except KeyboardInterrupt:
+            # A partial read leaves the stream desynchronized, so cleanup calls would
+            # read another request's response. Drop the connection and reconnect.
+            self.close()
+            raise
         except TimeoutError as exc:
             self.close()
             raise AppError(

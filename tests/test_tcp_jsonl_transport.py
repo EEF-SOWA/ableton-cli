@@ -132,3 +132,35 @@ def test_close_then_send_opens_a_new_connection(fake_server: _FakeJsonlServer) -
         transport.close()
 
     assert fake_server.accept_count == 2
+
+
+def test_interrupt_during_read_closes_the_connection() -> None:
+    transport = TcpJsonlTransport(host="127.0.0.1", port=1, timeout_ms=2000)
+    closed: list[str] = []
+
+    class _InterruptingFile:
+        def write(self, _data: bytes) -> None:
+            return None
+
+        def flush(self) -> None:
+            return None
+
+        def readline(self) -> bytes:
+            raise KeyboardInterrupt
+
+        def close(self) -> None:
+            closed.append("file")
+
+    class _Socket:
+        def close(self) -> None:
+            closed.append("socket")
+
+    transport._file = _InterruptingFile()
+    transport._sock = _Socket()  # type: ignore[assignment]
+
+    with pytest.raises(KeyboardInterrupt):
+        transport.send(_request("request-1"))
+
+    assert closed == ["file", "socket"]
+    assert transport._file is None
+    assert transport._sock is None
