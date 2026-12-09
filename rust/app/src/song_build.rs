@@ -52,6 +52,9 @@ pub fn load_song_spec(path: &str) -> Result<Map<String, Value>, Stop> {
 }
 
 /// Compiles a declarative song spec against live `song_info`, `tracks`, and `scenes` payloads.
+/// Reads a clip slot's length and notes for the idempotency check.
+pub type ClipNotesReader<'a> = dyn FnMut(i64, i64) -> Result<Option<Map<String, Value>>, Stop> + 'a;
+
 /// Session facts the compiler needs to keep `song build` idempotent.
 ///
 /// `clip_notes` is only called for slots listed in `occupied`. It returns a map
@@ -61,7 +64,7 @@ pub fn load_song_spec(path: &str) -> Result<Map<String, Value>, Stop> {
 pub struct SessionState<'a> {
     pub scale: Option<&'a Map<String, Value>>,
     pub occupied: Option<&'a HashMap<i64, Vec<i64>>>,
-    pub clip_notes: Option<&'a mut dyn FnMut(i64, i64) -> Result<Option<Map<String, Value>>, Stop>>,
+    pub clip_notes: Option<&'a mut ClipNotesReader<'a>>,
 }
 
 const NOTE_TOLERANCE: f64 = 1e-4;
@@ -1447,7 +1450,10 @@ mod tests {
             .map(|step| step["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["replace_clip_notes"]);
-        assert_eq!(plan["steps"][0]["label"], json!("repopulate clip Bass/Intro"));
+        assert_eq!(
+            plan["steps"][0]["label"],
+            json!("repopulate clip Bass/Intro")
+        );
     }
 
     #[test]
