@@ -26,7 +26,11 @@
   - Writes on the scratch set: `clip notes add --pattern` (identical note arrays), `clip notes arpeggiate --mode random --seed` on a 4-note chord (seed 42 reproducible, seed 7 differs, Rust == Python), `song build --plan` (identical plans) and apply (11 steps), rerun reports `in_sync: true` with zero steps.
   - `session capture-direct` interrupted with SIGINT at 2/4/6/8 s: exit 130, temporary track deleted, transport stopped, in both binaries.
   - MCP: `initialize` (protocolVersion 2025-11-25), `tools/list` (296 tools), `tools/call tracks_list` against real Live.
-  - GUI state matched the CLI state (`screencapture`; the `agent-desktop` MCP was not loaded this session).
+  - GUI state matched the CLI state (`screencapture`; `agent-desktop` 1.3.1 verified).
+  - **Extended Live E2E with pure Rust binary + `agent-desktop` (2026-12-09):**
+    - Wave 5 / Wave 8 RPCs: `tracks create midi`, `track name set`, `clip create`, `clip chords set --mode replace`, `clip melody set --mode replace`, `song undo-step begin/end` + `song undo`, `track routing {input,output} {get,set}`, `clip delete`, `tracks delete` all passed. `song save`, `song export audio`, and `song new` return `INVALID_ARGUMENT` (`reason: not_supported_by_live_api`) because Live 12.4.6's LOM does not expose those three APIs.
+    - Wave 3 real-DAW `.als` compatibility: `set tempo set` (137 BPM) + `set locators replace` (`Intro` @ 0.0, `Drop` @ 32.0) opened cleanly in Ableton Live 12.4.6 (`song info` tempo `137.0`, `arrangement locator list` verified). **Known bug found:** `set group create` (in both Python `liveset/ops/groups.py` and Rust `liveset/ops/groups.rs`) synthesizes a minimal `<GroupTrack>` XML stub missing Live 12's required child elements, causing Live 12.4.6 to crash (`EXC_BAD_ACCESS` at `0x38`) on open.
+    - Wave 6 macOS GUI: `screenshot` (`--window Live` 3024x1900 PNG, `--region 0,0,400,300` 800x600 PNG), `live-dialog status` (detected crash recovery dialog), `live-menu list`, `live-menu group`/`ungroup` (succeeded on named tracks `G-A`/`G-B`; note quirk: on auto-numbered `N-MIDI` tracks Live renumbers tracks on group insertion so `group_tracks`'s name-based post-check reports failure even though grouping succeeded), `live-menu freeze`/`unfreeze` (on `3-Audio`), `plugin-window open`/`toggle` (`AUDynamicsProcessor` AUv2 verified via `agent-desktop list-windows`), `live-set open` / `live-set save` (inside Project folder, mtime updated) / `live-set restart --save --yes`, and `install-remote-script --yes --restart-live` (`doctor` 11/11 PASS) all verified.
 
 ---
 
@@ -36,9 +40,9 @@
 - **Worktree cleanup:** Done — all 20 integrated wave worktrees (17 subagent + 3 Codex wave worktrees) and their temporary branches were removed (`../ableton-cli-wt-follow-actions` and `../ableton-cli-wt-osa-fallback` preserved).
 - **Optional release/cutover:** `cargo build --release --manifest-path rust/app/Cargo.toml --bins` and replacing `~/.local/bin/ableton-cli` / `ableton-cli-mcp` when ready.
 - **Manual E2E tests that need Ableton Live open (status per item):**
-  - Wave 2 / Wave 5 / Wave 7 live RPC & MCP verification: **done 2026-12-09** for read paths, `song build`, seeded theory transforms, capture interrupt, and the MCP handshake/tool calls (see "Live verification" above). Still unverified against a real set: destructive commands (`tracks delete`, `clip delete`), routing changes, export, save, and `song new`.
-  - Wave 3 opening Rust-written `.als` files in Ableton Live to confirm real DAW compatibility beyond `set inspect`/`set lint`.
-  - Wave 6 live macOS GUI verification (`osascript`, `screencapture`, `live-dialog` status / `live-menu list File` verified 2026-12-09; `live-set`, `plugin-window`, `install-remote-script --restart-live` still pending).
+  - Wave 2 / Wave 5 / Wave 7 / Wave 8 live RPC & MCP verification: **done 2026-12-09** (including destructive `tracks delete`/`clip delete`, routing changes, `song undo-step`, `clip {chords,melody} set --mode replace`; `song save`/`song export audio`/`song new` confirmed `not_supported_by_live_api` in Live 12.4.6).
+  - Wave 3 real-DAW `.als` compatibility: **done 2026-12-09** for `set tempo set` + `set locators replace`; `set group create` needs a full Live 12 `<GroupTrack>` template fix (both Python & Rust).
+  - Wave 6 live macOS GUI verification: **done 2026-12-09** (`screenshot`, `live-dialog`, `live-menu`, `plugin-window`, `live-set open/save/restart`, `install-remote-script --yes --restart-live`).
 
 ---
 
