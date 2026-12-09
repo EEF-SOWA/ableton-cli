@@ -594,13 +594,16 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
         }),
         Command::PluginsList => execute_command(runtime, "plugins list", json!({}), || {
             let manifest_path = plugins::plugin_manifest_path()?;
-            match plugins::validate_empty_manifest(&manifest_path)? {
-                Ok(()) => Ok(Executed {
+            match plugins::read_manifest(&manifest_path)? {
+                Ok(entries) => Ok(Executed {
                     result: output::object(json!({
                         "enabled": runtime.plugins_enabled,
                         "api_version": plugins::PLUGIN_API_VERSION,
                         "manifest_path": manifest_path,
-                        "plugins": [],
+                        "plugins": entries
+                            .iter()
+                            .map(|entry| plugins::listing_entry(runtime.plugins_enabled, entry))
+                            .collect::<Vec<_>>(),
                     })),
                     human: None,
                 }),
@@ -610,11 +613,25 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
         Command::PluginsSync => execute_command(runtime, "plugins sync", json!({}), || {
             require_writable(runtime, "plugins sync")?;
             let manifest_path = plugins::plugin_manifest_path()?;
-            match plugins::validate_empty_manifest(&manifest_path)? {
-                Ok(()) => Ok(Executed {
+            match plugins::read_manifest(&manifest_path)? {
+                Ok(entries) if entries.is_empty() => Ok(Executed {
                     result: output::object(json!({ "plugins": [] })),
                     human: None,
                 }),
+                // Installing needs the Python plugin host this binary does not have.
+                Ok(_) => Err(AppError::with_code(
+                    "NOT_IMPLEMENTED",
+                    "plugins sync is not implemented: the Rust ableton-cli cannot install Python plugins",
+                    Some(
+                        "Manage Python plugins with the Python ableton-cli ('uv tool install -e . --force' in the repository).".to_string(),
+                    ),
+                    AppExitCode::ExecutionFailed,
+                    Some(output::object(json!({
+                        "reason": "not_implemented",
+                        "operation": "plugins sync",
+                    }))),
+                )
+                .into()),
                 Err(err) => Err(err.into()),
             }
         }),
@@ -622,14 +639,23 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
             let args = json!({ "name": name });
             execute_command(runtime, "plugins info", args, || {
                 let manifest_path = plugins::plugin_manifest_path()?;
-                match plugins::validate_empty_manifest(&manifest_path)? {
-                    Ok(()) => Err(AppError::invalid_argument(
-                        format!(
-                            "No plugin named '{name}' is installed or recorded in the manifest"
-                        ),
-                        "Run 'ableton-cli plugins list' to see plugin names.",
-                    )
-                    .into()),
+                match plugins::read_manifest(&manifest_path)? {
+                    Ok(entries) => match entries.iter().find(|entry| entry.name == *name) {
+                        Some(entry) => Ok(Executed {
+                            result: output::object(plugins::listing_entry(
+                                runtime.plugins_enabled,
+                                entry,
+                            )),
+                            human: None,
+                        }),
+                        None => Err(AppError::invalid_argument(
+                            format!(
+                                "No plugin named '{name}' is installed or recorded in the manifest"
+                            ),
+                            "Run 'ableton-cli plugins list' to see plugin names.",
+                        )
+                        .into()),
+                    },
                     Err(err) => Err(err.into()),
                 }
             })
