@@ -3,29 +3,25 @@
 use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, Stop};
+use crate::notes::{py_json_f64, py_json_loads};
 use crate::output;
 use crate::pystr;
 
 use super::super::document::LiveSetDocument;
 use super::super::model::format_xml_number;
-use super::super::xml::XmlNode;
+use super::super::xml::{XmlNode, require_xml_text};
 
 fn invalid(message: impl Into<String>, hint: &str) -> Stop {
     AppError::invalid_argument(message, hint).into()
 }
 
 pub fn parse_locators_json(locators_json: &str) -> Result<Vec<(f64, String)>, Stop> {
-    // NaN/Infinity, which Python accepts, still fall back.
-    let parsed: Value =
-        serde_json::from_str(locators_json).map_err(
-            |err| match crate::notes::py_json_decode_msg(locators_json, &err) {
-                Some(msg) => invalid(
-                    format!("locators_json must be valid JSON: {msg}"),
-                    "Pass a JSON array.",
-                ),
-                None => Stop::Fallback,
-            },
-        )?;
+    let parsed = py_json_loads(locators_json).map_err(|msg| {
+        invalid(
+            format!("locators_json must be valid JSON: {msg}"),
+            "Pass a JSON array.",
+        )
+    })?;
     let Some(items) = parsed.as_array() else {
         return Err(invalid(
             "locators_json must decode to an array",
@@ -47,9 +43,8 @@ pub fn parse_locators_json(locators_json: &str) -> Result<Vec<(f64, String)>, St
             ));
         }
         let raw_time = &obj["time"];
-        let Some(time) = raw_time
-            .as_f64()
-            .filter(|t| !raw_time.is_boolean() && t.is_finite() && *t >= 0.0)
+        let Some(time) =
+            py_json_f64(raw_time).filter(|t| !raw_time.is_boolean() && t.is_finite() && *t >= 0.0)
         else {
             return Err(invalid(
                 format!("locators[{idx}].time must be a finite number >= 0"),
@@ -69,6 +64,7 @@ pub fn parse_locators_json(locators_json: &str) -> Result<Vec<(f64, String)>, St
                 "Pass a non-empty locator name.",
             ));
         }
+        require_xml_text(&format!("locators[{idx}].name"), trimmed)?;
         validated.push((time, trimmed.to_string()));
     }
     validated.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -134,6 +130,35 @@ mod tests {
                 _ => panic!("expected INVALID_ARGUMENT for {raw:?}"),
             }
         }
-        assert!(matches!(parse_locators_json("[NaN]"), Err(Stop::Fallback)));
+        for raw in [
+            r#"[{"time":NaN,"name":"a"}]"#,
+            r#"[{"time":Infinity,"name":"a"}]"#,
+            r#"[{"time":-Infinity,"name":"a"}]"#,
+        ] {
+            match parse_locators_json(raw) {
+                Err(Stop::Error(error)) => {
+                    assert_eq!(
+                        error.message,
+                        "locators[0].time must be a finite number >= 0"
+                    )
+                }
+                _ => panic!("expected INVALID_ARGUMENT for {raw:?}"),
+            }
+        }
+        match parse_locators_json(
+            "[{\"time\":0,\"name\":\"ok\"},{\"time\":1,\"name\":\"A\\u0001B\"}]",
+        ) {
+            Err(Stop::Error(error)) => assert_eq!(
+                error.message,
+                "locators[1].name contains a character XML cannot store: U+0001"
+            ),
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+        match parse_locators_json(r#"[{"time":0,"name":NaN}]"#) {
+            Err(Stop::Error(error)) => {
+                assert_eq!(error.message, "locators[0].name must be a non-empty string")
+            }
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
     }
 }

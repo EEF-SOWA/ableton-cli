@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from ableton_cli.cli import app
 from ableton_cli.client.ableton_client import AbletonClient
+from ableton_cli.errors import AppError, ErrorCode, ExitCode
 from ableton_cli.song_build import SongBuildError, compile_song_build_plan
 from remote_script.AbletonCliRemote.command_backend import dispatch_command
 
@@ -100,6 +101,9 @@ class _SongBuildClientStub:
 
     def song_scale_get(self) -> dict[str, Any]:
         return self.scale
+
+    def clip_props_get(self, track: int, clip: int) -> dict[str, Any]:
+        raise AssertionError(f"unexpected props read for track {track} clip {clip}")
 
     def get_clip_notes(
         self,
@@ -197,7 +201,13 @@ def test_compile_song_build_plan_rejects_notes_beyond_the_clip_length() -> None:
 
 
 def test_song_build_client_stub_matches_real_client_surface() -> None:
-    for name in ("session_snapshot", "song_scale_get", "get_clip_notes", "execute_batch"):
+    for name in (
+        "session_snapshot",
+        "song_scale_get",
+        "clip_props_get",
+        "get_clip_notes",
+        "execute_batch",
+    ):
         assert hasattr(AbletonClient, name), f"stub method {name} is missing on AbletonClient"
 
 
@@ -304,3 +314,141 @@ def test_cli_song_build_does_not_reload_an_instrument_on_a_track_with_devices(
     res = runner.invoke(app, ["--output", "json", "song", "build", str(spec_path), "--plan"])
     assert res.exit_code == 0, res.stdout
     assert json.loads(res.stdout)["result"]["steps"] == []
+
+
+_OCCUPIED_SPEC_BASE = {"tracks": [{"name": "Bass", "type": "midi"}], "scenes": ["Intro"]}
+
+
+def _occupied_plan(clip_spec: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
+    return _compile(
+        {**_OCCUPIED_SPEC_BASE, "clips": {"Bass/Intro": clip_spec}},
+        occupied={0: frozenset({0})},
+        reader=lambda _track, _clip: existing,
+    )
+
+
+def test_compile_song_build_plan_keeps_notes_when_the_spec_clip_defines_none() -> None:
+    plan = _occupied_plan({"length": 4.0}, {"length": 4.0, "notes": [_note(36, 0.0)]})
+    assert plan["in_sync"] is True
+    resized = _occupied_plan({"length": 8.0}, {"length": 4.0, "notes": [_note(36, 0.0)]})
+    assert [step["name"] for step in resized["steps"]] == ["clip_loop_set"]
+
+
+def test_compile_song_build_plan_clears_notes_for_an_explicit_empty_list() -> None:
+    plan = _occupied_plan({"length": 4.0, "notes": []}, {"length": 4.0, "notes": [_note(36, 0.0)]})
+    assert [step["name"] for step in plan["steps"]] == ["replace_clip_notes"]
+    assert plan["steps"][0]["args"]["notes"] == []
+
+
+def test_compile_song_build_plan_resets_a_loop_that_does_not_start_at_zero() -> None:
+    plan = _occupied_plan(
+        {"length": 4.0, "notes": [_note(36, 0.0)]},
+        {"length": 4.0, "loop_start": 4.0, "notes": [_note(36, 0.0)]},
+    )
+    assert plan["in_sync"] is False
+    assert [step["name"] for step in plan["steps"]] == ["clip_loop_set"]
+    assert plan["steps"][0]["args"]["start"] == 0.0
+    assert plan["steps"][0]["args"]["end"] == 4.0
+
+
+def test_compile_song_build_plan_rejects_a_duplicate_existing_track_name() -> None:
+    with pytest.raises(SongBuildError, match="'Bass' matches more than one existing track"):
+        compile_song_build_plan(
+            {"tracks": [{"name": "Bass"}]},
+            song_info={"tempo": 120.0},
+            tracks_payload={"tracks": [{"index": 0, "name": "Bass"}, {"index": 1, "name": "Bass"}]},
+            scenes_payload={"scenes": []},
+        )
+
+
+def test_compile_song_build_plan_rejects_a_note_without_start_time() -> None:
+    spec = {
+        **_OCCUPIED_SPEC_BASE,
+        "clips": {"Bass/Intro": {"notes": [{"pitch": 36, "duration": 1.0}]}},
+    }
+    with pytest.raises(SongBuildError, match=r"'Bass/Intro' notes\[0\] missing start_time"):
+        _compile(spec)
+
+
+_CHANCE_PATTERN = " ".join(["c3?"] * 16)
+
+
+@pytest.mark.parametrize(
+    ("track", "scene", "starts"),
+    [
+        ("Bass", "Intro", [0.25, 0.5, 0.75, 1.5, 1.75, 2.25, 3.75]),
+        ("Bäss", "Ïntro", [0.25, 1.25, 1.5, 2.0, 2.5, 2.75, 3.5]),
+    ],
+)
+def test_compile_song_build_plan_seeds_chance_patterns_from_the_clip_key(
+    track: str, scene: str, starts: list[float]
+) -> None:
+    # The same literals pin the Rust port (rust/app/src/song_build.rs) to identical notes.
+    spec = {
+        "tracks": [{"name": track}],
+        "scenes": [scene],
+        "clips": {f"{track}/{scene}": {"length": 4.0, "pattern": _CHANCE_PATTERN}},
+    }
+    for _ in range(2):
+        plan = compile_song_build_plan(
+            spec,
+            song_info={},
+            tracks_payload={"tracks": []},
+            scenes_payload={"scenes": []},
+        )
+        notes = plan["steps"][-1]["args"]["notes"]
+        assert [note["start_time"] for note in notes] == starts
+
+
+def _occupied_client(props: dict[str, Any] | AppError) -> _SongBuildClientStub:
+    client = _SongBuildClientStub()
+    client.session_snapshot = lambda: {  # type: ignore[method-assign]
+        "song_info": {"tempo": 120.0},
+        "tracks_list": {"tracks": [{"index": 0, "name": "Bass"}]},
+        "scenes_list": {"scenes": [{"index": 0, "name": "Intro"}]},
+        "tracks_detail": [{"index": 0, "clips": [{"index": 0}], "devices": []}],
+    }
+
+    def _props(_track: int, _clip: int) -> dict[str, Any]:
+        if isinstance(props, AppError):
+            raise props
+        return props
+
+    client.clip_props_get = _props  # type: ignore[method-assign]
+    return client
+
+
+def _write_occupied_spec(tmp_path: Path) -> Path:
+    spec_path = tmp_path / "song.json"
+    spec_path.write_text(
+        json.dumps({"clips": {"Bass/Intro": {"length": 4.0, "notes": [_note(36, 0.0)]}}}),
+        encoding="utf-8",
+    )
+    return spec_path
+
+
+def test_cli_song_build_propagates_a_clip_read_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    timeout = AppError(
+        error_code=ErrorCode.TIMEOUT, message="timed out", exit_code=ExitCode.TIMEOUT
+    )
+    client = _occupied_client(timeout)
+    monkeypatch.setattr("ableton_cli.commands.song.get_client", lambda _ctx: client)
+    spec_path = _write_occupied_spec(tmp_path)
+
+    res = runner.invoke(app, ["--output", "json", "song", "build", str(spec_path), "--plan"])
+    assert res.exit_code == int(ExitCode.TIMEOUT), res.stdout
+    assert json.loads(res.stdout)["error"]["code"] == "TIMEOUT"
+
+
+def test_cli_song_build_reports_non_midi_only_when_props_say_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _occupied_client({"length": 4.0, "loop_start": 0.0, "is_midi_clip": False})
+    monkeypatch.setattr("ableton_cli.commands.song.get_client", lambda _ctx: client)
+    spec_path = _write_occupied_spec(tmp_path)
+
+    res = runner.invoke(app, ["--output", "json", "song", "build", str(spec_path), "--plan"])
+    assert res.exit_code == int(ExitCode.INVALID_ARGUMENT), res.stdout
+    assert "non-MIDI clip" in json.loads(res.stdout)["error"]["message"]

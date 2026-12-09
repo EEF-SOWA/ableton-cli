@@ -14,7 +14,7 @@ use crate::pystr;
 use super::super::document::LiveSetDocument;
 use super::super::media::{find_project_root, resolve_path_like_python};
 use super::super::model::{require, require_mut_by_path};
-use super::super::xml::XmlNode;
+use super::super::xml::{XmlNode, require_xml_text};
 use super::automation::{AutomationScope, resolve_owner};
 use super::follow_actions::locate_clip;
 
@@ -247,6 +247,7 @@ pub fn replace_clip_audio(
             "Pass an existing audio file path to --audio-path.",
         ));
     }
+    require_xml_text("audio_path", &resolved_audio_str)?;
 
     let (owner_ref, scope_payload) = resolve_owner(document, scope)?;
     let (clip_loc, clip_tag, previous_path) = {

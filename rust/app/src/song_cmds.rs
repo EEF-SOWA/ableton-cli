@@ -278,26 +278,28 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
             let scale = call(&mut client, "song_scale_get", json!({}))?;
             let built = {
                 let mut reader = |track: i64, clip: i64| -> Result<Option<Map<String, Value>>, crate::errors::Stop> {
-                    let props = match call(
+                    // Read errors propagate so a timeout is not reported as a non-MIDI clip.
+                    let props = call(
                         &mut client,
                         "clip_props_get",
                         json!({ "track": track, "clip": clip }),
-                    ) {
-                        Ok(props) => props,
-                        Err(_) => return Ok(None),
-                    };
-                    let payload = match call(
+                    )?;
+                    if props.get("is_midi_clip") == Some(&Value::Bool(false)) {
+                        return Ok(None);
+                    }
+                    let payload = call(
                         &mut client,
                         "get_clip_notes",
                         json!({ "track": track, "clip": clip }),
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => return Ok(None),
-                    };
+                    )?;
                     let mut state = Map::new();
                     state.insert(
                         "length".to_string(),
                         props.get("length").cloned().unwrap_or(json!(0.0)),
+                    );
+                    state.insert(
+                        "loop_start".to_string(),
+                        props.get("loop_start").cloned().unwrap_or(Value::Null),
                     );
                     state.insert(
                         "notes".to_string(),

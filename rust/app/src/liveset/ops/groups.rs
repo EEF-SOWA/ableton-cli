@@ -11,7 +11,7 @@ use crate::pystr;
 use super::super::document::LiveSetDocument;
 use super::super::ids::{global_id_elements, is_global_id_tag};
 use super::super::model::{parse_int, require, require_mut_by_path, require_value, track_name};
-use super::super::xml::{XmlNode, parse_xml};
+use super::super::xml::{XmlNode, parse_xml, require_xml_text};
 use super::automation::is_regular_track_tag;
 
 const GROUP_TRACK_TEMPLATE: &str =
@@ -120,6 +120,7 @@ pub fn create_group(
             "Pass a non-empty --name.",
         ));
     }
+    require_xml_text("group name", cleaned_name)?;
     if track_indices.is_empty() {
         return Err(invalid(
             "at least one --track-index is required",

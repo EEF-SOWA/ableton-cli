@@ -316,7 +316,7 @@ fn parse_note_field(
             if raw.is_boolean() {
                 return Err(Stop::Fallback);
             }
-            let Some(num) = raw.as_f64() else {
+            let Some(num) = py_json_f64(raw) else {
                 return Err(AppError::invalid_argument(
                     format!("notes[].{} must be a number", spec.name),
                     "Use numeric values for note timing fields.",
@@ -324,6 +324,15 @@ fn parse_note_field(
                 .into());
             };
             validate_note_field_bounds(index, spec, num)?;
+            // shortcut: Python sends a NaN or infinity that passes the bounds on to Live, but a JSON
+            // value here cannot hold one; refused until the request encoder can write it.
+            if !num.is_finite() {
+                return Err(AppError::invalid_argument(
+                    format!("notes[{index}].{} must be finite", spec.name),
+                    spec.hint,
+                )
+                .into());
+            }
             Ok(json!(num))
         }
     }
@@ -363,8 +372,12 @@ fn validate_full_note_keys(index: usize, item: &Map<String, Value>) -> Result<()
 }
 
 pub fn parse_notes_json(notes_json: &str) -> Result<Vec<Value>, Stop> {
-    let Value::Array(items) =
-        serde_json::from_str::<Value>(notes_json).map_err(|_| Stop::Fallback)?
+    let Value::Array(items) = py_json_loads(notes_json).map_err(|msg| {
+        AppError::invalid_argument(
+            format!("notes_json must be valid JSON: {msg}"),
+            "Pass a JSON array like '[{\"pitch\":60,...}]'.",
+        )
+    })?
     else {
         return Err(AppError::invalid_argument(
             "notes_json must decode to an array",
@@ -394,8 +407,12 @@ pub fn parse_notes_json(notes_json: &str) -> Result<Vec<Value>, Stop> {
 }
 
 pub fn parse_partial_notes_json(notes_json: &str) -> Result<Vec<Value>, Stop> {
-    let Value::Array(items) =
-        serde_json::from_str::<Value>(notes_json).map_err(|_| Stop::Fallback)?
+    let Value::Array(items) = py_json_loads(notes_json).map_err(|msg| {
+        AppError::invalid_argument(
+            format!("notes_json must be valid JSON: {msg}"),
+            "Pass a JSON array like '[{\"note_id\":3,\"velocity\":90}]'.",
+        )
+    })?
     else {
         return Err(AppError::invalid_argument(
             "notes_json must decode to an array",
@@ -535,18 +552,69 @@ pub fn require_mutually_exclusive_note_sources(
     Ok(())
 }
 
-/// `json.JSONDecodeError.msg` for a serde error. Inputs with NaN/Infinity, which Python accepts,
-/// stay `None`.
+/// Number literals standing in for Python's `NaN`, `Infinity` and `-Infinity`, which serde_json
+/// rejects; `-Infinity` comes first so its sign is not read on its own.
+// shortcut: a literal equal to a sentinel also reads as non-finite; parse non-finite JSON natively
+// if such tiny subnormals ever show up in real input.
+const NON_FINITE: [(&str, &str, f64); 3] = [
+    ("-Infinity", "-1e-323", f64::NEG_INFINITY),
+    ("Infinity", "1e-323", f64::INFINITY),
+    ("NaN", "5e-324", f64::NAN),
+];
+
+/// `json.loads`: Python's non-finite literals are accepted, and a failure is `JSONDecodeError.msg`.
+pub(crate) fn py_json_loads(raw: &str) -> Result<Value, String> {
+    let mut text = String::with_capacity(raw.len());
+    let (mut in_string, mut escaped) = (false, false);
+    let mut rest = raw;
+    while let Some(ch) = rest.chars().next() {
+        if in_string {
+            match ch {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+        } else if ch == '"' {
+            in_string = true;
+        } else if let Some((token, sentinel, _)) = NON_FINITE
+            .iter()
+            .find(|(token, ..)| rest.starts_with(token))
+        {
+            // The space keeps a digit before the token from merging into the sentinel.
+            text.push(' ');
+            text.push_str(sentinel);
+            rest = &rest[token.len()..];
+            continue;
+        }
+        text.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    serde_json::from_str(&text).map_err(|err| py_json_decode_msg(&text, &err))
+}
+
+/// `float(value)` of a number from `py_json_loads`, with the sentinels read back.
+pub(crate) fn py_json_f64(value: &Value) -> Option<f64> {
+    let number = value.as_f64()?;
+    Some(
+        NON_FINITE
+            .iter()
+            .find(|(_, sentinel, _)| {
+                value.is_f64() && serde_json::from_str::<f64>(sentinel).ok() == Some(number)
+            })
+            .map_or(number, |(.., real)| *real),
+    )
+}
+
+/// `json.JSONDecodeError.msg` for a serde error.
 // shortcut: unclosed objects/arrays use the last character only; Python tracks the parser state.
-pub(crate) fn py_json_decode_msg(raw: &str, err: &serde_json::Error) -> Option<String> {
+fn py_json_decode_msg(raw: &str, err: &serde_json::Error) -> String {
     let text = err.to_string();
     let text = text.split(" at line ").next().unwrap_or_default();
     let last = raw.trim_end().chars().last();
     let msg = match text {
-        "expected value" | "expected ident" | "EOF while parsing a value" => {
-            if raw.contains("NaN") || raw.contains("Infinity") {
-                return None;
-            }
+        // A bare sign, as in `-NaN`, is where Python stops expecting a value.
+        "expected value" | "expected ident" | "EOF while parsing a value" | "invalid number" => {
             "Expecting value"
         }
         "EOF while parsing a string" => "Unterminated string starting at",
@@ -575,24 +643,19 @@ pub(crate) fn py_json_decode_msg(raw: &str, err: &serde_json::Error) -> Option<S
         }
         other => other,
     };
-    Some(msg.to_string())
+    msg.to_string()
 }
 
 pub fn parse_envelope_points_json(
     points_json: &str,
     allow_curve: bool,
 ) -> Result<Vec<Value>, Stop> {
-    let decoded =
-        serde_json::from_str::<Value>(points_json).map_err(|err| {
-            match py_json_decode_msg(points_json, &err) {
-                Some(msg) => AppError::invalid_argument(
-                    format!("points_json must be valid JSON: {msg}"),
-                    "Pass a JSON array like '[{\"time\":0.0,\"value\":0.5}]'.",
-                )
-                .into(),
-                None => Stop::Fallback,
-            }
-        })?;
+    let decoded = py_json_loads(points_json).map_err(|msg| {
+        AppError::invalid_argument(
+            format!("points_json must be valid JSON: {msg}"),
+            "Pass a JSON array like '[{\"time\":0.0,\"value\":0.5}]'.",
+        )
+    })?;
     let Value::Array(items) = decoded else {
         return Err(AppError::invalid_argument(
             "points_json must decode to a non-empty array",
@@ -646,7 +709,7 @@ pub fn parse_envelope_points_json(
             let Some(raw) = obj.get(key) else {
                 continue;
             };
-            let Some(value) = raw.as_f64().filter(|_| !raw.is_boolean()) else {
+            let Some(value) = py_json_f64(raw).filter(|_| !raw.is_boolean()) else {
                 return Err(AppError::invalid_argument(
                     format!("points[{index}] {key} must be a number"),
                     "Use numeric fields.",
@@ -691,21 +754,138 @@ mod tests {
             ("[\"a\\q\"]", "Invalid \\escape"),
             ("[\"a\u{1}\"]", "Invalid control character at"),
         ] {
-            let err = serde_json::from_str::<Value>(raw).unwrap_err();
-            assert_eq!(
-                py_json_decode_msg(raw, &err).as_deref(),
-                Some(msg),
-                "{raw:?}"
-            );
+            assert_eq!(py_json_loads(raw).err().as_deref(), Some(msg), "{raw:?}");
         }
-        let err = serde_json::from_str::<Value>("[NaN]").unwrap_err();
-        assert_eq!(py_json_decode_msg("[NaN]", &err), None);
         match parse_envelope_points_json("[1,]", true) {
             Err(Stop::Error(error)) => assert_eq!(
                 error.message,
                 "points_json must be valid JSON: Illegal trailing comma before end of array"
             ),
             _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
+
+    fn error_message(result: Result<Vec<Value>, Stop>) -> String {
+        match result {
+            Err(Stop::Error(error)) => error.message,
+            _ => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn non_finite_json_literals_decode_like_python() {
+        let value = py_json_loads(r#"[NaN, Infinity, -Infinity, "NaN", 1.5]"#)
+            .ok()
+            .unwrap();
+        let items = value.as_array().unwrap();
+        assert!(py_json_f64(&items[0]).unwrap().is_nan());
+        assert_eq!(py_json_f64(&items[1]), Some(f64::INFINITY));
+        assert_eq!(py_json_f64(&items[2]), Some(f64::NEG_INFINITY));
+        assert_eq!(items[3], json!("NaN"));
+        assert_eq!(py_json_f64(&items[4]), Some(1.5));
+        for item in &items[5..] {
+            assert_eq!(py_json_f64(item), Some(0.0));
+        }
+        for (raw, msg) in [
+            ("[NaN, nope]", "Expecting value"),
+            (
+                "{NaN: 1}",
+                "Expecting property name enclosed in double quotes",
+            ),
+            ("[-NaN]", "Expecting value"),
+            ("[+Infinity]", "Expecting value"),
+            ("[1NaN]", "Expecting ',' delimiter"),
+            ("[nan]", "Expecting value"),
+            ("[-]", "Expecting value"),
+        ] {
+            assert_eq!(py_json_loads(raw).err().as_deref(), Some(msg), "{raw:?}");
+        }
+
+        let note = |field: &str, value: &str| {
+            let mut fields = vec![
+                ("pitch", "60"),
+                ("start_time", "0"),
+                ("duration", "1"),
+                ("velocity", "100"),
+                ("mute", "false"),
+            ];
+            match fields.iter_mut().find(|(name, _)| *name == field) {
+                Some(entry) => entry.1 = value,
+                None => fields.push((field, value)),
+            }
+            let body: Vec<String> = fields.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
+            format!("[{{{}}}]", body.join(","))
+        };
+        for (field, value, message) in [
+            (
+                "start_time",
+                "-Infinity",
+                "notes[0].start_time must be >= 0",
+            ),
+            ("duration", "-Infinity", "notes[0].duration must be > 0"),
+            ("pitch", "NaN", "notes[].pitch must be an integer"),
+            (
+                "velocity",
+                "Infinity",
+                "notes[].velocity must be an integer",
+            ),
+            (
+                "probability",
+                "Infinity",
+                "notes[0].probability must be between 0 and 1",
+            ),
+            // Python passes these bounds and sends the value to Live; see the shortcut.
+            ("start_time", "NaN", "notes[0].start_time must be finite"),
+            ("duration", "Infinity", "notes[0].duration must be finite"),
+        ] {
+            assert_eq!(
+                error_message(parse_notes_json(&note(field, value))),
+                message,
+                "{field}"
+            );
+        }
+        for (raw, message) in [
+            ("[1,", "notes_json must be valid JSON: Expecting value"),
+            (
+                r#"[{"note_id":NaN,"velocity":90}]"#,
+                "notes[0].note_id must be an integer",
+            ),
+            (
+                r#"[{"note_id":1,"start_time":-Infinity}]"#,
+                "notes[0].start_time must be >= 0",
+            ),
+        ] {
+            assert_eq!(
+                error_message(parse_partial_notes_json(raw)),
+                message,
+                "{raw}"
+            );
+        }
+        match parse_partial_notes_json("[1,") {
+            Err(Stop::Error(error)) => assert_eq!(
+                error.hint.as_deref(),
+                Some(r#"Pass a JSON array like '[{"note_id":3,"velocity":90}]'."#)
+            ),
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+        assert_eq!(
+            error_message(parse_notes_json("")),
+            "notes_json must be valid JSON: Expecting value"
+        );
+        for (raw, message) in [
+            (
+                r#"[{"time":NaN,"value":0}]"#,
+                "points[0] time must be finite",
+            ),
+            (
+                r#"[{"time":0,"value":-Infinity}]"#,
+                "points[0] value must be finite",
+            ),
+        ] {
+            assert_eq!(
+                error_message(parse_envelope_points_json(raw, false)),
+                message
+            );
         }
     }
 

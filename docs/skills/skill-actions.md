@@ -108,7 +108,7 @@ Stable action names and CLI mappings for automation wrappers.
 | `lint_live_set` | `ableton-cli --output json set lint --path <set.als>` | Check a Live Set file offline for ID integrity errors and missing samples. |
 | `diff_live_set` | `ableton-cli --output json set diff --from <a.als> --to <b.als>` | Compute semantic added/removed/changed deltas between two Live Set files. |
 | `write_live_set_automation` | `ableton-cli --output json set automation write --path <set.als> --out <new.als> --track-index <track> --target <target> --points-json '<json>'` | Write one arrangement automation lane into a new Live Set file. |
-| `execute_batch` | `ableton-cli --output json batch run (--steps-file <path> | --steps-json '<json>' | --steps-stdin) [--continue-on-error]` | Execute multiple remote commands atomically from JSON input. |
+| `execute_batch` | `ableton-cli --output json batch run (--steps-file <path> | --steps-json '<json>' | --steps-stdin) [--continue-on-error]` | Execute multiple remote commands in order from JSON input; completed steps are not rolled back. |
 
 ## CLI-only commands (not stable actions)
 

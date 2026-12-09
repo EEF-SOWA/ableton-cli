@@ -6,6 +6,8 @@ use flate2::read::MultiGzDecoder;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
+use crate::errors::{AppError, Stop};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XmlNode {
     pub tag: String,
@@ -256,6 +258,35 @@ fn escape_attr(text: &str, buf: &mut String) {
     }
 }
 
+/// XML 1.0 `Char`; the writer escapes markup only, so anything else makes a file expat rejects.
+fn is_xml_char(ch: char) -> bool {
+    matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
+/// expat's verdict on a character, raw or referenced, that XML 1.0 does not allow.
+fn require_xml_chars(text: &str) -> Result<(), String> {
+    if text.chars().all(is_xml_char) {
+        Ok(())
+    } else {
+        Err("not well-formed (invalid token)".to_string())
+    }
+}
+
+/// Refuses a value the saved `.als` could not hold. Python writes it and only fails on reload.
+pub fn require_xml_text(field: &str, value: &str) -> Result<(), Stop> {
+    match value.chars().find(|ch| !is_xml_char(*ch)) {
+        Some(ch) => Err(AppError::invalid_argument(
+            format!(
+                "{field} contains a character XML cannot store: U+{:04X}",
+                u32::from(ch)
+            ),
+            "Remove control characters and other non-XML characters from the value.",
+        )
+        .into()),
+        None => Ok(()),
+    }
+}
+
 pub fn decompress_gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut decoder = MultiGzDecoder::new(bytes);
     let mut out = Vec::new();
@@ -293,6 +324,7 @@ pub fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
             }
             Ok(Event::Text(e)) => {
                 let text = e.unescape().map_err(|err| err.to_string())?;
+                require_xml_chars(&text)?;
                 if let Some(top) = stack.last_mut() {
                     append_text(top, &text);
                 } else if !text.trim().is_empty() {
@@ -301,6 +333,7 @@ pub fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
             }
             Ok(Event::CData(e)) => {
                 let text = std::str::from_utf8(e.as_ref()).map_err(|err| err.to_string())?;
+                require_xml_chars(text)?;
                 if let Some(top) = stack.last_mut() {
                     append_text(top, text);
                 } else {
@@ -336,6 +369,7 @@ fn build_node(
             .decode_and_unescape_value(reader.decoder())
             .map_err(|err| err.to_string())?
             .into_owned();
+        require_xml_chars(&val)?;
         attrs.push((key, val));
     }
     Ok(XmlNode::with_attrs(tag, attrs))
@@ -394,6 +428,37 @@ mod tests {
     }
 
     #[test]
+    fn xml_text_refuses_characters_outside_xml_1_0() {
+        for value in ["A\u{1}B", "\u{FFFE}", "\u{FFFF}", "\u{0}"] {
+            match require_xml_text("locators[0].name", value) {
+                Err(Stop::Error(error)) => {
+                    assert_eq!(error.code, "INVALID_ARGUMENT");
+                    assert!(
+                        error.message.starts_with("locators[0].name contains"),
+                        "{value:?}"
+                    );
+                }
+                _ => panic!("expected INVALID_ARGUMENT for {value:?}"),
+            }
+        }
+        match require_xml_text("name", "A\u{1}B") {
+            Err(Stop::Error(error)) => assert_eq!(
+                error.message,
+                "name contains a character XML cannot store: U+0001"
+            ),
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+        for value in [
+            "tab\there",
+            "a\nb\r",
+            "\u{D7FF}\u{E000}\u{FFFD}\u{10000}\u{10FFFF}",
+            "",
+        ] {
+            assert!(require_xml_text("name", value).is_ok(), "{value:?}");
+        }
+    }
+
+    #[test]
     fn gzip_round_trip_and_invalid_inputs() {
         use flate2::Compression;
         use flate2::write::GzEncoder;
@@ -406,5 +471,18 @@ mod tests {
         assert_eq!(out, b"<Ableton><LiveSet /></Ableton>");
         assert!(decompress_gzip(b"not gzip").is_err());
         assert!(parse_xml(b"<Ableton><LiveSet>").is_err());
+        for bad in [
+            "<A V=\"a\u{1}b\" />",
+            "<A V=\"&#1;\" />",
+            "<A>a\u{1}b</A>",
+            "<A><![CDATA[\u{1}]]></A>",
+        ] {
+            assert_eq!(
+                parse_xml(bad.as_bytes()).err().as_deref(),
+                Some("not well-formed (invalid token)"),
+                "{bad:?}"
+            );
+        }
+        assert!(parse_xml("<A V=\"a&#9;b\">x&#10;y</A>".as_bytes()).is_ok());
     }
 }

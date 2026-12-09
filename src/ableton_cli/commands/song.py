@@ -6,7 +6,6 @@ from typing import Annotated
 
 import typer
 
-from ..errors import AppError
 from ..music_theory import root_pitch_class
 from ..runtime import execute_command, get_client
 from ..song_build import SongBuildError, compile_song_build_plan, load_song_spec
@@ -291,13 +290,16 @@ def song_build(
                 occupied[int(track["index"])] = clip_indices
 
         def _read_clip_state(track: int, clip: int) -> dict[str, object] | None:
-            # Only called for occupied slots; a read failure means the slot holds a non-MIDI clip.
-            try:
-                props = client.clip_props_get(track, clip)
-                payload = client.get_clip_notes(track, clip, None, None, None)
-            except AppError:
+            # Only called for occupied slots; read errors propagate so a timeout is not "non-MIDI".
+            props = client.clip_props_get(track, clip)
+            if props.get("is_midi_clip") is False:
                 return None
-            return {"length": props["length"], "notes": list(payload["notes"])}
+            payload = client.get_clip_notes(track, clip, None, None, None)
+            return {
+                "length": props["length"],
+                "loop_start": props.get("loop_start"),
+                "notes": list(payload["notes"]),
+            }
 
         # tracks_list rows carry no devices; without them every apply reloads the instrument.
         tracks_payload = {

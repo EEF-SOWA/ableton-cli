@@ -439,6 +439,53 @@ fn bypass_main_devices<C: CaptureClient>(
     Ok(())
 }
 
+/// Details key that marks a cleanup failure reported after Ctrl-C.
+const INTERRUPTED_CLEANUP: &str = "interrupted_cleanup";
+
+/// Picks the error once a body and its cleanup have run. After Ctrl-C the body's error
+/// only means "interrupted", so a cleanup failure wins: it names what is left in Live.
+fn finish_cleanup<T>(
+    body_res: Result<T, Stop>,
+    cleanup_err: Option<Stop>,
+    interrupted: bool,
+    left_behind: &str,
+) -> Result<T, Stop> {
+    match (body_res, cleanup_err) {
+        (Ok(val), None) => Ok(val),
+        (body_res, Some(Stop::Error(mut err))) if interrupted => {
+            // Keep what an inner cleanup already reported as left behind.
+            let left = match body_res {
+                Err(Stop::Error(prev)) => match prev
+                    .details
+                    .as_ref()
+                    .and_then(|d| d.get(INTERRUPTED_CLEANUP))
+                    .and_then(Value::as_str)
+                {
+                    Some(prev_left) => format!("{prev_left}; {left_behind}"),
+                    None => left_behind.to_string(),
+                },
+                _ => left_behind.to_string(),
+            };
+            let hint = format!("Capture was interrupted and cleanup failed: {left}.");
+            err.hint = Some(match err.hint.take().filter(|h| !h.is_empty()) {
+                Some(original) => format!("{hint} {original}"),
+                None => hint,
+            });
+            err.details
+                .get_or_insert_with(Default::default)
+                .insert(INTERRUPTED_CLEANUP.to_string(), json!(left));
+            Err(Stop::Error(err))
+        }
+        (Ok(_), Some(err)) | (Err(err), _) => Err(err),
+    }
+}
+
+/// True when the result is a cleanup failure that must be shown even after Ctrl-C.
+pub fn is_interrupted_cleanup_error<T>(res: &Result<T, Stop>) -> bool {
+    matches!(res, Err(Stop::Error(err))
+        if err.details.as_ref().is_some_and(|d| d.contains_key(INTERRUPTED_CLEANUP)))
+}
+
 fn with_main_devices_bypassed<C: CaptureClient, T>(
     client: &mut C,
     enabled: bool,
@@ -468,10 +515,14 @@ fn with_main_devices_bypassed<C: CaptureClient, T>(
         }
     }
 
-    match (body_res, cleanup_err) {
-        (Ok(val), None) => Ok((val, bypassed)),
-        (Ok(_), Some(err)) | (Err(err), _) => Err(err),
-    }
+    let left_behind = format!("main track devices {bypassed:?} may still be turned off");
+    finish_cleanup(
+        body_res,
+        cleanup_err,
+        interrupt::interrupted(),
+        &left_behind,
+    )
+    .map(|val| (val, bypassed))
 }
 
 fn capture_into_temporary_track(
@@ -510,10 +561,13 @@ fn capture_into_temporary_track(
     })();
 
     let delete_res = client.call("tracks_delete", json!({"track": temporary}));
-    match (body_res, delete_res) {
-        (Ok(path), Ok(_)) => Ok(path),
-        (Ok(_), Err(err)) | (Err(err), _) => Err(err),
-    }
+    let left_behind = format!("temporary track {temporary} may remain in the Live set");
+    finish_cleanup(
+        body_res,
+        delete_res.err(),
+        interrupt::interrupted(),
+        &left_behind,
+    )
 }
 
 fn capture_soloed(
@@ -534,10 +588,13 @@ fn capture_soloed(
         "track_solo_set",
         json!({"track_ref": track_ref, "value": false}),
     );
-    match (body_res, unsolo_res) {
-        (Ok(path), Ok(_)) => Ok(path),
-        (Ok(_), Err(err)) | (Err(err), _) => Err(err),
-    }
+    let left_behind = format!("track {track} may still be soloed");
+    finish_cleanup(
+        body_res,
+        unsolo_res.err(),
+        interrupt::interrupted(),
+        &left_behind,
+    )
 }
 
 fn validate_capture_tracks(
@@ -840,10 +897,13 @@ pub fn capture_direct_with(
     );
     let delete_res = client.call("tracks_delete", json!({"track": temporary}));
 
-    let recording = match (body_res, disarm_res, delete_res) {
-        (Ok(rec), Ok(_), Ok(_)) => rec,
-        (Ok(_), Err(err), _) | (Ok(_), Ok(_), Err(err)) | (Err(err), _, _) => return Err(err),
-    };
+    let left_behind = format!("temporary track {temporary} may remain in the Live set");
+    let recording = finish_cleanup(
+        body_res,
+        disarm_res.err().or(delete_res.err()),
+        interrupt::interrupted(),
+        &left_behind,
+    )?;
 
     let bar_index = (recording.recorded_start_beat / recording.beats_per_bar).round_ties_even();
     let start_beat = bar_index * recording.beats_per_bar;
@@ -1007,6 +1067,61 @@ mod tests {
             };
             Ok(output::object(out))
         }
+    }
+
+    fn timeout_err() -> Stop {
+        AppError::timeout("cleanup timed out", "Check Live.").into()
+    }
+
+    fn app_err<T>(res: &Result<T, Stop>) -> &AppError {
+        match res {
+            Err(Stop::Error(err)) => err,
+            _ => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn cleanup_failure_is_reported_after_an_interrupt() {
+        // No interrupt: the body's error wins, and a cleanup error after success is reported.
+        let res = finish_cleanup::<()>(Err(internal_error()), Some(timeout_err()), false, "x");
+        assert_eq!(app_err(&res).code, "INTERNAL_ERROR");
+        let res = finish_cleanup(Ok(()), Some(timeout_err()), false, "x");
+        assert_eq!(app_err(&res).code, "TIMEOUT");
+        assert!(!is_interrupted_cleanup_error(&res));
+
+        // Interrupted without a cleanup failure: stays a silent interrupt.
+        let res = finish_cleanup::<()>(Err(internal_error()), None, true, "x");
+        assert!(!is_interrupted_cleanup_error(&res));
+
+        // Interrupted with a cleanup failure: the cleanup error names what is left behind.
+        let inner = finish_cleanup::<()>(
+            Err(internal_error()),
+            Some(timeout_err()),
+            true,
+            "temporary track 2 may remain in the Live set",
+        );
+        assert!(is_interrupted_cleanup_error(&inner));
+        let err = app_err(&inner);
+        assert_eq!(err.code, "TIMEOUT");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some(
+                "Capture was interrupted and cleanup failed: temporary track 2 may remain in the Live set. Check Live."
+            )
+        );
+
+        // An outer cleanup failure keeps the inner one's report.
+        let outer = finish_cleanup(
+            inner,
+            Some(timeout_err()),
+            true,
+            "track 0 may still be soloed",
+        );
+        let details = app_err(&outer).details.as_ref().unwrap();
+        assert_eq!(
+            details[INTERRUPTED_CLEANUP],
+            "temporary track 2 may remain in the Live set; track 0 may still be soloed"
+        );
     }
 
     #[test]

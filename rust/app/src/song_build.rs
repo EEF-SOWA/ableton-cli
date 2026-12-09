@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
@@ -73,12 +72,15 @@ fn note_f64(note: &Value, field: &str, default: f64) -> f64 {
     note.get(field).and_then(Value::as_f64).unwrap_or(default)
 }
 
+// Python's int() truncates floats, so `velocity = 90.0` compares as 90.
 fn note_i64(note: &Value, field: &str, default: i64) -> i64 {
-    note.get(field).and_then(Value::as_i64).unwrap_or(default)
+    note.get(field)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .unwrap_or(default)
 }
 
 fn note_bool(note: &Value, field: &str, default: bool) -> bool {
-    note.get(field).and_then(Value::as_bool).unwrap_or(default)
+    note.get(field).map(py_truthy).unwrap_or(default)
 }
 
 fn notes_match(compiled: &[Value], existing: &[Value]) -> bool {
@@ -133,7 +135,13 @@ fn validate_notes_within_length(
     notes: &[Value],
     length: f64,
 ) -> Result<(), Stop> {
-    for note in notes {
+    for (index, note) in notes.iter().enumerate() {
+        if note.get("start_time").is_none() {
+            return Err(song_build_err(format!(
+                "clip {} notes[{index}] missing start_time",
+                pystr::repr_str(target_key)
+            )));
+        }
         let start = note_f64(note, "start_time", 0.0);
         if start < 0.0 || start >= length {
             return Err(song_build_err(format!(
@@ -441,10 +449,13 @@ fn plan_tracks(
 ) -> Result<HashMap<String, i64>, Stop> {
     let mut by_name: HashMap<String, &Map<String, Value>> = HashMap::new();
     let mut track_indices: HashMap<String, i64> = HashMap::new();
+    let mut duplicates: Vec<String> = Vec::new();
     for tr in existing_tracks {
         let name = py_str(tr.get("name").ok_or(Stop::Fallback)?);
         let index = as_i64_or_fallback(tr.get("index").ok_or(Stop::Fallback)?)?;
-        by_name.insert(name.clone(), tr);
+        if by_name.insert(name.clone(), tr).is_some() {
+            duplicates.push(name.clone());
+        }
         track_indices.insert(name, index);
     }
 
@@ -452,6 +463,12 @@ fn plan_tracks(
     for entry in spec_tracks {
         let raw_name = entry.get("name").map(py_str).unwrap_or_default();
         let name = pystr::strip(&raw_name);
+        if duplicates.iter().any(|dup| dup == name) {
+            return Err(song_build_err(format!(
+                "track {} matches more than one existing track; rename the duplicates",
+                pystr::repr_str(name)
+            )));
+        }
         if name.is_empty() {
             return Err(song_build_err(
                 "each track entry must have a non-empty name",
@@ -595,7 +612,10 @@ fn plan_clips(
             None => 4.0,
             Some(v) => as_f64_or_fallback(v)?,
         };
-        let notes = compile_clip_notes(clip_spec)?;
+        let has_notes = NOTE_SOURCES
+            .iter()
+            .any(|source| clip_spec.contains_key(*source));
+        let notes = compile_clip_notes(target_key, clip_spec)?;
         validate_notes_within_length(target_key, &notes, length)?;
         let note_count = notes.len();
 
@@ -621,12 +641,23 @@ fn plan_clips(
                 .get("length")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
+            let existing_loop_start = existing
+                .get("loop_start")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             let existing_notes = existing
                 .get("notes")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            if (existing_length - length).abs() > NOTE_TOLERANCE {
+            let resize = (existing_length - length).abs() > NOTE_TOLERANCE;
+            // Live plays only the loop, so notes written from beat 0 need the loop to start there.
+            let loop_moved = has_notes && existing_loop_start.abs() > NOTE_TOLERANCE;
+            let rewrite = has_notes && (resize || !notes_match(&notes, &existing_notes));
+            if !(resize || loop_moved || rewrite) {
+                continue;
+            }
+            if resize || loop_moved {
                 steps.push(json!({
                     "name": "clip_loop_set",
                     "args": {
@@ -638,28 +669,14 @@ fn plan_clips(
                     },
                     "label": format!("resize clip {target_key}"),
                 }));
-                if !notes.is_empty() {
-                    steps.push(json!({
-                        "name": "replace_clip_notes",
-                        "args": { "track": t_idx, "clip": s_idx, "notes": notes },
-                        "label": format!("repopulate clip {target_key}"),
-                    }));
-                }
-                changes.push(json!({
-                    "kind": "clip",
-                    "target": target_key,
-                    "note_count": note_count,
+            }
+            if rewrite {
+                steps.push(json!({
+                    "name": "replace_clip_notes",
+                    "args": { "track": t_idx, "clip": s_idx, "notes": notes },
+                    "label": format!("repopulate clip {target_key}"),
                 }));
-                continue;
             }
-            if notes_match(&notes, &existing_notes) {
-                continue;
-            }
-            steps.push(json!({
-                "name": "replace_clip_notes",
-                "args": { "track": t_idx, "clip": s_idx, "notes": notes },
-                "label": format!("repopulate clip {target_key}"),
-            }));
             changes.push(json!({
                 "kind": "clip",
                 "target": target_key,
@@ -689,7 +706,22 @@ fn plan_clips(
     Ok(())
 }
 
-fn compile_clip_notes(clip_spec: &Map<String, Value>) -> Result<Vec<Value>, Stop> {
+const NOTE_SOURCES: [&str; 3] = ["notes", "pattern", "progression"];
+
+/// 32-bit FNV-1a of the clip key, matching `_clip_seed` in Python, so chance
+/// patterns compile the same on every run.
+fn clip_seed(target_key: &str) -> i64 {
+    let mut value: u32 = 0x811C_9DC5;
+    for byte in target_key.bytes() {
+        value = (value ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    }
+    i64::from(value)
+}
+
+fn compile_clip_notes(
+    target_key: &str,
+    clip_spec: &Map<String, Value>,
+) -> Result<Vec<Value>, Stop> {
     if let Some(raw_notes) = clip_spec.get("notes") {
         let Some(items) = raw_notes.as_array() else {
             return Err(Stop::Fallback);
@@ -716,8 +748,15 @@ fn compile_clip_notes(clip_spec: &Map<String, Value>) -> Result<Vec<Value>, Stop
         };
         let node = parse_pattern(&pattern_text)
             .map_err(|err| song_build_err(format!("invalid clip pattern: {}", err.message)))?;
-        let notes = compile_pattern(&node, length, default_velocity, gate, cycles, None)
-            .map_err(|err| song_build_err(format!("invalid clip pattern: {err}")))?;
+        let notes = compile_pattern(
+            &node,
+            length,
+            default_velocity,
+            gate,
+            cycles,
+            clip_seed(target_key),
+        )
+        .map_err(|err| song_build_err(format!("invalid clip pattern: {err}")))?;
         return Ok(notes.into_iter().map(Value::Object).collect());
     }
     if let Some(prog_val) = clip_spec.get("progression") {
@@ -1174,7 +1213,7 @@ fn compile_pattern(
     default_velocity: i64,
     gate: f64,
     cycles: i64,
-    rng_seed: Option<i64>,
+    rng_seed: i64,
 ) -> Result<Vec<Map<String, Value>>, String> {
     if pattern_length <= 0.0 {
         return Err("pattern_length must be > 0".to_string());
@@ -1185,13 +1224,7 @@ fn compile_pattern(
     if cycles < 1 {
         return Err("cycles must be >= 1".to_string());
     }
-    let seed = rng_seed.unwrap_or_else(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as i64)
-            .unwrap_or(0)
-    });
-    let mut rng = PyRandom::seed_i64(seed);
+    let mut rng = PyRandom::seed_i64(rng_seed);
     let cycle_length = pattern_length / (cycles as f64);
     let mut events = Vec::new();
     for cycle_index in 0..(cycles as usize) {
@@ -1654,7 +1687,7 @@ mod tests {
     #[test]
     fn pattern_and_progression_clip_compilers_match_python() {
         let node = parse_pattern("[c3,e3 g3]*2 <36 38>(3,8)").unwrap();
-        let notes = compile_pattern(&node, 4.0, 100, 0.5, 2, Some(1)).unwrap();
+        let notes = compile_pattern(&node, 4.0, 100, 0.5, 2, 1).unwrap();
         assert!(!notes.is_empty());
 
         let spec = output::object(json!({
@@ -1705,5 +1738,208 @@ mod tests {
             err,
             Stop::Error(e) if e.code == "INVALID_ARGUMENT" && e.message == "clip target must be Track/Scene, got 'Drums'"
         ));
+    }
+
+    fn occupied_plan(clip_spec: Value, existing: Value) -> Result<Map<String, Value>, Stop> {
+        let spec = output::object(json!({
+            "tracks": [{"name": "Bass", "type": "midi"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": clip_spec},
+        }));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass", "kind": "midi", "devices": []}]
+        }));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+        let mut occupied: HashMap<i64, Vec<i64>> = HashMap::new();
+        occupied.insert(0, vec![0]);
+        let mut reader = |_track: i64, _clip: i64| Ok(Some(output::object(existing.clone())));
+        let mut session = SessionState {
+            scale: None,
+            occupied: Some(&occupied),
+            clip_notes: Some(&mut reader),
+        };
+        compile_song_build_plan(&spec, &Map::new(), &tracks, &scenes, &mut session)
+    }
+
+    fn step_names(plan: &Map<String, Value>) -> Vec<&str> {
+        plan["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["name"].as_str().unwrap())
+            .collect()
+    }
+
+    fn note(pitch: i64, start: f64) -> Value {
+        json!({"pitch": pitch, "start_time": start, "duration": 1.0, "velocity": 100, "mute": false})
+    }
+
+    #[test]
+    fn compile_plan_keeps_notes_when_the_spec_clip_defines_none() {
+        let existing = json!({"length": 4.0, "notes": [note(36, 0.0)]});
+        let plan = occupied_plan(json!({"length": 4.0}), existing.clone())
+            .ok()
+            .unwrap();
+        assert_eq!(plan["in_sync"], json!(true));
+        let resized = occupied_plan(json!({"length": 8.0}), existing)
+            .ok()
+            .unwrap();
+        assert_eq!(step_names(&resized), vec!["clip_loop_set"]);
+    }
+
+    #[test]
+    fn compile_plan_clears_notes_for_an_explicit_empty_list() {
+        let existing = json!({"length": 4.0, "notes": [note(36, 0.0)]});
+        let plan = occupied_plan(json!({"length": 4.0, "notes": []}), existing)
+            .ok()
+            .unwrap();
+        assert_eq!(step_names(&plan), vec!["replace_clip_notes"]);
+        assert_eq!(plan["steps"][0]["args"]["notes"], json!([]));
+    }
+
+    #[test]
+    fn compile_plan_resets_a_loop_that_does_not_start_at_zero() {
+        let existing = json!({"length": 4.0, "loop_start": 4.0, "notes": [note(36, 0.0)]});
+        let plan = occupied_plan(json!({"length": 4.0, "notes": [note(36, 0.0)]}), existing)
+            .ok()
+            .unwrap();
+        assert_eq!(plan["in_sync"], json!(false));
+        assert_eq!(step_names(&plan), vec!["clip_loop_set"]);
+        assert_eq!(plan["steps"][0]["args"]["start"], json!(0.0));
+        assert_eq!(plan["steps"][0]["args"]["end"], json!(4.0));
+    }
+
+    #[test]
+    fn compile_plan_matches_integral_float_note_fields() {
+        let float_note =
+            json!({"pitch": 36.0, "start_time": 0.0, "duration": 1.0, "velocity": 90.0, "mute": 0});
+        let existing = json!({"length": 4.0, "notes": [
+            {"pitch": 36, "start_time": 0.0, "duration": 1.0, "velocity": 90, "mute": false}
+        ]});
+        let plan = occupied_plan(json!({"length": 4.0, "notes": [float_note]}), existing)
+            .ok()
+            .unwrap();
+        assert_eq!(plan["in_sync"], json!(true));
+    }
+
+    #[test]
+    fn compile_plan_propagates_a_clip_read_error() {
+        let spec = output::object(json!({
+            "clips": {"Bass/Intro": {"length": 4.0, "notes": [note(36, 0.0)]}},
+        }));
+        let tracks = output::object(json!({"tracks": [{"index": 0, "name": "Bass"}]}));
+        let scenes = output::object(json!({"scenes": [{"index": 0, "name": "Intro"}]}));
+        let mut occupied: HashMap<i64, Vec<i64>> = HashMap::new();
+        occupied.insert(0, vec![0]);
+        let mut reader = |_track: i64, _clip: i64| -> Result<Option<Map<String, Value>>, Stop> {
+            Err(AppError::invalid_argument("timed out", "retry").into())
+        };
+        let mut session = SessionState {
+            scale: None,
+            occupied: Some(&occupied),
+            clip_notes: Some(&mut reader),
+        };
+        let err = compile_song_build_plan(&spec, &Map::new(), &tracks, &scenes, &mut session)
+            .err()
+            .unwrap();
+        assert!(matches!(err, Stop::Error(e) if e.message == "timed out"));
+    }
+
+    #[test]
+    fn compile_plan_rejects_a_duplicate_existing_track_name() {
+        let spec = output::object(json!({"tracks": [{"name": "Bass"}]}));
+        let tracks = output::object(json!({
+            "tracks": [{"index": 0, "name": "Bass"}, {"index": 1, "name": "Bass"}]
+        }));
+        let err = compile_song_build_plan(
+            &spec,
+            &Map::new(),
+            &tracks,
+            &Map::new(),
+            &mut SessionState::default(),
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(
+            err,
+            Stop::Error(e) if e.code == "INVALID_ARGUMENT"
+                && e.message == "track 'Bass' matches more than one existing track; rename the duplicates"
+        ));
+    }
+
+    #[test]
+    fn compile_plan_rejects_a_note_without_start_time() {
+        let spec = output::object(json!({
+            "tracks": [{"name": "Bass"}],
+            "scenes": ["Intro"],
+            "clips": {"Bass/Intro": {"notes": [{"pitch": 36, "duration": 1.0}]}},
+        }));
+        let err = compile_song_build_plan(
+            &spec,
+            &Map::new(),
+            &Map::new(),
+            &Map::new(),
+            &mut SessionState::default(),
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(
+            err,
+            Stop::Error(e) if e.code == "INVALID_ARGUMENT"
+                && e.message == "clip 'Bass/Intro' notes[0] missing start_time"
+        ));
+    }
+
+    #[test]
+    fn compile_plan_seeds_chance_patterns_from_the_clip_key_like_python() {
+        // Same literals as tests/test_song_build.py::test_compile_song_build_plan_seeds_chance_patterns_from_the_clip_key.
+        let pattern = vec!["c3?"; 16].join(" ");
+        for (track, scene, starts) in [
+            (
+                "Bass",
+                "Intro",
+                vec![0.25, 0.5, 0.75, 1.5, 1.75, 2.25, 3.75],
+            ),
+            ("Bäss", "Ïntro", vec![0.25, 1.25, 1.5, 2.0, 2.5, 2.75, 3.5]),
+        ] {
+            let spec = output::object(json!({
+                "tracks": [{"name": track}],
+                "scenes": [scene],
+                "clips": {format!("{track}/{scene}"): {"length": 4.0, "pattern": pattern}},
+            }));
+            let plan = compile_song_build_plan(
+                &spec,
+                &Map::new(),
+                &Map::new(),
+                &Map::new(),
+                &mut SessionState::default(),
+            )
+            .ok()
+            .unwrap();
+            let steps = plan["steps"].as_array().unwrap();
+            let got: Vec<f64> = steps[steps.len() - 1]["args"]["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| n["start_time"].as_f64().unwrap())
+                .collect();
+            assert_eq!(got, starts);
+        }
+    }
+
+    #[test]
+    fn toml_spec_keeps_clip_order() {
+        let dir = std::env::temp_dir().join(format!("song-build-toml-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.toml");
+        fs::write(
+            &path,
+            "[clips.\"Zed/Intro\"]\nlength = 4.0\n[clips.\"Alpha/Intro\"]\nlength = 4.0\n",
+        )
+        .unwrap();
+        let spec = load_song_spec(path.to_str().unwrap()).ok().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let keys: Vec<&String> = spec["clips"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, vec!["Zed/Intro", "Alpha/Intro"]);
     }
 }

@@ -5,8 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
+use toml::de::{DeTable, DeValue};
 
-use crate::errors::{AppError, Stop};
+use crate::errors::{AppError, ExitCode, Stop};
 use crate::liveset::model::py_float_repr;
 use crate::output;
 use crate::pystr::{self, IntParse};
@@ -22,10 +23,10 @@ pub enum Scalar {
     Bool(bool),
     Str(String),
     Float(f64),
-    /// An integer past i64, which Python's int still holds.
-    BigInt(i128),
-    /// An array, table or date, by its Python type name.
-    Other(&'static str),
+    /// The decimal text of an integer past i64, which Python's int still holds.
+    BigInt(String),
+    /// An array, table or date: its Python type name and `str()`.
+    Other(&'static str, String),
 }
 
 impl Scalar {
@@ -37,8 +38,7 @@ impl Scalar {
             Self::Bool(false) => "False".to_string(),
             Self::Str(value) => value.clone(),
             Self::Float(value) => py_float_repr(*value),
-            Self::BigInt(value) => value.to_string(),
-            Self::Other(type_name) => type_name.to_string(),
+            Self::BigInt(text) | Self::Other(_, text) => text.clone(),
         }
     }
 
@@ -50,8 +50,8 @@ impl Scalar {
             // INFALLIBLE: a string always serializes to JSON.
             Self::Str(value) => serde_json::to_string(value).unwrap(),
             Self::Float(value) => py_float_repr(*value),
-            Self::BigInt(value) => value.to_string(),
-            Self::Other(type_name) => {
+            Self::BigInt(text) => text.clone(),
+            Self::Other(type_name, _) => {
                 return Err(AppError::config_invalid(
                     format!("Unsupported value type for config serialization: {type_name}"),
                     "Use scalar TOML values for config entries.",
@@ -62,73 +62,174 @@ impl Scalar {
     }
 }
 
-/// A config file value read with Python's types: big integers, floats and the type of the rest.
-struct FileValue(Scalar);
-
-impl<'de> serde::Deserialize<'de> for FileValue {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(FileValueVisitor)
+/// Decimal text of the unsigned `digits` in `radix`, for integers past i64.
+fn big_decimal(digits: &str, radix: u32) -> String {
+    const BASE: u64 = 1_000_000_000;
+    // Little-endian limbs in base 1e9.
+    let mut limbs: Vec<u64> = vec![0];
+    for digit in digits.chars().filter_map(|ch| ch.to_digit(radix)) {
+        let mut carry = u64::from(digit);
+        for limb in &mut limbs {
+            let value = *limb * u64::from(radix) + carry;
+            *limb = value % BASE;
+            carry = value / BASE;
+        }
+        while carry > 0 {
+            limbs.push(carry % BASE);
+            carry /= BASE;
+        }
     }
+    let mut text = limbs[limbs.len() - 1].to_string();
+    for limb in limbs.iter().rev().skip(1) {
+        text.push_str(&format!("{limb:09}"));
+    }
+    text
 }
 
-struct FileValueVisitor;
+/// `int()` of a finite float at or past 2**63 in magnitude: its exact integer value.
+fn big_float_decimal(value: f64) -> String {
+    let bits = value.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as usize - 1075;
+    let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
+    let digits = format!("{mantissa:b}{}", "0".repeat(exponent));
+    let sign = if value < 0.0 { "-" } else { "" };
+    format!("{sign}{}", big_decimal(&digits, 2))
+}
 
-impl<'de> serde::de::Visitor<'de> for FileValueVisitor {
-    type Value = FileValue;
-
-    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-        formatter.write_str("a TOML value")
-    }
-
-    fn visit_bool<E>(self, value: bool) -> Result<FileValue, E> {
-        Ok(FileValue(Scalar::Bool(value)))
-    }
-
-    fn visit_i64<E>(self, value: i64) -> Result<FileValue, E> {
-        Ok(FileValue(Scalar::Int(value)))
-    }
-
-    fn visit_u64<E>(self, value: u64) -> Result<FileValue, E> {
-        Ok(FileValue(match i64::try_from(value) {
+/// A tomllib value: `None` for what tomllib rejects but the toml crate's TOML 1.1 accepts.
+fn file_scalar(value: &DeValue) -> Option<Scalar> {
+    Some(match value {
+        DeValue::String(text) => Scalar::Str(text.to_string()),
+        DeValue::Integer(int) => match i64::from_str_radix(int.as_str(), int.radix()) {
             Ok(value) => Scalar::Int(value),
-            Err(_) => Scalar::BigInt(i128::from(value)),
-        }))
-    }
-
-    fn visit_i128<E>(self, value: i128) -> Result<FileValue, E> {
-        Ok(FileValue(Scalar::BigInt(value)))
-    }
-
-    fn visit_f64<E>(self, value: f64) -> Result<FileValue, E> {
-        Ok(FileValue(Scalar::Float(value)))
-    }
-
-    fn visit_str<E>(self, value: &str) -> Result<FileValue, E> {
-        Ok(FileValue(Scalar::Str(value.to_string())))
-    }
-
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<FileValue, A::Error> {
-        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-        Ok(FileValue(Scalar::Other("list")))
-    }
-
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<FileValue, A::Error> {
-        // The toml crate hands a date over as a one-entry map under this key.
-        let mut type_name = "dict";
-        while let Some(key) = map.next_key::<String>()? {
-            if key == "$__toml_private_datetime" {
-                let text: String = map.next_value()?;
-                type_name = match (text.contains('-'), text.contains(':')) {
-                    (true, true) => "datetime",
-                    (true, false) => "date",
-                    _ => "time",
-                };
-            } else {
-                map.next_value::<serde::de::IgnoredAny>()?;
+            Err(_) => {
+                let text = int.as_str();
+                let digits = text.trim_start_matches(['+', '-']);
+                let sign = if text.starts_with('-') { "-" } else { "" };
+                Scalar::BigInt(format!("{sign}{}", big_decimal(digits, int.radix())))
             }
+        },
+        // `as_str` is `FromStr`-ready, and an overflow is infinity as in Python.
+        DeValue::Float(float) => Scalar::Float(float.as_str().parse().ok()?),
+        DeValue::Boolean(flag) => Scalar::Bool(*flag),
+        DeValue::Datetime(datetime) => {
+            let (type_name, text) = py_datetime(datetime, false)?;
+            Scalar::Other(type_name, text)
         }
-        Ok(FileValue(Scalar::Other(type_name)))
-    }
+        DeValue::Array(_) => Scalar::Other("list", py_repr(value)?),
+        DeValue::Table(_) => Scalar::Other("dict", py_repr(value)?),
+    })
+}
+
+/// `repr()` of a value nested in a list or dict.
+fn py_repr(value: &DeValue) -> Option<String> {
+    Some(match value {
+        DeValue::String(text) => pystr::repr_str(text),
+        DeValue::Datetime(datetime) => py_datetime(datetime, true)?.1,
+        DeValue::Array(items) => {
+            let items: Option<Vec<String>> =
+                items.iter().map(|item| py_repr(item.get_ref())).collect();
+            format!("[{}]", items?.join(", "))
+        }
+        DeValue::Table(table) => {
+            // A dict keeps document order.
+            let mut entries: Vec<_> = table.iter().collect();
+            entries.sort_by_key(|(key, _)| key.span().start);
+            let entries: Option<Vec<String>> = entries
+                .into_iter()
+                .map(|(key, item)| {
+                    Some(format!(
+                        "{}: {}",
+                        pystr::repr_str(key.get_ref()),
+                        py_repr(item.get_ref())?
+                    ))
+                })
+                .collect();
+            format!("{{{}}}", entries?.join(", "))
+        }
+        scalar => file_scalar(scalar)?.python_str(),
+    })
+}
+
+/// The type name and `str()` (or `repr()`) of a tomllib date, time or datetime.
+fn py_datetime(datetime: &toml::value::Datetime, repr: bool) -> Option<(&'static str, String)> {
+    let time = match &datetime.time {
+        // tomllib requires the seconds that TOML 1.1 makes optional.
+        Some(time) => Some((
+            time.hour,
+            time.minute,
+            time.second?,
+            time.nanosecond.unwrap_or(0) / 1000,
+        )),
+        None => None,
+    };
+    let date = datetime.date.map(|date| (date.year, date.month, date.day));
+    let offset_minutes = datetime.offset.map(|offset| match offset {
+        toml::value::Offset::Z => 0,
+        toml::value::Offset::Custom { minutes } => i64::from(minutes),
+    });
+    let time_str = |(hour, minute, second, micro): (u8, u8, u8, u32)| {
+        let mut text = format!("{hour:02}:{minute:02}:{second:02}");
+        if micro != 0 {
+            text.push_str(&format!(".{micro:06}"));
+        }
+        text
+    };
+    let time_args = |(hour, minute, second, micro): (u8, u8, u8, u32)| {
+        let mut text = format!("{hour}, {minute}");
+        if second != 0 || micro != 0 {
+            text.push_str(&format!(", {second}"));
+        }
+        if micro != 0 {
+            text.push_str(&format!(", {micro}"));
+        }
+        text
+    };
+    Some(match (date, time) {
+        (Some((year, month, day)), None) if repr => {
+            ("date", format!("datetime.date({year}, {month}, {day})"))
+        }
+        (Some((year, month, day)), None) => ("date", format!("{year:04}-{month:02}-{day:02}")),
+        (None, Some(time)) if repr => ("time", format!("datetime.time({})", time_args(time))),
+        (None, Some(time)) => ("time", time_str(time)),
+        (Some((year, month, day)), Some(time)) if repr => {
+            let tz = match offset_minutes {
+                None => String::new(),
+                Some(0) => ", tzinfo=datetime.timezone.utc".to_string(),
+                Some(minutes) => {
+                    let seconds = minutes * 60;
+                    let (days, seconds) = (seconds.div_euclid(86400), seconds.rem_euclid(86400));
+                    let delta = match (days, seconds) {
+                        (0, seconds) => format!("seconds={seconds}"),
+                        (days, 0) => format!("days={days}"),
+                        (days, seconds) => format!("days={days}, seconds={seconds}"),
+                    };
+                    format!(", tzinfo=datetime.timezone(datetime.timedelta({delta}))")
+                }
+            };
+            (
+                "datetime",
+                format!(
+                    "datetime.datetime({year}, {month}, {day}, {}{tz})",
+                    time_args(time)
+                ),
+            )
+        }
+        (Some((year, month, day)), Some(time)) => {
+            let tz = match offset_minutes {
+                None => String::new(),
+                Some(minutes) => {
+                    let sign = if minutes < 0 { '-' } else { '+' };
+                    format!("{sign}{:02}:{:02}", minutes.abs() / 60, minutes.abs() % 60)
+                }
+            };
+            (
+                "datetime",
+                format!("{year:04}-{month:02}-{day:02} {}{tz}", time_str(time)),
+            )
+        }
+        (None, None) => return None,
+    })
 }
 
 #[derive(Clone)]
@@ -219,37 +320,81 @@ fn parse_env() -> Result<Values, Stop> {
     Ok(values)
 }
 
-fn normalize_int(name: &str, value: &Scalar) -> Result<i64, Stop> {
+/// `int()` of a config value; `Big` holds the decimal text of a value past i64.
+enum PyInt {
+    Small(i64),
+    Big(String),
+}
+
+impl std::fmt::Display for PyInt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Small(value) => value.fmt(formatter),
+            Self::Big(text) => text.fmt(formatter),
+        }
+    }
+}
+
+fn normalize_int(name: &str, value: &Scalar) -> Result<PyInt, Stop> {
+    let invalid = || -> Stop {
+        AppError::config_invalid(
+            format!("Invalid integer for '{name}': {}", value.python_str()),
+            FIX_VALUE_HINT,
+        )
+        .into()
+    };
     match value {
-        Scalar::Int(value) => Ok(*value),
-        Scalar::Bool(value) => Ok(i64::from(*value)),
+        Scalar::Int(value) => Ok(PyInt::Small(*value)),
+        Scalar::Bool(value) => Ok(PyInt::Small(i64::from(*value))),
         Scalar::Str(text) => match pystr::parse_int(text) {
-            IntParse::Value(value) => Ok(value),
-            IntParse::Invalid => Err(AppError::config_invalid(
-                format!("Invalid integer for '{name}': {text}"),
-                FIX_VALUE_HINT,
-            )
-            .into()),
+            IntParse::Value(value) => Ok(PyInt::Small(value)),
+            IntParse::Invalid => Err(invalid()),
+            // An ASCII integer that parse_int accepted the form of, but that overflows i64.
+            IntParse::Unsupported if text.is_ascii() => {
+                let trimmed = pystr::strip(text);
+                let sign = if trimmed.starts_with('-') { "-" } else { "" };
+                Ok(PyInt::Big(format!("{sign}{}", big_decimal(trimmed, 10))))
+            }
             IntParse::Unsupported => Err(Stop::Fallback),
         },
-        // `int()` truncates; NaN is a ValueError, infinity an OverflowError that the fallback's
-        // INTERNAL_ERROR already matches.
-        Scalar::Float(value) if value.is_nan() => Err(AppError::config_invalid(
-            format!("Invalid integer for '{name}': nan"),
+        // `int()` truncates; NaN is a ValueError.
+        Scalar::Float(value) if value.is_nan() => Err(invalid()),
+        // Python's OverflowError escapes its handlers; the INTERNAL_ERROR keeps the cause.
+        Scalar::Float(value) if value.is_infinite() => Err(AppError::with_code(
+            "INTERNAL_ERROR",
+            "Unexpected internal error: cannot convert float infinity to integer",
+            Some("Run with --verbose and check stderr/log-file for details.".to_string()),
+            ExitCode::InternalError,
+            None,
+        )
+        .into()),
+        Scalar::Float(value) if value.abs() < 9e18 => Ok(PyInt::Small(value.trunc() as i64)),
+        Scalar::Float(value) => Ok(PyInt::Big(big_float_decimal(*value))),
+        Scalar::BigInt(text) => Ok(PyInt::Big(text.clone())),
+        Scalar::Other(..) => Err(invalid()),
+    }
+}
+
+/// A positive `timeout_ms` or `protocol_version`.
+fn require_positive(name: &str, value: PyInt, hint: &str) -> Result<i64, Stop> {
+    match value {
+        PyInt::Small(value) if value > 0 => Ok(value),
+        // shortcut: Settings holds i64, so a positive value past it is refused where Python
+        // accepts it; widen Settings if a config ever needs one.
+        PyInt::Big(text) if !text.starts_with('-') => Err(AppError::config_invalid(
+            format!("Invalid integer for '{name}': {text}"),
             FIX_VALUE_HINT,
         )
         .into()),
-        Scalar::Float(value) if value.abs() < 9e18 => Ok(value.trunc() as i64),
-        // shortcut: big integers and arrays/tables/dates on known keys fall back, port them when a config needs them.
-        Scalar::Float(_) | Scalar::BigInt(_) | Scalar::Other(_) => Err(Stop::Fallback),
+        other => {
+            Err(AppError::config_invalid(format!("{name} must be positive: {other}"), hint).into())
+        }
     }
 }
 
 fn normalize_str(name: &str, value: &Scalar) -> Result<String, Stop> {
     match value {
         Scalar::Str(text) => Ok(text.clone()),
-        // shortcut: Python prints `str()` of the list, dict or date; not modeled.
-        Scalar::Other(_) => Err(Stop::Fallback),
         other => Err(AppError::config_invalid(
             format!("Invalid string for '{name}': {}", other.python_str()),
             FIX_VALUE_HINT,
@@ -276,14 +421,15 @@ fn load_file_values(path: &str) -> Result<Values, Stop> {
     if text.starts_with('\u{feff}') {
         return Err(unreadable());
     }
-    let table: BTreeMap<String, FileValue> = match toml::from_str(&text) {
-        Ok(table) => table,
-        Err(_) => return Err(unreadable()),
-    };
-    Ok(table
-        .into_iter()
-        .map(|(key, FileValue(value))| (key, value))
-        .collect())
+    let table = DeTable::parse(&text).map_err(|_| unreadable())?;
+    table
+        .get_ref()
+        .iter()
+        .map(|(key, value)| {
+            let value = file_scalar(value.get_ref()).ok_or_else(unreadable)?;
+            Ok((key.get_ref().to_string(), value))
+        })
+        .collect()
 }
 
 fn settings_from_merged(merged: &Values, resolved_path: &str) -> Result<Settings, Stop> {
@@ -293,11 +439,11 @@ fn settings_from_merged(merged: &Values, resolved_path: &str) -> Result<Settings
     };
     let port = match merged.get("port") {
         Some(value) => normalize_int("port", value)?,
-        None => 8765,
+        None => PyInt::Small(8765),
     };
     let timeout_ms = match merged.get("timeout_ms") {
         Some(value) => normalize_int("timeout_ms", value)?,
-        None => 15000,
+        None => PyInt::Small(15000),
     };
     let log_level = match merged.get("log_level") {
         Some(value) => normalize_str("log_level", value)?,
@@ -309,7 +455,7 @@ fn settings_from_merged(merged: &Values, resolved_path: &str) -> Result<Settings
         .transpose()?;
     let protocol_version = match merged.get("protocol_version") {
         Some(value) => normalize_int("protocol_version", value)?,
-        None => DEFAULT_PROTOCOL_VERSION,
+        None => PyInt::Small(DEFAULT_PROTOCOL_VERSION),
     };
     let auth_token = merged
         .get("auth_token")
@@ -323,27 +469,26 @@ fn settings_from_merged(merged: &Values, resolved_path: &str) -> Result<Settings
         )
         .into());
     }
-    if !(1..=65535).contains(&port) {
-        return Err(AppError::config_invalid(
-            format!("port out of range: {port}"),
-            "Use a port between 1 and 65535.",
-        )
-        .into());
-    }
-    if timeout_ms <= 0 {
-        return Err(AppError::config_invalid(
-            format!("timeout_ms must be positive: {timeout_ms}"),
-            "Use a positive timeout in milliseconds.",
-        )
-        .into());
-    }
-    if protocol_version <= 0 {
-        return Err(AppError::config_invalid(
-            format!("protocol_version must be positive: {protocol_version}"),
-            "Set protocol_version to 3.",
-        )
-        .into());
-    }
+    let port = match port {
+        PyInt::Small(port) if (1..=65535).contains(&port) => port,
+        other => {
+            return Err(AppError::config_invalid(
+                format!("port out of range: {other}"),
+                "Use a port between 1 and 65535.",
+            )
+            .into());
+        }
+    };
+    let timeout_ms = require_positive(
+        "timeout_ms",
+        timeout_ms,
+        "Use a positive timeout in milliseconds.",
+    )?;
+    let protocol_version = require_positive(
+        "protocol_version",
+        protocol_version,
+        "Set protocol_version to 3.",
+    )?;
 
     Ok(Settings {
         host,
@@ -497,11 +642,11 @@ mod tests {
         )
         .ok()
         .unwrap();
-        assert_eq!(normalize_int("port", &values["port"]).ok(), Some(9000));
         assert!(matches!(
-            values["big"],
-            Scalar::BigInt(99999999999999999999)
+            normalize_int("port", &values["port"]),
+            Ok(PyInt::Small(9000))
         ));
+        assert!(matches!(&values["big"], Scalar::BigInt(text) if text == "99999999999999999999"));
         for (key, type_name) in [
             ("list", "list"),
             ("d", "date"),
@@ -510,7 +655,7 @@ mod tests {
             ("tbl", "dict"),
         ] {
             assert!(
-                matches!(values[key], Scalar::Other(name) if name == type_name),
+                matches!(values[key], Scalar::Other(name, _) if name == type_name),
                 "{key}"
             );
         }
@@ -536,6 +681,101 @@ mod tests {
             Err(Stop::Error(error)) => assert_eq!(error.message, "Invalid integer for 'port': nan"),
             _ => panic!("expected CONFIG_INVALID"),
         }
+    }
+
+    fn config_error(content: &str) -> (String, String) {
+        let values = read(content).ok().unwrap();
+        match settings_from_merged(&values, "c.toml") {
+            Err(Stop::Error(error)) => (error.code.to_string(), error.message),
+            _ => panic!("expected an error for {content:?}"),
+        }
+    }
+
+    #[test]
+    fn known_keys_with_python_only_values_report_like_python() {
+        for (content, code, message) in [
+            (
+                "port = [1, \"a\", true, 1.5, {y = 1, x = [nan, -0.0]}]",
+                "CONFIG_INVALID",
+                "Invalid integer for 'port': [1, 'a', True, 1.5, {'y': 1, 'x': [nan, -0.0]}]",
+            ),
+            (
+                "host = [2024-01-01, 07:32:00.5, 2024-01-01T07:32:00Z, 2024-01-01T07:32:00-00:30]",
+                "CONFIG_INVALID",
+                "Invalid string for 'host': [datetime.date(2024, 1, 1), datetime.time(7, 32, 0, 500000), \
+                 datetime.datetime(2024, 1, 1, 7, 32, tzinfo=datetime.timezone.utc), \
+                 datetime.datetime(2024, 1, 1, 7, 32, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=84600)))]",
+            ),
+            (
+                "host = 2024-01-01T07:32:00.123456789-05:00",
+                "CONFIG_INVALID",
+                "Invalid string for 'host': 2024-01-01 07:32:00.123456-05:00",
+            ),
+            (
+                "port = 07:32:00.5",
+                "CONFIG_INVALID",
+                "Invalid integer for 'port': 07:32:00.500000",
+            ),
+            (
+                "log_level = 1e400",
+                "CONFIG_INVALID",
+                "Invalid string for 'log_level': inf",
+            ),
+            (
+                "port = 99999999999999999999999999999999999999999",
+                "CONFIG_INVALID",
+                "port out of range: 99999999999999999999999999999999999999999",
+            ),
+            (
+                "port = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                "CONFIG_INVALID",
+                "port out of range: 22300745198530623141535718272648361505980415",
+            ),
+            (
+                "port = 1e30",
+                "CONFIG_INVALID",
+                "port out of range: 1000000000000000019884624838656",
+            ),
+            (
+                "timeout_ms = -99999999999999999999",
+                "CONFIG_INVALID",
+                "timeout_ms must be positive: -99999999999999999999",
+            ),
+            (
+                "port = inf",
+                "INTERNAL_ERROR",
+                "Unexpected internal error: cannot convert float infinity to integer",
+            ),
+            (
+                "timeout_ms = -inf",
+                "INTERNAL_ERROR",
+                "Unexpected internal error: cannot convert float infinity to integer",
+            ),
+        ] {
+            assert_eq!(
+                config_error(content),
+                (code.to_string(), message.to_string()),
+                "{content}"
+            );
+        }
+        // tomllib needs the seconds that TOML 1.1 makes optional.
+        assert!(matches!(read("t = 07:32"), Err(Stop::Error(_))));
+        // Python accepts this; Settings holds i64 (see `require_positive`).
+        assert_eq!(
+            config_error("protocol_version = 99999999999999999999"),
+            (
+                "CONFIG_INVALID".to_string(),
+                "Invalid integer for 'protocol_version': 99999999999999999999".to_string()
+            )
+        );
+        let values = read("big = 999999999999999999999999999999999999999999")
+            .ok()
+            .unwrap();
+        assert!(settings_from_merged(&values, "c.toml").is_ok());
+        assert_eq!(
+            values["big"].toml_text().ok().as_deref(),
+            Some("999999999999999999999999999999999999999999")
+        );
     }
 
     #[test]

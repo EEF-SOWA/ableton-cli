@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -665,23 +665,47 @@ impl McpServer {
     }
 }
 
+const MAX_CONCURRENT_TOOL_CALLS: usize = 40;
+
 /// Each request runs on its own thread, so a long `tools/call` does not hold up `ping` or `tools/list`.
 pub fn serve_reader_writer<R: BufRead, W: Write + Send>(
     server: &McpServer,
-    reader: R,
+    mut reader: R,
     writer: W,
     runner: &(dyn Fn(&[String], f64) -> RunOutcome + Sync),
 ) -> io::Result<()> {
     let writer = Mutex::new(writer);
+    // Counting semaphore around the runner, matching Python's 40-slot CapacityLimiter.
+    let running = (Mutex::new(0usize), Condvar::new());
+    let limited_runner = |argv: &[String], timeout: f64| {
+        let (count, freed) = &running;
+        let mut active = count.lock().unwrap_or_else(PoisonError::into_inner);
+        while *active >= MAX_CONCURRENT_TOOL_CALLS {
+            active = freed.wait(active).unwrap_or_else(PoisonError::into_inner);
+        }
+        *active += 1;
+        drop(active);
+        let outcome = runner(argv, timeout);
+        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        freed.notify_one();
+        outcome
+    };
+    let limited_runner = &limited_runner;
     thread::scope(|scope| {
-        for line in reader.lines() {
-            let line = line?;
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            if reader.read_until(b'\n', &mut raw)? == 0 {
+                break;
+            }
+            // Python's SDK reads stdin with errors="replace"; bad bytes then fail JSON parsing (-32700).
+            let line = String::from_utf8_lossy(&raw).into_owned();
             if line.trim().is_empty() {
                 continue;
             }
             let writer = &writer;
             scope.spawn(move || {
-                let Some(response) = server.handle_line(&line, runner) else {
+                let Some(response) = server.handle_line(&line, limited_runner) else {
                     return;
                 };
                 let mut encoded =
@@ -1020,6 +1044,91 @@ mod tests {
             call(json!({"clip": "x"})),
             "Input validation error: 'track' is a required property"
         );
+    }
+
+    fn tracks_list_server() -> McpServer {
+        let tools = all_tools_map();
+        McpServer::new(
+            vec![tools["tracks_list"].clone()],
+            None,
+            "ableton-cli".to_string(),
+            vec![],
+            false,
+        )
+    }
+
+    fn ok_outcome() -> RunOutcome {
+        RunOutcome::Ok(CompletedProcess {
+            returncode: 0,
+            stdout: json!({ "ok": true, "result": { "tracks": [] } }).to_string(),
+            stderr: String::new(),
+        })
+    }
+
+    #[test]
+    fn invalid_utf8_line_answers_parse_error_and_keeps_serving() {
+        let server = tracks_list_server();
+        let mut input = b"\xff{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}\n".to_vec();
+        input.extend_from_slice(b"{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"ping\"}\n");
+
+        let mut output = Vec::new();
+        serve_reader_writer(&server, input.as_slice(), &mut output, &|_, _| ok_outcome()).unwrap();
+
+        let mut lines: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        lines.sort_by_key(|line| line["id"].as_i64());
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["id"], Value::Null);
+        assert_eq!(lines[0]["error"]["code"], -32700);
+        assert_eq!(lines[1]["id"], 2);
+        assert_eq!(lines[1]["result"], json!({}));
+    }
+
+    #[test]
+    fn tools_calls_run_at_most_forty_at_once() {
+        let server = tracks_list_server();
+        let total = MAX_CONCURRENT_TOOL_CALLS + 10;
+        let input: String = (0..total)
+            .map(|id| {
+                json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": {"name": "tracks_list", "arguments": {}}})
+                .to_string()
+                    + "\n"
+            })
+            .collect();
+
+        // (active, max seen, cap reached); runners hold their slot until the cap is reached.
+        let state = Mutex::new((0usize, 0usize, false));
+        let changed = Condvar::new();
+        let runner = |_: &[String], _: f64| {
+            let mut guard = state.lock().unwrap();
+            guard.0 += 1;
+            guard.1 = guard.1.max(guard.0);
+            if guard.0 >= MAX_CONCURRENT_TOOL_CALLS {
+                guard.2 = true;
+            }
+            changed.notify_all();
+            let (mut guard, _) = changed
+                .wait_timeout_while(guard, Duration::from_secs(5), |s| !s.2)
+                .unwrap();
+            drop(guard);
+            thread::sleep(Duration::from_millis(20));
+            guard = state.lock().unwrap();
+            guard.0 -= 1;
+            ok_outcome()
+        };
+
+        let mut output = Vec::new();
+        serve_reader_writer(&server, input.as_bytes(), &mut output, &runner).unwrap();
+
+        let (active, max_seen, reached) = *state.lock().unwrap();
+        assert_eq!(active, 0);
+        assert!(reached);
+        assert_eq!(max_seen, MAX_CONCURRENT_TOOL_CALLS);
+        assert_eq!(String::from_utf8(output).unwrap().lines().count(), total);
     }
 
     #[cfg(unix)]

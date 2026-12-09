@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -32,7 +33,18 @@ def load_song_spec(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _compile_clip_notes(clip_spec: dict[str, Any]) -> list[dict[str, Any]]:
+_NOTE_SOURCES = ("notes", "pattern", "progression")
+
+
+def _clip_seed(target_key: str) -> int:
+    """32-bit FNV-1a of the clip key, so chance patterns compile the same on every run."""
+    value = 0x811C9DC5
+    for byte in target_key.encode("utf-8"):
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return value
+
+
+def _compile_clip_notes(target_key: str, clip_spec: dict[str, Any]) -> list[dict[str, Any]]:
     if "notes" in clip_spec:
         return list(clip_spec["notes"])
     length = float(clip_spec.get("length", 4.0))
@@ -45,6 +57,7 @@ def _compile_clip_notes(clip_spec: dict[str, Any]) -> list[dict[str, Any]]:
                 default_velocity=int(clip_spec.get("velocity", 100)),
                 gate=float(clip_spec.get("gate", 1.0)),
                 cycles=int(clip_spec.get("cycles", 1)),
+                rng=random.Random(_clip_seed(target_key)),
             )
         except (PatternSyntaxError, ValueError) as exc:
             raise SongBuildError(f"invalid clip pattern: {exc}") from exc
@@ -130,8 +143,15 @@ def _plan_tracks(
 ) -> dict[str, int]:
     by_name = {str(tr["name"]): tr for tr in existing_tracks}
     track_indices: dict[str, int] = {str(tr["name"]): int(tr["index"]) for tr in existing_tracks}
+    names = [str(tr["name"]) for tr in existing_tracks]
+    duplicates = {name for name in names if names.count(name) > 1}
     next_index = len(existing_tracks)
     for entry in spec_tracks:
+        name = str(entry.get("name", "")).strip()
+        if name in duplicates:
+            raise SongBuildError(
+                f"track {name!r} matches more than one existing track; rename the duplicates"
+            )
         name, idx, next_index = _plan_single_track(entry, by_name, next_index, steps, changes)
         track_indices[name] = idx
     return track_indices
@@ -219,7 +239,9 @@ def _notes_match(compiled: Sequence[dict[str, Any]], existing: Sequence[dict[str
 def _validate_notes_within_length(
     target_key: str, notes: Sequence[dict[str, Any]], length: float
 ) -> None:
-    for note in notes:
+    for index, note in enumerate(notes):
+        if "start_time" not in note:
+            raise SongBuildError(f"clip {target_key!r} notes[{index}] missing start_time")
         start = float(note["start_time"])
         if start < 0 or start >= length:
             raise SongBuildError(
@@ -289,7 +311,8 @@ def _plan_single_clip(
         raise SongBuildError(f"unknown scene in clips: {scene_name!r}")
     t_idx, s_idx = track_indices[track_name], scene_indices[scene_name]
     length = float(clip_spec.get("length", 4.0))
-    notes = _compile_clip_notes(clip_spec)
+    has_notes = any(source in clip_spec for source in _NOTE_SOURCES)
+    notes = _compile_clip_notes(target_key, clip_spec)
     _validate_notes_within_length(target_key, notes, length)
 
     occupied = occupied_clips is not None and s_idx in occupied_clips.get(t_idx, frozenset())
@@ -303,7 +326,13 @@ def _plan_single_clip(
             raise SongBuildError(
                 f"clip {target_key!r} is occupied by a non-MIDI clip; clear the slot first"
             )
-        if abs(float(existing["length"]) - length) > _NOTE_TOLERANCE:
+        resize = abs(float(existing["length"]) - length) > _NOTE_TOLERANCE
+        # Live plays only the loop, so notes written from beat 0 need the loop to start there.
+        loop_moved = has_notes and abs(float(existing.get("loop_start") or 0.0)) > _NOTE_TOLERANCE
+        rewrite = has_notes and (resize or not _notes_match(notes, existing["notes"]))
+        if not (resize or loop_moved or rewrite):
+            return
+        if resize or loop_moved:
             steps.append(
                 {
                     "name": "clip_loop_set",
@@ -317,25 +346,14 @@ def _plan_single_clip(
                     "label": f"resize clip {target_key}",
                 }
             )
-            if notes:
-                steps.append(
-                    {
-                        "name": "replace_clip_notes",
-                        "args": {"track": t_idx, "clip": s_idx, "notes": notes},
-                        "label": f"repopulate clip {target_key}",
-                    }
-                )
-            changes.append({"kind": "clip", "target": target_key, "note_count": len(notes)})
-            return
-        if _notes_match(notes, existing["notes"]):
-            return
-        steps.append(
-            {
-                "name": "replace_clip_notes",
-                "args": {"track": t_idx, "clip": s_idx, "notes": notes},
-                "label": f"repopulate clip {target_key}",
-            }
-        )
+        if rewrite:
+            steps.append(
+                {
+                    "name": "replace_clip_notes",
+                    "args": {"track": t_idx, "clip": s_idx, "notes": notes},
+                    "label": f"repopulate clip {target_key}",
+                }
+            )
         changes.append({"kind": "clip", "target": target_key, "note_count": len(notes)})
         return
 

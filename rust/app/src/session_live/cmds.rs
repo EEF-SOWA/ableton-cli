@@ -12,7 +12,9 @@ use crate::pystr;
 use crate::remote::{executed, parse_int_arg, parse_signed_float_arg, require_non_negative};
 use crate::runtime::{Runtime, execute_command};
 
-use super::capture::{capture_direct, capture_mix, capture_session, capture_tracks};
+use super::capture::{
+    capture_direct, capture_mix, capture_session, capture_tracks, is_interrupted_cleanup_error,
+};
 use super::events::{EventStream, KNOWN_EVENTS, validate_events};
 use super::watch::{WATCH_SCOPES, run_watch_loop, validate_watch_interval, validate_watch_scope};
 
@@ -379,7 +381,7 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
         }
         _ => interrupt::record_on_interrupt(),
     }
-    match command {
+    let code = match command {
         SessionLiveCmd::Capture {
             track_index,
             slot,
@@ -417,7 +419,7 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     *set_routing,
                     qa_project.as_deref(),
                 );
-                interrupt::exit_if_interrupted();
+                exit_unless_cleanup_failed(&captured);
                 executed(captured?)
             })
         }
@@ -456,7 +458,7 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                     valid_start,
                     *bypass_main_devices,
                 );
-                interrupt::exit_if_interrupted();
+                exit_unless_cleanup_failed(&captured);
                 executed(captured?)
             })
         }
@@ -487,7 +489,7 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                 let mut client = runtime.client()?;
                 let captured =
                     capture_direct(&mut client, valid_track, tap, valid_bars, valid_start);
-                interrupt::exit_if_interrupted();
+                exit_unless_cleanup_failed(&captured);
                 executed(captured?)
             })
         }
@@ -515,7 +517,7 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                 let mut client = runtime.client()?;
                 let captured =
                     capture_mix(&mut client, valid_bars, valid_start, *bypass_main_devices);
-                interrupt::exit_if_interrupted();
+                exit_unless_cleanup_failed(&captured);
                 executed(captured?)
             })
         }
@@ -610,6 +612,16 @@ pub fn execute(command: &SessionLiveCmd, runtime: &Runtime) -> Option<ExitCode> 
                 Err(err) => Some(emit_app_error(runtime, "session events", args, &err)),
             }
         }
+    };
+    // A cleanup failure after Ctrl-C was reported above; the command still ends as interrupted.
+    interrupt::exit_if_interrupted();
+    code
+}
+
+/// After Ctrl-C, exit 130 silently unless a cleanup step failed and must be reported first.
+fn exit_unless_cleanup_failed<T>(captured: &Result<T, Stop>) {
+    if !is_interrupted_cleanup_error(captured) {
+        interrupt::exit_if_interrupted();
     }
 }
 

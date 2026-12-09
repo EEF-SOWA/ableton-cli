@@ -651,7 +651,10 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
             "ableton-cli --output json batch run (--steps-file <path> | --steps-"
             "json '<json>' | --steps-stdin) [--continue-on-error]"
         ),
-        capability="Execute multiple remote commands atomically from JSON input.",
+        capability=(
+            "Execute multiple remote commands in order from JSON input; completed"
+            " steps are not rolled back."
+        ),
     ),
 )
 

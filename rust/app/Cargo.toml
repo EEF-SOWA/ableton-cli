@@ -20,6 +20,6 @@ flate2 = "1"
 quick-xml = "0.37"
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
-toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "preserve_order"] }
 
 [workspace]
