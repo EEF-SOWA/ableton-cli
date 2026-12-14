@@ -18,7 +18,7 @@ pub const DEFAULT_EVENT_TIME: &str = "-63072000";
 pub const TEMPO_MIN: f64 = 20.0;
 pub const TEMPO_MAX: f64 = 999.0;
 
-const TARGET_HINT: &str = "Use mixer.volume, mixer.pan, mixer.tempo (main track), send.<index> or device.<index>.<ParameterTag>.";
+const TARGET_HINT: &str = "Use mixer.volume, mixer.pan, mixer.tempo (main track), send.<index> device.<index>.<ParameterTag> or device.<index>.param.<PluginParameterId>.";
 
 pub fn is_regular_track_tag(tag: &str) -> bool {
     matches!(tag, "MidiTrack" | "AudioTrack" | "GroupTrack")
@@ -247,7 +247,47 @@ fn device_parameter_error(device: &XmlNode, tag: &str) -> Result<Stop, Stop> {
     ))
 }
 
-fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<&'a XmlNode, Stop> {
+fn plugin_parameter<'a>(device: &'a XmlNode, raw_id: &str) -> Result<(&'a XmlNode, String), Stop> {
+    let hint = "Configure it first with 'set plugins configure', then use the target it reports.";
+    if !matches!(device.tag.as_str(), "PluginDevice" | "AuPluginDevice") {
+        return Err(invalid(
+            format!("{} is not a plug-in device", device.tag),
+            "Use device.<index>.<Tag>.",
+        ));
+    }
+    if raw_id.is_empty() || !raw_id.bytes().all(|b| b.is_ascii_digit()) {
+        let shown = pystr::repr_ascii(raw_id).ok_or(Stop::Fallback)?;
+        return Err(invalid(
+            format!("plug-in parameter ID must be a number, got {shown}"),
+            hint,
+        ));
+    }
+    for slot in device.findall("ParameterList/*") {
+        if slot.child("ParameterId").and_then(|el| el.get("Value")) != Some(raw_id) {
+            continue;
+        }
+        let label = slot
+            .child("ParameterName")
+            .map_or(raw_id, |name| name.get("Value").unwrap_or(raw_id))
+            .to_string();
+        return match slot.child("ParameterValue") {
+            Some(value) if is_float_parameter(value) => Ok((value, label)),
+            _ => Err(invalid(
+                format!(
+                    "plug-in parameter {} is not continuous, which is not supported",
+                    pystr::repr_str(&label)
+                ),
+                hint,
+            )),
+        };
+    }
+    Err(invalid(
+        format!("plug-in parameter {raw_id} is not configured on this device"),
+        hint,
+    ))
+}
+
+fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<(&'a XmlNode, String), Stop> {
     let parts: Vec<&str> = target.splitn(3, '.').collect();
     if parts.len() != 3
         || parts[1].is_empty()
@@ -256,9 +296,6 @@ fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<&'a XmlNode,
     {
         let shown = pystr::repr_ascii(target).ok_or(Stop::Fallback)?;
         return Err(invalid(format!("unknown target {shown}"), TARGET_HINT));
-    }
-    if parts[2].contains(['[', '@', '*']) || parts[2].contains("//") {
-        return Err(Stop::Fallback);
     }
     let devices = owner.findall("DeviceChain/DeviceChain/Devices/*");
     let index: usize = parts[1].parse().map_err(|_| Stop::Fallback)?;
@@ -269,9 +306,15 @@ fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<&'a XmlNode,
         ));
     }
     let device = devices[index];
+    if let Some(raw_id) = parts[2].strip_prefix("param.") {
+        return plugin_parameter(device, raw_id);
+    }
+    if parts[2].contains(['[', '@', '*']) || parts[2].contains("//") {
+        return Err(Stop::Fallback);
+    }
     let parameter = device.find(parts[2]);
     match parameter {
-        Some(p) if is_float_parameter(p) => Ok(p),
+        Some(p) if is_float_parameter(p) => Ok((p, p.tag.clone())),
         _ => Err(device_parameter_error(device, parts[2])?),
     }
 }
@@ -294,12 +337,12 @@ fn send_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<&'a XmlNode, S
     holders[index].child("Send").ok_or(Stop::Fallback)
 }
 
-fn resolve_parameter<'a>(
+pub fn resolve_parameter<'a>(
     document: &LiveSetDocument,
     owner: &'a XmlNode,
     scope: &AutomationScope,
     target: &str,
-) -> Result<&'a XmlNode, Stop> {
+) -> Result<(&'a XmlNode, String), Stop> {
     let mixer_sub = match target {
         "mixer.volume" => Some("Volume"),
         "mixer.pan" => Some("Pan"),
@@ -313,15 +356,17 @@ fn resolve_parameter<'a>(
                 "Pass --main.",
             ));
         }
-        return require(
+        let mixer = require(
             document,
             owner,
             &format!("DeviceChain/Mixer/{tag}"),
             &owner.tag,
-        );
+        )?;
+        return Ok((mixer, mixer.tag.clone()));
     }
     if target.starts_with("send.") {
-        return send_parameter(owner, target);
+        let send = send_parameter(owner, target)?;
+        return Ok((send, send.tag.clone()));
     }
     if target.starts_with("device.") {
         return device_parameter(owner, target);
@@ -478,7 +523,7 @@ pub fn write_automation(
     let (owner_ref, scope_payload) = resolve_owner(document, scope)?;
     let (param_tag, target_id, low, high) = {
         let owner = owner_ref.get(document);
-        let parameter = resolve_parameter(document, owner, scope, target)?;
+        let (parameter, label) = resolve_parameter(document, owner, scope, target)?;
         let (low, high) = value_range(document, parameter)?;
         validate_points(points, low, high)?;
         require(document, owner, "AutomationEnvelopes/Envelopes", &owner.tag)?;
@@ -486,7 +531,7 @@ pub fn write_automation(
             .get("Id")
             .unwrap_or("")
             .to_string();
-        (parameter.tag.clone(), target_id, low, high)
+        (label, target_id, low, high)
     };
     let _ = (low, high);
 

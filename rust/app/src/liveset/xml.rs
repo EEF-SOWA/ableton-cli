@@ -66,6 +66,14 @@ impl XmlNode {
         self.children.iter().find(|c| c.tag == tag)
     }
 
+    /// The descendant (or self) at the address of `target`, found earlier through `&self`.
+    pub fn node_mut(&mut self, target: *const XmlNode) -> Option<&mut XmlNode> {
+        if std::ptr::eq(self, target) {
+            return Some(self);
+        }
+        self.children.iter_mut().find_map(|c| c.node_mut(target))
+    }
+
     pub fn child_mut(&mut self, tag: &str) -> Option<&mut XmlNode> {
         self.children.iter_mut().find(|c| c.tag == tag)
     }

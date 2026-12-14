@@ -301,3 +301,47 @@ mod tests {
         assert_eq!(format_py_g(1_000_000.0).ok().as_deref(), Some("1e+06"));
     }
 }
+
+/// Python's `f"{value:.{precision}g}"` for a finite float.
+pub fn format_py_g_precision(value: f64, precision: usize) -> String {
+    if value == 0.0 {
+        return if value.is_sign_negative() { "-0" } else { "0" }.to_string();
+    }
+    let sci = format!("{:.*e}", precision - 1, value);
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let trim = |s: &str| -> String {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    if (-4..precision as i32).contains(&exp) {
+        let decimals = (precision as i32 - 1 - exp) as usize;
+        trim(&format!("{value:.decimals$}"))
+    } else {
+        let sign = if exp < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trim(mantissa), exp.abs())
+    }
+}
+
+#[cfg(test)]
+mod format_g_tests {
+    use super::format_py_g_precision;
+
+    #[test]
+    fn matches_python_g10() {
+        for (value, expected) in [
+            (0.5, "0.5"),
+            (0.699999988079071, "0.6999999881"),
+            (1.0, "1"),
+            (1e-5, "1e-05"),
+            (12345678901.0, "1.23456789e+10"),
+            (-0.25, "-0.25"),
+            (0.0, "0"),
+        ] {
+            assert_eq!(format_py_g_precision(value, 10), expected);
+        }
+    }
+}

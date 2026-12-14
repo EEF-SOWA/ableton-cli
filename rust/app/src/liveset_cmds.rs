@@ -17,6 +17,10 @@ use crate::liveset::ops::clip_audio::replace_clip_audio;
 use crate::liveset::ops::follow_actions::write_follow_action;
 use crate::liveset::ops::groups::create_group;
 use crate::liveset::ops::locators::{parse_locators_json, replace_locators};
+use crate::liveset::ops::modulators::map_lfo;
+use crate::liveset::ops::plugin_params::{
+    configure_plugin_parameters, list_plugin_parameters, load_plugin_preset,
+};
 use crate::liveset::ops::tempo::write_tempo;
 use crate::liveset::plugins_db::list_scanned_plugins;
 use crate::liveset::save::{require_new_output, save_live_set};
@@ -40,6 +44,37 @@ pub enum SetCommand {
         fmt: String,
         query: Option<String>,
         include_disabled: bool,
+    },
+    PluginsParams {
+        path: String,
+        device_index: i64,
+        selector: TrackSelector,
+        available: bool,
+        db: Option<String>,
+    },
+    PluginsConfigure {
+        path: String,
+        out: String,
+        device_index: i64,
+        parameters: Vec<String>,
+        selector: TrackSelector,
+        db: Option<String>,
+    },
+    PluginsPreset {
+        path: String,
+        out: String,
+        device_index: i64,
+        preset: String,
+        selector: TrackSelector,
+    },
+    ModulatorMap {
+        path: String,
+        out: String,
+        device_index: i64,
+        slot: i64,
+        target: String,
+        selector: TrackSelector,
+        target_selector: TrackSelector,
     },
     AutomationWrite {
         path: String,
@@ -115,6 +150,70 @@ pub enum SetCommand {
     },
 }
 
+/// `--track-index` / `--track-name` / `--return-track-index` / `--main` (or their `--target-` forms).
+#[derive(Default)]
+pub struct TrackSelector {
+    track_index: Option<i64>,
+    track_name: Option<String>,
+    return_track_index: Option<i64>,
+    main: bool,
+}
+
+impl TrackSelector {
+    /// Consumes `name` if it is one of the selector options with `prefix`; None on a bad value.
+    fn take<'a>(
+        &mut self,
+        prefix: &str,
+        name: &str,
+        inline: Option<&'a str>,
+        iter: &mut std::slice::Iter<'a, String>,
+    ) -> Option<bool> {
+        let Some(option) = name.strip_prefix(prefix) else {
+            return Some(false);
+        };
+        match option {
+            "track-index" if self.track_index.is_none() => {
+                self.track_index = Some(parse_int_arg(take_val(inline, iter)?, false)?);
+            }
+            "track-name" if self.track_name.is_none() => {
+                self.track_name = Some(take_val(inline, iter)?.to_string());
+            }
+            "return-track-index" if self.return_track_index.is_none() => {
+                self.return_track_index = Some(parse_int_arg(take_val(inline, iter)?, false)?);
+            }
+            "main" if inline.is_none() && !self.main => self.main = true,
+            _ => return Some(false),
+        }
+        Some(true)
+    }
+
+    fn given(&self) -> bool {
+        self.track_index.is_some()
+            || self.track_name.is_some()
+            || self.return_track_index.is_some()
+            || self.main
+    }
+
+    fn scope(&self) -> Result<AutomationScope, Stop> {
+        automation_scope(
+            self.track_index,
+            self.track_name.as_deref(),
+            self.return_track_index,
+            self.main,
+        )
+    }
+
+    fn insert_args(&self, args: &mut Map<String, Value>, prefix: &str) {
+        args.insert(format!("{prefix}track_index"), json!(self.track_index));
+        args.insert(format!("{prefix}track_name"), json!(self.track_name));
+        args.insert(
+            format!("{prefix}return_track_index"),
+            json!(self.return_track_index),
+        );
+        args.insert(format!("{prefix}main"), json!(self.main));
+    }
+}
+
 fn split_option(token: &str) -> (&str, Option<&str>) {
     match token.split_once('=') {
         Some((name, value)) if name.starts_with("--") => (name, Some(value)),
@@ -166,14 +265,17 @@ pub fn parse(args: &[String]) -> Option<SetCommand> {
         "follow-action" => parse_follow_action(rest),
         "group" => parse_group(rest),
         "tempo" => parse_tempo(rest),
+        "modulator" => parse_modulator(rest),
         _ => None,
     }
 }
 
 fn parse_plugins(args: &[String]) -> Option<SetCommand> {
     let (sub, rest) = args.split_first()?;
-    if sub != "list" {
-        return None;
+    match sub.as_str() {
+        "list" => {}
+        "params" | "configure" | "preset" => return parse_plugin_device(sub, rest),
+        _ => return None,
     }
     let mut db: Option<String> = None;
     let mut fmt: Option<String> = None;
@@ -198,6 +300,124 @@ fn parse_plugins(args: &[String]) -> Option<SetCommand> {
         fmt: fmt.unwrap_or_else(|| "all".to_string()),
         query,
         include_disabled,
+    })
+}
+
+fn parse_plugin_device(sub: &str, args: &[String]) -> Option<SetCommand> {
+    let mut path: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut device_index: Option<i64> = None;
+    let mut parameters: Vec<String> = Vec::new();
+    let mut preset: Option<String> = None;
+    let mut available = false;
+    let mut db: Option<String> = None;
+    let mut selector = TrackSelector::default();
+    let writes = sub != "params";
+
+    let mut iter = args.iter();
+    while let Some(token) = iter.next() {
+        let (name, inline) = split_option(token);
+        if selector.take("--", name, inline, &mut iter)? {
+            continue;
+        }
+        match name {
+            "--path" if path.is_none() => path = Some(take_val(inline, &mut iter)?.to_string()),
+            "--out" if writes && out.is_none() => {
+                out = Some(take_val(inline, &mut iter)?.to_string())
+            }
+            "--device-index" if device_index.is_none() => {
+                device_index = Some(parse_int_arg(take_val(inline, &mut iter)?, false)?);
+            }
+            "--parameter" if sub == "configure" => {
+                parameters.push(take_val(inline, &mut iter)?.to_string());
+            }
+            "--preset" if sub == "preset" && preset.is_none() => {
+                preset = Some(take_val(inline, &mut iter)?.to_string());
+            }
+            "--available" if sub == "params" && inline.is_none() && !available => available = true,
+            "--db" if sub != "preset" && db.is_none() => {
+                db = Some(take_val(inline, &mut iter)?.to_string())
+            }
+            _ => return None,
+        }
+    }
+
+    let path = path?;
+    let device_index = device_index?;
+    match sub {
+        "params" => Some(SetCommand::PluginsParams {
+            path,
+            device_index,
+            selector,
+            available,
+            db,
+        }),
+        "configure" if !parameters.is_empty() => Some(SetCommand::PluginsConfigure {
+            path,
+            out: out?,
+            device_index,
+            parameters,
+            selector,
+            db,
+        }),
+        "preset" => Some(SetCommand::PluginsPreset {
+            path,
+            out: out?,
+            device_index,
+            preset: preset?,
+            selector,
+        }),
+        _ => None,
+    }
+}
+
+fn parse_modulator(args: &[String]) -> Option<SetCommand> {
+    let (sub, rest) = args.split_first()?;
+    if sub != "map" {
+        return None;
+    }
+    let mut path: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut device_index: Option<i64> = None;
+    let mut slot: Option<i64> = None;
+    let mut target: Option<String> = None;
+    let mut selector = TrackSelector::default();
+    let mut target_selector = TrackSelector::default();
+
+    let mut iter = rest.iter();
+    while let Some(token) = iter.next() {
+        let (name, inline) = split_option(token);
+        if target_selector.take("--target-", name, inline, &mut iter)?
+            || selector.take("--", name, inline, &mut iter)?
+        {
+            continue;
+        }
+        match name {
+            "--path" if path.is_none() => path = Some(take_val(inline, &mut iter)?.to_string()),
+            "--out" if out.is_none() => out = Some(take_val(inline, &mut iter)?.to_string()),
+            "--device-index" if device_index.is_none() => {
+                device_index = Some(parse_int_arg(take_val(inline, &mut iter)?, false)?);
+            }
+            "--slot" if slot.is_none() => {
+                slot = Some(parse_int_arg(take_val(inline, &mut iter)?, false)?)
+                    .filter(|s| (1..=8).contains(s));
+                slot?;
+            }
+            "--target" if target.is_none() => {
+                target = Some(take_val(inline, &mut iter)?.to_string())
+            }
+            _ => return None,
+        }
+    }
+
+    Some(SetCommand::ModulatorMap {
+        path: path?,
+        out: out?,
+        device_index: device_index?,
+        slot: slot?,
+        target: target?,
+        selector,
+        target_selector,
     })
 }
 
@@ -608,7 +828,7 @@ fn automation_scope(
     }
     if chosen.len() != 1 {
         let shown = if chosen.is_empty() {
-            "'none'".to_string()
+            "none".to_string()
         } else {
             let quoted: Vec<String> = chosen.iter().map(|s| format!("'{s}'")).collect();
             format!("[{}]", quoted.join(", "))
@@ -639,6 +859,50 @@ fn merge_path_out(path: &str, out: &str, summary: Map<String, Value>) -> Map<Str
         result.insert(k, v);
     }
     result
+}
+
+fn target_scope(scope: &AutomationScope, target: &TrackSelector) -> Result<AutomationScope, Stop> {
+    let given = [
+        target.track_index.is_some(),
+        target.track_name.is_some(),
+        target.return_track_index.is_some(),
+        target.main,
+    ]
+    .iter()
+    .filter(|g| **g)
+    .count();
+    if !target.given() {
+        return Ok(scope.clone());
+    }
+    if given > 1 {
+        return Err(AppError::invalid_argument(
+            "Pass at most one target track selector",
+            "Use one of --target-track-index, --target-track-name, --target-return-track-index or --target-main.",
+        )
+        .into());
+    }
+    target.scope()
+}
+
+/// Runs a `set` write: read-only guard, scope, new-output check, load, mutate, save.
+fn write_set(
+    runtime: &Runtime,
+    command: &str,
+    path: &str,
+    out: &str,
+    selector: &TrackSelector,
+    mutate: impl FnOnce(
+        &mut crate::liveset::document::LiveSetDocument,
+        &AutomationScope,
+    ) -> Result<Map<String, Value>, Stop>,
+) -> Result<crate::commands::Executed, Stop> {
+    require_writable(runtime, command)?;
+    let scope = selector.scope()?;
+    require_new_output(path, out)?;
+    let mut doc = load_live_set(path)?;
+    let summary = mutate(&mut doc, &scope)?;
+    save_live_set(&doc, out)?;
+    executed(merge_path_out(path, out, summary))
 }
 
 pub fn execute(command: &SetCommand, runtime: &Runtime) -> Option<ExitCode> {
@@ -689,6 +953,137 @@ pub fn execute(command: &SetCommand, runtime: &Runtime) -> Option<ExitCode> {
                     query.as_deref(),
                     *include_disabled,
                 )?)
+            })
+        }
+        SetCommand::PluginsParams {
+            path,
+            device_index,
+            selector,
+            available,
+            db,
+        } => {
+            let path_str = pystr::path_str(path);
+            let db_str = db.as_deref().map(pystr::path_str);
+            let mut args = Map::new();
+            args.insert("path".into(), json!(path_str));
+            args.insert("device_index".into(), json!(device_index));
+            selector.insert_args(&mut args, "");
+            args.insert("available".into(), json!(available));
+            args.insert("db".into(), json!(db_str));
+            execute_command(runtime, "set plugins params", Value::Object(args), || {
+                let scope = selector.scope()?;
+                let doc = load_live_set(&path_str)?;
+                executed(list_plugin_parameters(
+                    &doc,
+                    &scope,
+                    *device_index,
+                    *available,
+                    db_str.as_deref(),
+                )?)
+            })
+        }
+        SetCommand::PluginsConfigure {
+            path,
+            out,
+            device_index,
+            parameters,
+            selector,
+            db,
+        } => {
+            let command = "set plugins configure";
+            let path_str = pystr::path_str(path);
+            let out_str = pystr::path_str(out);
+            let db_str = db.as_deref().map(pystr::path_str);
+            let mut args = Map::new();
+            args.insert("path".into(), json!(path_str));
+            args.insert("out".into(), json!(out_str));
+            args.insert("device_index".into(), json!(device_index));
+            args.insert("parameter".into(), json!(parameters));
+            selector.insert_args(&mut args, "");
+            args.insert("db".into(), json!(db_str));
+            execute_command(runtime, command, Value::Object(args), || {
+                write_set(
+                    runtime,
+                    command,
+                    &path_str,
+                    &out_str,
+                    selector,
+                    |doc, scope| {
+                        configure_plugin_parameters(
+                            doc,
+                            scope,
+                            *device_index,
+                            parameters,
+                            db_str.as_deref(),
+                        )
+                    },
+                )
+            })
+        }
+        SetCommand::PluginsPreset {
+            path,
+            out,
+            device_index,
+            preset,
+            selector,
+        } => {
+            let command = "set plugins preset";
+            let path_str = pystr::path_str(path);
+            let out_str = pystr::path_str(out);
+            let preset_str = pystr::path_str(preset);
+            let mut args = Map::new();
+            args.insert("path".into(), json!(path_str));
+            args.insert("out".into(), json!(out_str));
+            args.insert("device_index".into(), json!(device_index));
+            args.insert("preset".into(), json!(preset_str));
+            selector.insert_args(&mut args, "");
+            execute_command(runtime, command, Value::Object(args), || {
+                write_set(
+                    runtime,
+                    command,
+                    &path_str,
+                    &out_str,
+                    selector,
+                    |doc, scope| load_plugin_preset(doc, scope, *device_index, &preset_str),
+                )
+            })
+        }
+        SetCommand::ModulatorMap {
+            path,
+            out,
+            device_index,
+            slot,
+            target,
+            selector,
+            target_selector,
+        } => {
+            let command = "set modulator map";
+            let path_str = pystr::path_str(path);
+            let out_str = pystr::path_str(out);
+            let mut args = Map::new();
+            args.insert("path".into(), json!(path_str));
+            args.insert("out".into(), json!(out_str));
+            args.insert("device_index".into(), json!(device_index));
+            args.insert("slot".into(), json!(slot));
+            args.insert("target".into(), json!(target));
+            selector.insert_args(&mut args, "");
+            target_selector.insert_args(&mut args, "target_");
+            execute_command(runtime, command, Value::Object(args), || {
+                require_writable(runtime, command)?;
+                let scope = selector.scope()?;
+                let target_scope = target_scope(&scope, target_selector)?;
+                require_new_output(&path_str, &out_str)?;
+                let mut doc = load_live_set(&path_str)?;
+                let summary = map_lfo(
+                    &mut doc,
+                    &scope,
+                    *device_index,
+                    *slot,
+                    &target_scope,
+                    target,
+                )?;
+                save_live_set(&doc, &out_str)?;
+                executed(merge_path_out(&path_str, &out_str, summary))
             })
         }
         SetCommand::AutomationWrite {

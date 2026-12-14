@@ -44,9 +44,10 @@
   - Wave 3 real-DAW `.als` compatibility: **done 2026-12-09** (`set tempo set`, `set locators replace`, and `set group create` all verified in real Ableton Live 12.4.6).
   - Wave 6 live macOS GUI verification: **done 2026-12-09** (`screenshot`, `live-dialog`, `live-menu`, `plugin-window`, `live-set open/save/restart`, `install-remote-script --yes --restart-live`).
 
-### 2. Python-only commands not yet ported (added 2026-12-15)
-- `set plugins params`, `set plugins configure`, `set plugins preset` (Python: `src/ableton_cli/liveset/ops/plugin_params.py`, plug-in loading in `src/ableton_cli/liveset/plugin_scan.py` via ctypes for VST3, VST2 and AU) and `set modulator map` (`src/ableton_cli/liveset/ops/modulators.py`). `set automation write` also accepts `device.<i>.param.<id>` in Python only.
-- The Rust binary does not implement these (the installed release binary rejects them as unknown commands). Until they are ported, run them with `.venv/bin/ableton-cli` or `uv run ableton-cli`.
+### 2. Plug-in Configure, presets and LFO mapping (ported 2026-12-15)
+- `set plugins params|configure|preset`, `set modulator map` and `set automation write --target device.<i>.param.<id>` are in Rust: `rust/app/src/liveset/{plugin_scan.rs,ops/plugin_params.rs,ops/modulators.rs}`, `plugins_db::vst3_module_path`. Plug-ins load in-process through CoreFoundation/AudioToolbox FFI and the VST3/VST2 ABIs (macOS only; other OSes return `UNSUPPORTED_OS`).
+- Differential check vs `.venv/bin/ableton-cli` on synthetic sets: stdout and written `.als` byte-identical for real loads of AUDynamicsProcessor, Apogee Clearmountain Domain (`.aupreset` load), FabFilter Pro-Q 3 (VST3) and Serum (VST2), plus error paths. Not yet covered: `.vstpreset`/`.fxp` loads against a real plug-in, and opening the written sets in Live.
+- Known message difference: a non-plist `.aupreset` reports `not an Audio Unit preset: the file is not a property list` instead of Python's plistlib exception text.
 
 ---
 

@@ -202,3 +202,51 @@ pub fn list_scanned_plugins(
         "plugins": items,
     })))
 }
+
+/// The installed module of a VST3 class, from the class ID Live keeps in its plug-in DB.
+pub fn vst3_module_path(db_raw: Option<&str>, class_id: &[u8]) -> Result<Option<String>, Stop> {
+    let hexed: String = class_id.iter().map(|b| format!("{b:02x}")).collect();
+    let uuid = format!(
+        "{}-{}-{}-{}-{}",
+        &hexed[..8],
+        &hexed[8..12],
+        &hexed[12..16],
+        &hexed[16..20],
+        &hexed[20..]
+    );
+    let resolved = resolve_plugin_db_path(db_raw)?;
+    // uuid is hex digits and dashes only, so it is safe to inline into the SQL.
+    let sql = format!(
+        "SELECT pm.path FROM plugins AS p \
+         JOIN plugin_modules AS pm ON p.module_id = pm.module_id \
+         WHERE p.dev_identifier LIKE 'device:vst3:%' AND lower(p.dev_identifier) LIKE '%:{uuid}' \
+         ORDER BY p.plugin_id DESC LIMIT 1"
+    );
+    let output = Command::new(SQLITE3_BIN)
+        .args(["-readonly", "-json", &resolved, &sql])
+        .output()
+        .map_err(|_| Stop::Fallback)?;
+    if !output.status.success() {
+        let name = Path::new(&resolved)
+            .file_name()
+            .map_or(resolved.clone(), |n| n.to_string_lossy().into_owned());
+        let cause = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(AppError::invalid_argument(
+            format!("Invalid Live plugin database {name}: {cause}"),
+            "Pass a valid Ableton Live-plugins-*.db SQLite file.",
+        )
+        .into());
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|_| Stop::Fallback)?;
+    if stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    let rows: Vec<Map<String, Value>> =
+        serde_json::from_str(&stdout).map_err(|_| Stop::Fallback)?;
+    Ok(rows
+        .first()
+        .and_then(|row| row.get("path"))
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string))
+}
