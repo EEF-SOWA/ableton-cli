@@ -645,7 +645,9 @@ the Remote Script and file access on its own.
   - Selector: exactly one of `--track-index`, `--track-name`, `--return-track-index`,
     `--main`.
   - Target: `mixer.volume`, `mixer.pan`, `mixer.tempo` (`--main` only),
-    `send.<return index>`, or `device.<top-level device index>.<parameter XML tag>`.
+    `send.<return index>`, `device.<top-level device index>.<parameter XML tag>`, or
+    `device.<index>.param.<plug-in parameter ID>` for a configured plug-in parameter
+    (see `set plugins configure`).
   - Points: `[{"time": <beats>, "value": <number>}]`, times `>= 0` and strictly
     increasing. Values are Live's internal parameter values, validated against the
     parameter's `MidiControllerRange` (tempo: 20-999 BPM). These are not the
@@ -657,6 +659,28 @@ the Remote Script and file access on its own.
     (normally the project folder, so project samples still resolve). The result is
     integrity-checked before an atomic write; the source file is never modified.
     `--read-only` blocks the command; `--dry-run` plans without reading or writing.
+- `set plugins params --path <set.als> <selector> --device-index <d> [--available]`:
+  list the configured parameters of a VST2, VST3 or Audio Unit device and its free
+  slots. `--available` loads the installed plug-in (macOS only) and lists every
+  automatable parameter with its ID and current value. VST3 modules are found through
+  Live's plug-in database (`--db` passes one explicitly).
+- `set plugins configure --path <set.als> --out <new.als> <selector> --device-index <d>
+  --parameter <id-or-name>` (repeatable): the offline version of Live's Configure
+  button. It fills free parameter slots, so the parameters appear in
+  `device parameters list`, accept `device parameter set`, and can be automated with
+  `set automation write --target device.<d>.param.<id>`. Audio Unit choice and on/off
+  parameters use Live's enum slots. Live keeps 128 slots per plug-in.
+- `set plugins preset --path <set.als> --out <new.als> <selector> --device-index <d>
+  --preset <file>`: load a preset file into the device's saved state: `.vstpreset` for
+  VST3, `.fxp`/`.fxb` for VST2, `.aupreset` for Audio Units. VST2 and AU presets pass
+  through the installed plug-in, so configured parameter values are refreshed too.
+- `set modulator map --path <set.als> --out <new.als> <selector> --device-index <lfo>
+  --slot <1-8> --target <target>`: map one slot of Live's built-in Max for Live LFO to a
+  parameter. Targets use the `set automation write` syntax. The target track defaults
+  to the LFO's track; pick another with one of `--target-track-index`,
+  `--target-track-name`, `--target-return-track-index` or `--target-main`. Remapping a
+  slot replaces its old target. Only the Live 12 LFO is supported, with the slot layout
+  recorded from Live 12.4.
 
 Failure modes:
 

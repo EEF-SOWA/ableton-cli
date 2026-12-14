@@ -44,6 +44,10 @@
   - Wave 3 real-DAW `.als` compatibility: **done 2026-12-09** (`set tempo set`, `set locators replace`, and `set group create` all verified in real Ableton Live 12.4.6).
   - Wave 6 live macOS GUI verification: **done 2026-12-09** (`screenshot`, `live-dialog`, `live-menu`, `plugin-window`, `live-set open/save/restart`, `install-remote-script --yes --restart-live`).
 
+### 2. Python-only commands not yet ported (added 2026-12-15)
+- `set plugins params`, `set plugins configure`, `set plugins preset` (Python: `src/ableton_cli/liveset/ops/plugin_params.py`, plug-in loading in `src/ableton_cli/liveset/plugin_scan.py` via ctypes for VST3, VST2 and AU) and `set modulator map` (`src/ableton_cli/liveset/ops/modulators.py`). `set automation write` also accepts `device.<i>.param.<id>` in Python only.
+- The Rust binary does not implement these (the installed release binary rejects them as unknown commands). Until they are ported, run them with `.venv/bin/ableton-cli` or `uv run ableton-cli`.
+
 ---
 
 ## Critical Safety & Harness Rules

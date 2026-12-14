@@ -318,6 +318,11 @@ ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ P
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-128.als --bpm 128
 ableton-cli set tempo set --path ./Song\ Project/Song.als --out ./Song\ Project/Song-124.als --bpm 124 --keep-seconds --anchor-beat 64
 ableton-cli set plugins list --format vst3
+ableton-cli set plugins params --path ./Song\ Project/Song.als --track-index 0 --device-index 0 --available
+ableton-cli set plugins configure --path ./Song\ Project/Song.als --out ./Song\ Project/Song-cfg.als --track-index 0 --device-index 0 --parameter MasterVol --parameter "Fil Cutoff"
+ableton-cli set automation write --path ./Song\ Project/Song-cfg.als --out ./Song\ Project/Song-cut.als --track-index 0 --target device.0.param.45 --points-json '[{"time":0,"value":0.2},{"time":32,"value":0.9}]'
+ableton-cli set plugins preset --path ./Song\ Project/Song.als --out ./Song\ Project/Song-preset.als --track-index 0 --device-index 0 --preset ./Presets/Lead.fxp
+ableton-cli set modulator map --path ./Song\ Project/Song.als --out ./Song\ Project/Song-lfo.als --track-index 0 --device-index 1 --slot 1 --target device.0.param.45
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-sends.als --track-name Keys --target send.0 --points-json '[{"time":0,"value":0.1},{"time":32,"value":0.6}]'
 ableton-cli set automation write --path ./Song\ Project/Song.als --out ./Song\ Project/Song-tempo.als --main --target mixer.tempo --points-json '[{"time":0,"value":120},{"time":128,"value":132}]'
 ableton-cli set automation shape --path ./Song\ Project/Song.als --out ./Song\ Project/Song-curve.als --main --target mixer.tempo --shape scurve --from 120 --to 132 --start 0 --length 32 --resolution 8
@@ -919,6 +924,10 @@ ableton-cli --output json ping
 - `lint_live_set` -> `ableton-cli --output json set lint --path <set.als>`
 - `diff_live_set` -> `ableton-cli --output json set diff --from <a.als> --to <b.als>`
 - `write_live_set_automation` -> `ableton-cli --output json set automation write --path <set.als> --out <new.als> --track-index <track> --target <target> --points-json '<json>'`
+- `list_live_set_plugin_parameters` -> `ableton-cli --output json set plugins params --path <set.als> --track-index <track> --device-index <device> --available`
+- `configure_live_set_plugin_parameters` -> `ableton-cli --output json set plugins configure --path <set.als> --out <new.als> --track-index <track> --device-index <device> --parameter <id-or-name>`
+- `load_live_set_plugin_preset` -> `ableton-cli --output json set plugins preset --path <set.als> --out <new.als> --track-index <track> --device-index <device> --preset <preset-file>`
+- `map_live_set_lfo` -> `ableton-cli --output json set modulator map --path <set.als> --out <new.als> --track-index <track> --device-index <lfo> --slot <1-8> --target <target>`
 - `execute_batch` -> `ableton-cli --output json batch run (--steps-file <path> | --steps-json '<json>' | --steps-stdin) [--continue-on-error]`
 
 ## Examples

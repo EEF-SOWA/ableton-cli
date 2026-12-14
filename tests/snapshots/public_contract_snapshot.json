@@ -22368,6 +22368,462 @@
         "requires_confirmation": false
       }
     },
+    "set modulator map": {
+      "args": {
+        "additional_properties": false,
+        "properties": {
+          "device_index": {
+            "type": "integer"
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "out": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "return_track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slot": {
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_main": {
+            "type": "boolean"
+          },
+          "target_return_track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "target_track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "target_track_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "out",
+          "device_index",
+          "slot",
+          "target",
+          "track_index",
+          "track_name",
+          "return_track_index",
+          "main",
+          "target_track_index",
+          "target_track_name",
+          "target_return_track_index",
+          "target_main"
+        ],
+        "type": "object"
+      },
+      "errors": {
+        "codes": [
+          "ABLETON_NOT_REACHABLE",
+          "BATCH_ASSERT_FAILED",
+          "BATCH_PREFLIGHT_FAILED",
+          "BATCH_RETRY_EXHAUSTED",
+          "BATCH_STEP_FAILED",
+          "CONFIG_INVALID",
+          "CONFIRMATION_REQUIRED",
+          "INSTALL_TARGET_NOT_FOUND",
+          "INTERNAL_ERROR",
+          "INVALID_ARGUMENT",
+          "NOT_IMPLEMENTED",
+          "PLUGIN_INSTALL_FAILED",
+          "PLUGIN_INVALID",
+          "PLUGIN_LOAD_FAILED",
+          "PROTOCOL_CONNECTION_CLOSED",
+          "PROTOCOL_INVALID_RESPONSE",
+          "PROTOCOL_MALFORMED_JSON",
+          "PROTOCOL_REQUEST_ID_MISMATCH",
+          "PROTOCOL_VERSION_MISMATCH",
+          "READ_ONLY_VIOLATION",
+          "REMOTE_BUSY",
+          "REMOTE_SCRIPT_INCOMPATIBLE",
+          "REMOTE_SCRIPT_NOT_INSTALLED",
+          "SET_FILE_INVALID",
+          "SET_INTEGRITY_FAILED",
+          "SET_SCHEMA_UNSUPPORTED",
+          "SKILL_SOURCE_NOT_FOUND",
+          "TIMEOUT",
+          "UNAUTHORIZED",
+          "UNSUPPORTED_OS"
+        ]
+      },
+      "result": {
+        "additional_properties": false,
+        "properties": {
+          "device_index": {
+            "type": "integer"
+          },
+          "out": {
+            "type": "string"
+          },
+          "parameter": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "replaced": {
+            "type": "boolean"
+          },
+          "scope": {
+            "additional_properties": false,
+            "properties": {
+              "index": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "index",
+              "name"
+            ],
+            "type": "object"
+          },
+          "slot": {
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_scope": {
+            "additional_properties": false,
+            "properties": {
+              "index": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "index",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "path",
+          "out",
+          "scope",
+          "device_index",
+          "slot",
+          "target_scope",
+          "target",
+          "parameter",
+          "replaced"
+        ],
+        "type": "object"
+      },
+      "side_effect": {
+        "idempotent": false,
+        "kind": "write",
+        "requires_confirmation": false
+      }
+    },
+    "set plugins configure": {
+      "args": {
+        "additional_properties": false,
+        "properties": {
+          "db": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_index": {
+            "type": "integer"
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "out": {
+            "type": "string"
+          },
+          "parameter": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "return_track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "out",
+          "device_index",
+          "parameter",
+          "track_index",
+          "track_name",
+          "return_track_index",
+          "main",
+          "db"
+        ],
+        "type": "object"
+      },
+      "errors": {
+        "codes": [
+          "ABLETON_NOT_REACHABLE",
+          "BATCH_ASSERT_FAILED",
+          "BATCH_PREFLIGHT_FAILED",
+          "BATCH_RETRY_EXHAUSTED",
+          "BATCH_STEP_FAILED",
+          "CONFIG_INVALID",
+          "CONFIRMATION_REQUIRED",
+          "INSTALL_TARGET_NOT_FOUND",
+          "INTERNAL_ERROR",
+          "INVALID_ARGUMENT",
+          "NOT_IMPLEMENTED",
+          "PLUGIN_INSTALL_FAILED",
+          "PLUGIN_INVALID",
+          "PLUGIN_LOAD_FAILED",
+          "PROTOCOL_CONNECTION_CLOSED",
+          "PROTOCOL_INVALID_RESPONSE",
+          "PROTOCOL_MALFORMED_JSON",
+          "PROTOCOL_REQUEST_ID_MISMATCH",
+          "PROTOCOL_VERSION_MISMATCH",
+          "READ_ONLY_VIOLATION",
+          "REMOTE_BUSY",
+          "REMOTE_SCRIPT_INCOMPATIBLE",
+          "REMOTE_SCRIPT_NOT_INSTALLED",
+          "SET_FILE_INVALID",
+          "SET_INTEGRITY_FAILED",
+          "SET_SCHEMA_UNSUPPORTED",
+          "SKILL_SOURCE_NOT_FOUND",
+          "TIMEOUT",
+          "UNAUTHORIZED",
+          "UNSUPPORTED_OS"
+        ]
+      },
+      "result": {
+        "additional_properties": false,
+        "properties": {
+          "added": {
+            "items": {
+              "additional_properties": false,
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "visual_index": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "visual_index",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "already_configured": {
+            "items": {
+              "additional_properties": false,
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "item_count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "item_count",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "device": {
+            "additional_properties": false,
+            "properties": {
+              "format": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "format",
+              "name"
+            ],
+            "type": "object"
+          },
+          "free_slots": {
+            "additional_properties": false,
+            "properties": {
+              "enum": {
+                "type": "integer"
+              },
+              "float": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "float",
+              "enum"
+            ],
+            "type": "object"
+          },
+          "out": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "scope": {
+            "additional_properties": false,
+            "properties": {
+              "index": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "index",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "path",
+          "out",
+          "scope",
+          "device",
+          "added",
+          "already_configured",
+          "free_slots"
+        ],
+        "type": "object"
+      },
+      "side_effect": {
+        "idempotent": false,
+        "kind": "write",
+        "requires_confirmation": false
+      }
+    },
     "set plugins list": {
       "args": {
         "type": "object"
@@ -22412,6 +22868,411 @@
       "side_effect": {
         "idempotent": true,
         "kind": "read",
+        "requires_confirmation": false
+      }
+    },
+    "set plugins params": {
+      "args": {
+        "additional_properties": false,
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "db": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_index": {
+            "type": "integer"
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "return_track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "device_index",
+          "track_index",
+          "track_name",
+          "return_track_index",
+          "main",
+          "available",
+          "db"
+        ],
+        "type": "object"
+      },
+      "errors": {
+        "codes": [
+          "ABLETON_NOT_REACHABLE",
+          "BATCH_ASSERT_FAILED",
+          "BATCH_PREFLIGHT_FAILED",
+          "BATCH_RETRY_EXHAUSTED",
+          "BATCH_STEP_FAILED",
+          "CONFIG_INVALID",
+          "CONFIRMATION_REQUIRED",
+          "INSTALL_TARGET_NOT_FOUND",
+          "INTERNAL_ERROR",
+          "INVALID_ARGUMENT",
+          "NOT_IMPLEMENTED",
+          "PLUGIN_INSTALL_FAILED",
+          "PLUGIN_INVALID",
+          "PLUGIN_LOAD_FAILED",
+          "PROTOCOL_CONNECTION_CLOSED",
+          "PROTOCOL_INVALID_RESPONSE",
+          "PROTOCOL_MALFORMED_JSON",
+          "PROTOCOL_REQUEST_ID_MISMATCH",
+          "PROTOCOL_VERSION_MISMATCH",
+          "READ_ONLY_VIOLATION",
+          "REMOTE_BUSY",
+          "REMOTE_SCRIPT_INCOMPATIBLE",
+          "REMOTE_SCRIPT_NOT_INSTALLED",
+          "SET_FILE_INVALID",
+          "SET_INTEGRITY_FAILED",
+          "SET_SCHEMA_UNSUPPORTED",
+          "SKILL_SOURCE_NOT_FOUND",
+          "TIMEOUT",
+          "UNAUTHORIZED",
+          "UNSUPPORTED_OS"
+        ]
+      },
+      "result": {
+        "additional_properties": false,
+        "properties": {
+          "available": {
+            "items": {
+              "additional_properties": false,
+              "properties": {
+                "configured": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "item_count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "item_count",
+                "value",
+                "configured"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "configured": {
+            "items": {
+              "additional_properties": false,
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "visual_index": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "visual_index",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "device": {
+            "additional_properties": false,
+            "properties": {
+              "format": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "format",
+              "name"
+            ],
+            "type": "object"
+          },
+          "free_slots": {
+            "additional_properties": false,
+            "properties": {
+              "enum": {
+                "type": "integer"
+              },
+              "float": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "float",
+              "enum"
+            ],
+            "type": "object"
+          },
+          "path": {
+            "type": "string"
+          },
+          "scope": {
+            "additional_properties": false,
+            "properties": {
+              "index": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "index",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "path",
+          "scope",
+          "device",
+          "free_slots",
+          "configured",
+          "available"
+        ],
+        "type": "object"
+      },
+      "side_effect": {
+        "idempotent": true,
+        "kind": "read",
+        "requires_confirmation": false
+      }
+    },
+    "set plugins preset": {
+      "args": {
+        "additional_properties": false,
+        "properties": {
+          "device_index": {
+            "type": "integer"
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "out": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "return_track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_index": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "out",
+          "device_index",
+          "preset",
+          "track_index",
+          "track_name",
+          "return_track_index",
+          "main"
+        ],
+        "type": "object"
+      },
+      "errors": {
+        "codes": [
+          "ABLETON_NOT_REACHABLE",
+          "BATCH_ASSERT_FAILED",
+          "BATCH_PREFLIGHT_FAILED",
+          "BATCH_RETRY_EXHAUSTED",
+          "BATCH_STEP_FAILED",
+          "CONFIG_INVALID",
+          "CONFIRMATION_REQUIRED",
+          "INSTALL_TARGET_NOT_FOUND",
+          "INTERNAL_ERROR",
+          "INVALID_ARGUMENT",
+          "NOT_IMPLEMENTED",
+          "PLUGIN_INSTALL_FAILED",
+          "PLUGIN_INVALID",
+          "PLUGIN_LOAD_FAILED",
+          "PROTOCOL_CONNECTION_CLOSED",
+          "PROTOCOL_INVALID_RESPONSE",
+          "PROTOCOL_MALFORMED_JSON",
+          "PROTOCOL_REQUEST_ID_MISMATCH",
+          "PROTOCOL_VERSION_MISMATCH",
+          "READ_ONLY_VIOLATION",
+          "REMOTE_BUSY",
+          "REMOTE_SCRIPT_INCOMPATIBLE",
+          "REMOTE_SCRIPT_NOT_INSTALLED",
+          "SET_FILE_INVALID",
+          "SET_INTEGRITY_FAILED",
+          "SET_SCHEMA_UNSUPPORTED",
+          "SKILL_SOURCE_NOT_FOUND",
+          "TIMEOUT",
+          "UNAUTHORIZED",
+          "UNSUPPORTED_OS"
+        ]
+      },
+      "result": {
+        "additional_properties": false,
+        "properties": {
+          "device": {
+            "additional_properties": false,
+            "properties": {
+              "format": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "format",
+              "name"
+            ],
+            "type": "object"
+          },
+          "out": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "scope": {
+            "additional_properties": false,
+            "properties": {
+              "index": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "index",
+              "name"
+            ],
+            "type": "object"
+          },
+          "updated_parameters": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "out",
+          "scope",
+          "device",
+          "preset",
+          "updated_parameters"
+        ],
+        "type": "object"
+      },
+      "side_effect": {
+        "idempotent": false,
+        "kind": "write",
         "requires_confirmation": false
       }
     },

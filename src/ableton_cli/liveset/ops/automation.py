@@ -32,7 +32,7 @@ REGULAR_TRACK_TAGS = frozenset({"MidiTrack", "AudioTrack", "GroupTrack"})
 _MIXER_TARGETS = {"mixer.volume": "Volume", "mixer.pan": "Pan", "mixer.tempo": "Tempo"}
 _TARGET_HINT = (
     "Use mixer.volume, mixer.pan, mixer.tempo (main track), send.<index> "
-    "or device.<index>.<ParameterTag>."
+    "device.<index>.<ParameterTag> or device.<index>.param.<PluginParameterId>."
 )
 
 
@@ -133,7 +133,28 @@ def _device_parameter_error(device: ET.Element, tag: str) -> AppError:
     return _invalid(f"{tag} is a choice parameter, which is not supported", hint)
 
 
-def _device_parameter(owner: ET.Element, target: str) -> ET.Element:
+def _plugin_parameter(device: ET.Element, raw_id: str) -> tuple[ET.Element, str]:
+    hint = "Configure it first with 'set plugins configure', then use the target it reports."
+    if device.tag not in {"PluginDevice", "AuPluginDevice"}:
+        raise _invalid(f"{device.tag} is not a plug-in device", "Use device.<index>.<Tag>.")
+    if not raw_id.isdigit():
+        raise _invalid(f"plug-in parameter ID must be a number, got {raw_id!r}", hint)
+    for slot in device.findall("ParameterList/*"):
+        slot_id = slot.find("ParameterId")
+        if slot_id is None or slot_id.get("Value") != raw_id:
+            continue
+        value = slot.find("ParameterValue")
+        name = slot.find("ParameterName")
+        label = name.get("Value", raw_id) if name is not None else raw_id
+        if value is None or not _is_float_parameter(value):
+            raise _invalid(
+                f"plug-in parameter {label!r} is not continuous, which is not supported", hint
+            )
+        return value, label
+    raise _invalid(f"plug-in parameter {raw_id} is not configured on this device", hint)
+
+
+def _device_parameter(owner: ET.Element, target: str) -> tuple[ET.Element, str]:
     parts = target.split(".", 2)
     if len(parts) != 3 or not parts[1].isdigit() or not parts[2]:
         raise _invalid(f"unknown target {target!r}", _TARGET_HINT)
@@ -144,10 +165,12 @@ def _device_parameter(owner: ET.Element, target: str) -> ET.Element:
             f"device index out of range: {index}",
             "Use a top-level device index from 'set inspect'.",
         )
+    if parts[2].startswith("param."):
+        return _plugin_parameter(devices[index], parts[2].removeprefix("param."))
     parameter = devices[index].find(parts[2])
     if parameter is None or not _is_float_parameter(parameter):
         raise _device_parameter_error(devices[index], parts[2])
-    return parameter
+    return parameter, parameter.tag
 
 
 def _send_parameter(owner: ET.Element, target: str) -> ET.Element:
@@ -165,15 +188,17 @@ def _send_parameter(owner: ET.Element, target: str) -> ET.Element:
 
 def _parameter(
     document: LiveSetDocument, owner: ET.Element, scope: AutomationScope, target: str
-) -> ET.Element:
+) -> tuple[ET.Element, str]:
     if target in _MIXER_TARGETS:
         if target == "mixer.tempo" and scope.kind != "main":
             raise _invalid("mixer.tempo is available only on the main track", "Pass --main.")
-        return require(
+        mixer = require(
             document, owner, f"DeviceChain/Mixer/{_MIXER_TARGETS[target]}", where=owner.tag
         )
+        return mixer, mixer.tag
     if target.startswith("send."):
-        return _send_parameter(owner, target)
+        send = _send_parameter(owner, target)
+        return send, send.tag
     if target.startswith("device."):
         return _device_parameter(owner, target)
     raise _invalid(f"unknown target {target!r}", _TARGET_HINT)
@@ -263,7 +288,7 @@ def write_automation(
     points: list[dict[str, float]],
 ) -> dict[str, Any]:
     owner, scope_payload = _owner(document, scope)
-    parameter = _parameter(document, owner, scope, target)
+    parameter, label = _parameter(document, owner, scope, target)
     _validate_points(points, *_value_range(document, parameter))
     envelopes = require(document, owner, "AutomationEnvelopes/Envelopes", where=owner.tag)
     target_id = require(document, parameter, "AutomationTarget", where=parameter.tag).get("Id", "")
@@ -272,7 +297,7 @@ def write_automation(
     return {
         "scope": scope_payload,
         "target": target,
-        "parameter": parameter.tag,
+        "parameter": label,
         "point_count": len(points),
         "replaced_point_count": replaced,
     }

@@ -12,7 +12,7 @@
 | MIDI 편집·변환 | 클립 및 Arrangement 노트 편집, macOS 오디오→MIDI 메뉴 | 노트·벨로시티 작업, MIDI Tools·MPE 노출 범위 확인 |
 | 오디오 편집 | 클립 속성, 트랜지언트·Groove 도구, Drum Rack 슬라이싱 | Warp·테이크 레인·컴핑의 지원 범위와 Live 버전 요구사항 확인 |
 | 브라우저·라이브러리 | `browser search`, `browser load` 및 명령의 경로·항목 유형 필터 | 팩·프리셋·사용자 라이브러리 탐색과 설치 콘텐츠에 따른 차이 확인 |
-| 디바이스·Rack·플러그인 | `device`, `synth`, `effect`; Configure·내부 프리셋은 GUI 플레이북 | Rack 매크로·체인, 서드파티 파라미터 저장·복구 확인 |
+| 디바이스·Rack·플러그인 | `device`, `synth`, `effect`; Configure·플러그인 프리셋·LFO 매핑은 오프라인 `set plugins`/`set modulator` | Rack 매크로·체인, 서드파티 파라미터 저장·복구 확인 |
 | 믹서·라우팅·사이드체인 | `mixer`, 트랙 라우팅·Send, `master`; 문서상 디바이스 사이드체인은 Compressor 지원 | 리턴·Send 흐름과 다른 디바이스의 라우팅 가용성 확인 |
 | 자동화·모듈레이션 | Session 클립 엔벌로프, 오프라인 `set automation write`, Arrangement GUI 플레이북 | Arrangement 실시간 API, 플러그인 자동화, Max for Live 매핑 확인 |
 | Freeze·Bounce·렌더·내보내기 | macOS `live-menu`에 Freeze·Bounce. `song export`는 API 가용성에 의존 | 테스트용 Set의 Bounce와 최종 오디오 내보내기 검증 |

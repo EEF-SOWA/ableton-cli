@@ -16,6 +16,9 @@ Verified with Ableton Live 12.4 on macOS.
 
 ## Expose plug-in parameters (Configure)
 
+CLI route first: `set plugins params --available` lists the plug-in's parameter IDs, and
+`set plugins configure` writes them into a saved set. Use the steps below only for an unsaved set.
+
 1. Select the track and click the fold triangle in the plug-in's title bar to show its parameter
    panel.
 2. Click `Configure`.
@@ -30,6 +33,9 @@ Verified with Ableton Live 12.4 on macOS.
    `device parameter set`.
 
 ## Map a modulator
+
+CLI route first for Live's LFO: `set modulator map --slot <1-8> --target <target>` on a saved set,
+then `live-set open`. Use the steps below for other modulators.
 
 1. Load the modulator through the CLI, for example `browser search LFO`, then `browser load`.
    Set its rate, shape, and depth with `device parameter select` and `device parameter set-display`.

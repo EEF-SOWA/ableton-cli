@@ -22,6 +22,12 @@ from ..liveset.ops.clip_audio import replace_clip_audio
 from ..liveset.ops.follow_actions import write_follow_action
 from ..liveset.ops.groups import create_group
 from ..liveset.ops.locators import replace_locators
+from ..liveset.ops.modulators import map_lfo
+from ..liveset.ops.plugin_params import (
+    configure_plugin_parameters,
+    list_plugin_parameters,
+    load_plugin_preset,
+)
 from ..liveset.ops.tempo import write_tempo
 from ..liveset.plugins_db import list_scanned_plugins
 from ..liveset.save import require_new_output, save_live_set
@@ -34,15 +40,31 @@ clip_app = typer.Typer(help="Offline clip commands", no_args_is_help=True)
 locators_app = typer.Typer(help="Arrangement locators", no_args_is_help=True)
 group_app = typer.Typer(help="Track group commands", no_args_is_help=True)
 tempo_app = typer.Typer(help="Tempo commands", no_args_is_help=True)
-plugins_app = typer.Typer(help="Offline Live plug-in database", no_args_is_help=True)
+plugins_app = typer.Typer(
+    help="Offline Live plug-in database and plug-in parameters", no_args_is_help=True
+)
+modulator_app = typer.Typer(help="Max for Live modulator mappings", no_args_is_help=True)
 set_app.add_typer(automation_app, name="automation")
 set_app.add_typer(clip_app, name="clip")
 set_app.add_typer(locators_app, name="locators")
 set_app.add_typer(group_app, name="group")
 set_app.add_typer(tempo_app, name="tempo")
 set_app.add_typer(plugins_app, name="plugins")
+set_app.add_typer(modulator_app, name="modulator")
 
 SetPathOption = Annotated[Path, typer.Option("--path", help="Live Set (.als) path")]
+DbOption = Annotated[Path | None, typer.Option("--db", help="Explicit Live-plugins-*.db path")]
+TrackIndexOption = Annotated[
+    int | None, typer.Option("--track-index", min=0, help="Regular track index")
+]
+TrackNameOption = Annotated[str | None, typer.Option("--track-name", help="Track name")]
+ReturnTrackIndexOption = Annotated[
+    int | None, typer.Option("--return-track-index", min=0, help="Return track index")
+]
+MainOption = Annotated[bool, typer.Option("--main", help="Target the main track")]
+DeviceIndexOption = Annotated[
+    int, typer.Option("--device-index", min=0, help="Top-level plug-in device index")
+]
 FOLLOW_ACTION_HELP = "play-again | stop | previous | next | first | last | any | other | none"
 
 
@@ -568,3 +590,242 @@ def set_plugins_list(
 
 def register(app: typer.Typer) -> None:
     app.add_typer(set_app, name="set")
+
+
+@plugins_app.command("params")
+def set_plugins_params(
+    ctx: typer.Context,
+    path: SetPathOption,
+    device_index: DeviceIndexOption,
+    track_index: TrackIndexOption = None,
+    track_name: TrackNameOption = None,
+    return_track_index: ReturnTrackIndexOption = None,
+    main: MainOption = False,
+    available: Annotated[
+        bool,
+        typer.Option(
+            "--available",
+            help="Also load the installed plug-in and list every automatable parameter",
+        ),
+    ] = False,
+    db: DbOption = None,
+) -> None:
+    def _run() -> dict[str, Any]:
+        scope = _automation_scope(track_index, track_name, return_track_index, main)
+        return list_plugin_parameters(
+            load_live_set(path), scope, device_index, available=available, db=db
+        )
+
+    execute_command(
+        ctx,
+        command="set plugins params",
+        args={
+            "path": str(path),
+            "device_index": device_index,
+            "track_index": track_index,
+            "track_name": track_name,
+            "return_track_index": return_track_index,
+            "main": main,
+            "available": available,
+            "db": str(db) if db is not None else None,
+        },
+        action=_run,
+    )
+
+
+@plugins_app.command("preset")
+def set_plugins_preset(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    device_index: DeviceIndexOption,
+    preset: Annotated[
+        Path,
+        typer.Option(
+            "--preset",
+            help="Preset file: .vstpreset (VST3), .fxp/.fxb (VST2) or .aupreset (AU)",
+        ),
+    ],
+    track_index: TrackIndexOption = None,
+    track_name: TrackNameOption = None,
+    return_track_index: ReturnTrackIndexOption = None,
+    main: MainOption = False,
+) -> None:
+    command = "set plugins preset"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        scope = _automation_scope(track_index, track_name, return_track_index, main)
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = load_plugin_preset(document, scope, device_index, preset)
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={
+            "path": str(path),
+            "out": str(out),
+            "device_index": device_index,
+            "preset": str(preset),
+            "track_index": track_index,
+            "track_name": track_name,
+            "return_track_index": return_track_index,
+            "main": main,
+        },
+        action=_run,
+    )
+
+
+@plugins_app.command("configure")
+def set_plugins_configure(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    device_index: DeviceIndexOption,
+    parameter: Annotated[
+        list[str],
+        typer.Option(
+            "--parameter",
+            help="Plug-in parameter ID or exact name to expose in Live (repeatable)",
+        ),
+    ],
+    track_index: TrackIndexOption = None,
+    track_name: TrackNameOption = None,
+    return_track_index: ReturnTrackIndexOption = None,
+    main: MainOption = False,
+    db: DbOption = None,
+) -> None:
+    command = "set plugins configure"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        scope = _automation_scope(track_index, track_name, return_track_index, main)
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = configure_plugin_parameters(document, scope, device_index, parameter, db=db)
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={
+            "path": str(path),
+            "out": str(out),
+            "device_index": device_index,
+            "parameter": parameter,
+            "track_index": track_index,
+            "track_name": track_name,
+            "return_track_index": return_track_index,
+            "main": main,
+            "db": str(db) if db is not None else None,
+        },
+        action=_run,
+    )
+
+
+def _target_scope(
+    scope: AutomationScope,
+    track_index: int | None,
+    track_name: str | None,
+    return_track_index: int | None,
+    main: bool,
+) -> AutomationScope:
+    given = sum(
+        (track_index is not None, track_name is not None, return_track_index is not None, main)
+    )
+    if given == 0:
+        return scope
+    if given > 1:
+        raise invalid_argument(
+            message="Pass at most one target track selector",
+            hint=(
+                "Use one of --target-track-index, --target-track-name, "
+                "--target-return-track-index or --target-main."
+            ),
+        )
+    if main:
+        return AutomationScope("main")
+    if return_track_index is not None:
+        return AutomationScope("return", index=return_track_index)
+    return AutomationScope("track", index=track_index, name=track_name)
+
+
+@modulator_app.command("map")
+def set_modulator_map(
+    ctx: typer.Context,
+    path: SetPathOption,
+    out: Annotated[Path, typer.Option("--out", help="New Live Set (.als) path to write")],
+    device_index: Annotated[
+        int, typer.Option("--device-index", min=0, help="Top-level LFO device index")
+    ],
+    slot: Annotated[int, typer.Option("--slot", min=1, max=8, help="LFO map slot (1-8)")],
+    target: Annotated[
+        str,
+        typer.Option(
+            "--target",
+            help=(
+                "mixer.volume | mixer.pan | send.<index> | device.<index>.<ParameterTag> | "
+                "device.<index>.param.<PluginParameterId>"
+            ),
+        ),
+    ],
+    track_index: TrackIndexOption = None,
+    track_name: TrackNameOption = None,
+    return_track_index: ReturnTrackIndexOption = None,
+    main: MainOption = False,
+    target_track_index: Annotated[
+        int | None,
+        typer.Option("--target-track-index", min=0, help="Target regular track index"),
+    ] = None,
+    target_track_name: Annotated[
+        str | None, typer.Option("--target-track-name", help="Target track name")
+    ] = None,
+    target_return_track_index: Annotated[
+        int | None,
+        typer.Option("--target-return-track-index", min=0, help="Target return track index"),
+    ] = None,
+    target_main: Annotated[
+        bool, typer.Option("--target-main", help="Target a parameter on the main track")
+    ] = False,
+) -> None:
+    command = "set modulator map"
+
+    def _run() -> dict[str, Any]:
+        if get_runtime(ctx).read_only:
+            raise read_only_violation(command)
+        scope = _automation_scope(track_index, track_name, return_track_index, main)
+        target_scope = _target_scope(
+            scope, target_track_index, target_track_name, target_return_track_index, target_main
+        )
+        require_new_output(path, out)
+        document = load_live_set(path)
+        summary = map_lfo(document, scope, device_index, slot, target_scope, target)
+        save_live_set(document, out)
+        return {"path": str(path), "out": str(out), **summary}
+
+    execute_command(
+        ctx,
+        command=command,
+        args={
+            "path": str(path),
+            "out": str(out),
+            "device_index": device_index,
+            "slot": slot,
+            "target": target,
+            "track_index": track_index,
+            "track_name": track_name,
+            "return_track_index": return_track_index,
+            "main": main,
+            "target_track_index": target_track_index,
+            "target_track_name": target_track_name,
+            "target_return_track_index": target_return_track_index,
+            "target_main": target_main,
+        },
+        action=_run,
+    )

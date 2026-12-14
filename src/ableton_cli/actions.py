@@ -646,6 +646,50 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
         capability="Write one arrangement automation lane into a new Live Set file.",
     ),
     StableActionMapping(
+        action="list_live_set_plugin_parameters",
+        command=(
+            "ableton-cli --output json set plugins params --path <set.als> "
+            "--track-index <track> --device-index <device> --available"
+        ),
+        capability=(
+            "List a plug-in device's configured parameters and every automatable parameter "
+            "of the installed plug-in."
+        ),
+    ),
+    StableActionMapping(
+        action="configure_live_set_plugin_parameters",
+        command=(
+            "ableton-cli --output json set plugins configure --path <set.als> --out <new.als> "
+            "--track-index <track> --device-index <device> --parameter <id-or-name>"
+        ),
+        capability=(
+            "Expose plug-in parameters to Live (Configure) in a new Live Set file so the CLI "
+            "can set and automate them."
+        ),
+    ),
+    StableActionMapping(
+        action="load_live_set_plugin_preset",
+        command=(
+            "ableton-cli --output json set plugins preset --path <set.als> --out <new.als> "
+            "--track-index <track> --device-index <device> --preset <preset-file>"
+        ),
+        capability=(
+            "Load a plug-in preset file (.vstpreset, .fxp/.fxb, .aupreset) into a plug-in "
+            "device of a new Live Set file."
+        ),
+    ),
+    StableActionMapping(
+        action="map_live_set_lfo",
+        command=(
+            "ableton-cli --output json set modulator map --path <set.als> --out <new.als> "
+            "--track-index <track> --device-index <lfo> --slot <1-8> --target <target>"
+        ),
+        capability=(
+            "Map one slot of Live's built-in Max for Live LFO to a parameter in a new Live "
+            "Set file."
+        ),
+    ),
+    StableActionMapping(
         action="execute_batch",
         command=(
             "ableton-cli --output json batch run (--steps-file <path> | --steps-"

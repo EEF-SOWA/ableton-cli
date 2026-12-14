@@ -7,11 +7,14 @@ Verified with Serum 2 (VST3, Xfer Records) in Ableton Live 12.4.
     ableton-cli --output json browser search Serum --item-type loadable
     ableton-cli --output json browser load <track> <uri-from-search>
 
-Right after loading, `device parameters list` reports only `Device On`. Everything below needs
-Computer Use until the parameters are configured
-(see [../ableton-live.md](../ableton-live.md#expose-plug-in-parameters-configure)).
+Right after loading, `device parameters list` reports only `Device On`. Save the set, then expose
+parameters offline with `set plugins configure` (`set plugins params --available` lists Serum's
+IDs). The GUI steps below cover what the CLI cannot reach.
 
 ## Load a preset
+
+CLI route: `set plugins preset --preset <file.fxp>` on a saved set with Serum as VST2, then
+`live-set open`. The VST2 path was verified with Serum's `.fxp` presets.
 
 1. Open the plug-in window and click the browser icon to the left of `MENU` in the header.
 2. Narrow the list down using one of these:
@@ -38,4 +41,4 @@ arpeggio, `FX` effects.
 - Bass: a reese preset, with the `FM` and `DETUNE` macros raised. Then a Live Compressor sidechained
   to the drums (CLI), and a Live LFO mapped to a configured filter macro.
 - Automation: expose a macro with Configure, then draw an arrangement ramp on it across a section.
-  `set automation write` cannot target plug-in parameters.
+  Offline: `set automation write --target device.<d>.param.<id>` after `set plugins configure`.

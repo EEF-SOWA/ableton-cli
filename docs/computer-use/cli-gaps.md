@@ -20,11 +20,11 @@ If the terminal lacks the Accessibility grant for `osascript`, the dialog read a
 | Save the set | CLI: `live-set save` | `song save` fails with `not_supported_by_live_api`; the menu route works |
 | Back to arrangement | CLI: `lom set song back_to_arranger false`. Per track: `lom set track back_to_arranger false --track N` (needs a Live restart after updating the Remote Script). Menu fallback: `live-menu run Playback "Back to Arrangement"` | `session capture` lights the button and the take keeps playing over the arrangement; `session stop-all-clips` only stops the take. Setting the song property is not yet verified in Live |
 | Clip follow actions | Offline: `set follow-action` on a saved set (session clip by scene, arrangement clip by start), then `live-set open`. GUI (Launch box, key `L`) for live edits | `Clip` exposes launch mode and quantization but no follow-action properties, and no menu item sets them |
-| Arrangement automation in the open set | Offline: `set automation write` on a saved set for native device parameters, then `live-set open`. GUI for plug-in parameters | Live 12 refuses envelopes on arrangement clips, so the Remote Script writes session clip envelopes only. Plug-in parameters have no XML tag in the set file |
-| Pick a plug-in's internal preset | GUI only ([plugins/serum-2.md](plugins/serum-2.md#load-a-preset)) | Preset browsers inside plug-ins are invisible to the Live API and the menu bar |
-| Edit plug-in sound parameters (oscillators, macros, internal FX, internal LFOs) | GUI only ([plugins/serum-2.md](plugins/serum-2.md#edit-macros-and-fx)); after Configure, CLI `device parameter set` | VST3/AU plug-ins expose only `Device On` until they are configured |
-| Configure (expose plug-in parameters to Live) | GUI only ([ableton-live.md](ableton-live.md#expose-plug-in-parameters-configure)) | Configure mode is a device-title-bar button, not a menu item or API call |
-| Map a modulator (LFO, Shaper, Envelope Follower) to a parameter | GUI only ([ableton-live.md](ableton-live.md#map-a-modulator)) | The Max for Live `Map` button cannot be pressed through the API or a menu |
+| Arrangement automation in the open set | Offline: `set automation write` on a saved set, then `live-set open`. Plug-in parameters need `set plugins configure` first, then `--target device.<d>.param.<id>` | Live 12 refuses envelopes on arrangement clips, so the Remote Script writes session clip envelopes only |
+| Pick a plug-in's internal preset | Offline: `set plugins preset --preset <file>` (`.fxp`/`.fxb`, `.vstpreset`, `.aupreset`), then `live-set open`. GUI for the plug-in's own browser ([plugins/serum-2.md](plugins/serum-2.md#load-a-preset)) | Preset browsers inside plug-ins are invisible to the Live API and the menu bar. VST2 presets were verified in Live; VST3 and AU preset files are not yet verified in Live |
+| Edit plug-in sound parameters (oscillators, macros, internal FX, internal LFOs) | After Configure, CLI `device parameter set`. GUI for anything the plug-in does not expose as a parameter ([plugins/serum-2.md](plugins/serum-2.md#edit-macros-and-fx)) | Plug-ins with more than 128 parameters expose only `Device On` until they are configured |
+| Configure (expose plug-in parameters to Live) | Offline: `set plugins params --available` for the IDs, `set plugins configure`, then `live-set open`. GUI fallback in [ableton-live.md](ableton-live.md#expose-plug-in-parameters-configure) | Configure mode is a device-title-bar button, not a menu item or API call. The set file keeps configured parameters in fixed slots |
+| Map a modulator (LFO, Shaper, Envelope Follower) to a parameter | Offline for Live's LFO: `set modulator map --slot <1-8> --target <target>`, then `live-set open`. GUI for other modulators ([ableton-live.md](ableton-live.md#map-a-modulator)) | The Max for Live `Map` button cannot be pressed through the API or a menu. The LFO slot layout was recorded from Live 12.4, and other modulators use different patches |
 | Export audio to a file | Menu opens the dialog: `live-menu run File "Export Audio/Video..."`; the dialog's fields and Export button are GUI only. CLI alternatives that stay inside Live: `session capture-mix` and `session capture-tracks` record the main output in real time into clips | `song export audio` fails with `not_supported_by_live_api`: Live 12.4.6 has no `Application.export_audio` |
 | Replace a clip's audio file | Offline: `set clip replace-audio --path Set.als --out Set-v2.als --track-index N (--scene S \| --start B) --audio-path new.wav` (preserves warp markers, gain, and envelopes. Add `--clamp-markers` to cap clip and loop end markers at the replacement WAV length while preserving arrangement placement), then `live-set open`. Online alternative: `arrangement clip delete` + `create --audio-path` (drops warp/gain/envelopes) | `clip file replace` and `arrangement clip file replace` need `Clip.replace_file`, which Live 12.4.6 does not expose |
 | Any other menu item | `live-menu list`, then `live-menu run MENU ITEM [--track N]` | Items that are greyed out or missing fail with an explicit error |
@@ -37,12 +37,16 @@ If the terminal lacks the Accessibility grant for `osascript`, the dialog read a
   `device parameter set`.
 - Loading plug-ins and Max for Live devices: `browser search`, then `browser load`.
 - Compressor sidechain routing: `device sidechain set`.
-- Offline arrangement automation for native device parameters on a saved set: `set automation write`.
+- Offline arrangement automation on a saved set: `set automation write`, including configured
+  plug-in parameters.
+- Offline Configure, preset loading and LFO mapping on a saved set: `set plugins configure`,
+  `set plugins preset` and `set modulator map`.
 
 ## Limits that Computer Use does not remove
 
-- `set automation write` cannot target plug-in parameters, because they have no XML tag in the set
-  file. Draw plug-in automation in the GUI instead.
+- `set automation write` reaches plug-in parameters only after they are configured.
+- Offline commands edit a saved set. Changes to the open set need `live-set save` first and
+  `live-set open` afterwards.
 - `device sidechain` works on Compressor only.
 - Live 12 modulators do not change a parameter's base value, so `device parameters list` cannot
   confirm a modulator mapping. Confirm it on screen: the modulator's `Map` slot shows the target

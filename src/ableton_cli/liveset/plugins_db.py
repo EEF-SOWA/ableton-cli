@@ -122,3 +122,31 @@ def list_scanned_plugins(
         )
 
     return {"db_path": str(resolved), "count": len(items), "plugins": items}
+
+
+def vst3_module_path(db_path: Path | None, class_id: bytes) -> Path | None:
+    """The installed module of a VST3 class, from the class ID Live keeps in its plug-in DB."""
+    hexed = class_id.hex()
+    uuid = "-".join((hexed[:8], hexed[8:12], hexed[12:16], hexed[16:20], hexed[20:]))
+    resolved = resolve_plugin_db_path(db_path)
+    conn = sqlite3.connect(f"file:{resolved}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            """
+            SELECT pm.path FROM plugins AS p
+            JOIN plugin_modules AS pm ON p.module_id = pm.module_id
+            WHERE p.dev_identifier LIKE 'device:vst3:%' AND lower(p.dev_identifier) LIKE ?
+            ORDER BY p.plugin_id DESC LIMIT 1
+            """,
+            (f"%:{uuid}",),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        raise AppError(
+            error_code=ErrorCode.INVALID_ARGUMENT,
+            message=f"Invalid Live plugin database {resolved.name}: {exc}",
+            hint="Pass a valid Ableton Live-plugins-*.db SQLite file.",
+            exit_code=ExitCode.INVALID_ARGUMENT,
+        ) from exc
+    finally:
+        conn.close()
+    return Path(row[0]) if row and row[0] else None

@@ -38,6 +38,30 @@ _TRACK_BASE = {
 _NULLABLE_STRING = {"type": ["string", "null"]}
 _NULLABLE_NUMBER = {"type": ["number", "null"]}
 _NULLABLE_BOOLEAN = {"type": ["boolean", "null"]}
+_SCOPE = _object({"kind": _STRING, "index": _NULLABLE_INTEGER, "name": _NULLABLE_STRING})
+_PLUGIN_DEVICE = _object({"index": _INTEGER, "format": _STRING, "name": _STRING})
+_FREE_SLOTS = _object({"float": _INTEGER, "enum": _INTEGER})
+_CONFIGURED_PARAMETER = _object(
+    {
+        "id": _INTEGER,
+        "name": _STRING,
+        "kind": _STRING,
+        "visual_index": _INTEGER,
+        "target": _STRING,
+    }
+)
+_SCANNED_PARAMETER = {
+    "id": _INTEGER,
+    "name": _STRING,
+    "item_count": _NULLABLE_INTEGER,
+    "value": _NULLABLE_NUMBER,
+}
+_TRACK_SELECTOR_ARGS = {
+    "track_index": _NULLABLE_INTEGER,
+    "track_name": _NULLABLE_STRING,
+    "return_track_index": _NULLABLE_INTEGER,
+    "main": _BOOLEAN,
+}
 
 LIVESET_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
     "set automation write": {
@@ -199,6 +223,103 @@ LIVESET_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
                 "added": {"type": "object"},
                 "removed": {"type": "object"},
                 "changed": {"type": "object"},
+            }
+        ),
+    },
+    "set plugins params": {
+        "args": _object(
+            {
+                "path": _STRING,
+                "device_index": _INTEGER,
+                **_TRACK_SELECTOR_ARGS,
+                "available": _BOOLEAN,
+                "db": _NULLABLE_STRING,
+            }
+        ),
+        "result": _object(
+            {
+                "path": _STRING,
+                "scope": _SCOPE,
+                "device": _PLUGIN_DEVICE,
+                "free_slots": _FREE_SLOTS,
+                "configured": _array(_CONFIGURED_PARAMETER),
+                "available": {
+                    "type": ["array", "null"],
+                    "items": _object({**_SCANNED_PARAMETER, "configured": _BOOLEAN}),
+                },
+            }
+        ),
+    },
+    "set plugins configure": {
+        "args": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "device_index": _INTEGER,
+                "parameter": _array(_STRING),
+                **_TRACK_SELECTOR_ARGS,
+                "db": _NULLABLE_STRING,
+            }
+        ),
+        "result": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "scope": _SCOPE,
+                "device": _PLUGIN_DEVICE,
+                "added": _array(_CONFIGURED_PARAMETER),
+                "already_configured": _array(_object(_SCANNED_PARAMETER)),
+                "free_slots": _FREE_SLOTS,
+            }
+        ),
+    },
+    "set plugins preset": {
+        "args": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "device_index": _INTEGER,
+                "preset": _STRING,
+                **_TRACK_SELECTOR_ARGS,
+            }
+        ),
+        "result": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "scope": _SCOPE,
+                "device": _PLUGIN_DEVICE,
+                "preset": _STRING,
+                "updated_parameters": _INTEGER,
+            }
+        ),
+    },
+    "set modulator map": {
+        "args": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "device_index": _INTEGER,
+                "slot": _INTEGER,
+                "target": _STRING,
+                **_TRACK_SELECTOR_ARGS,
+                "target_track_index": _NULLABLE_INTEGER,
+                "target_track_name": _NULLABLE_STRING,
+                "target_return_track_index": _NULLABLE_INTEGER,
+                "target_main": _BOOLEAN,
+            }
+        ),
+        "result": _object(
+            {
+                "path": _STRING,
+                "out": _STRING,
+                "scope": _SCOPE,
+                "device_index": _INTEGER,
+                "slot": _INTEGER,
+                "target_scope": _SCOPE,
+                "target": _STRING,
+                "parameter": _STRING,
+                "replaced": _BOOLEAN,
             }
         ),
     },
