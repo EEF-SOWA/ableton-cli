@@ -359,13 +359,6 @@ pub fn execute_live_menu(cmd: &LiveMenuCmd, runtime: &Runtime) -> Option<ExitCod
     };
 
     execute_command(runtime, name, args, || {
-        if runtime.headless {
-            return Err(AppError::invalid_argument(
-                "plugin-window requires a visible Live window and cannot run in --headless mode",
-                "Re-run without --headless, or use offline 'set plugins params/configure/preset'.",
-            )
-            .into());
-        }
         let result = match cmd {
             LiveMenuCmd::Group { first, last } => {
                 require_writable(runtime, "live-menu group")?;
@@ -588,13 +581,6 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
     };
 
     execute_command(runtime, name, args, || {
-        if runtime.headless {
-            return Err(AppError::invalid_argument(
-                "plugin-window requires a visible Live window and cannot run in --headless mode",
-                "Re-run without --headless, or use offline 'set plugins params/configure/preset'.",
-            )
-            .into());
-        }
         let result = match cmd {
             LiveSetCmd::Save => {
                 require_writable(runtime, "live-set save")?;
