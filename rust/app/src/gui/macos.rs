@@ -282,7 +282,7 @@ pub fn run_checked_fallback(program: &str, args: &[&str]) -> Result<(), Stop> {
 
 #[cfg(target_os = "macos")]
 mod darwin {
-    use std::ffi::{CStr, CString, c_char, c_double, c_int, c_long, c_void};
+    use std::ffi::{CStr, CString, c_char, c_double, c_long, c_void};
     use std::ptr;
     use std::thread;
     use std::time::Duration;
@@ -290,7 +290,7 @@ mod darwin {
     use super::WindowInfo;
 
     const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-    const K_CF_NUMBER_FLOAT64_TYPE: c_int = 6;
+    const K_CF_NUMBER_FLOAT64_TYPE: isize = 6;
     const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1;
     const K_CG_NULL_WINDOW_ID: u32 = 0;
     const K_CG_HID_EVENT_TAP: u32 = 0;
@@ -328,7 +328,7 @@ mod darwin {
             buffer_size: c_long,
             encoding: u32,
         ) -> bool;
-        fn CFNumberGetValue(number: *const c_void, the_type: c_int, value_ptr: *mut c_void)
+        fn CFNumberGetValue(number: *const c_void, the_type: isize, value_ptr: *mut c_void)
         -> bool;
         fn CFRelease(cf: *const c_void);
     }

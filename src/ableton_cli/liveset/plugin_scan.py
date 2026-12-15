@@ -14,6 +14,7 @@ restore the state saved in the set first and report each parameter's value.
 from __future__ import annotations
 
 import ctypes as C
+import math
 import os
 import struct
 import sys
@@ -21,9 +22,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ..errors import AppError, ErrorCode, ExitCode
+
+#: What a VST2 preset load exports: Live's ``FBCh`` bank chunk, ``FPCh`` program chunk or
+#: a 28-byte program name followed by little-endian parameter values.
+Vst2Export = Literal["bank_chunk", "program_chunk", "params"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,11 +67,12 @@ def _stdout_to_stderr() -> Iterator[None]:
     try:
         yield
     finally:
+        C.CDLL(None).fflush(None)  # flush C stdio the plug-in filled while fd 1 is stderr
         os.dup2(saved, 1)
         os.close(saved)
 
 
-def _require_macos() -> None:
+def require_macos() -> None:
     if sys.platform != "darwin":
         raise AppError(
             error_code=ErrorCode.UNSUPPORTED_OS,
@@ -137,7 +143,10 @@ def _load_bundle(cf: C.CDLL, path: Path) -> int:
     bundle = cf.CFBundleCreate(None, url) if url else None
     if url:
         cf.CFRelease(url)
-    if not bundle or not cf.CFBundleLoadExecutable(bundle):
+    if bundle and not cf.CFBundleLoadExecutable(bundle):
+        cf.CFRelease(bundle)
+        bundle = None
+    if not bundle:
         raise load_failed(f"Could not load plug-in bundle {path}", path=str(path))
     return bundle
 
@@ -147,7 +156,8 @@ def _symbol(cf: C.CDLL, bundle: int, name: str) -> int | None:
     try:
         return cf.CFBundleGetFunctionPointerForName(bundle, ref)
     finally:
-        cf.CFRelease(ref)
+        if ref:
+            cf.CFRelease(ref)
 
 
 # ---- VST3 ----------------------------------------------------------------
@@ -187,7 +197,9 @@ class _ParameterInfo(C.Structure):
 def _utf16(units: Any) -> str:
     chars = list(units)
     end = chars.index(0) if 0 in chars else len(chars)
-    return "".join(map(chr, chars[:end])).encode("utf-16", "surrogatepass").decode("utf-16")
+    return b"".join(char.to_bytes(2, "little") for char in chars[:end]).decode(
+        "utf-16-le", "replace"
+    )
 
 
 def _method(obj: int, index: int, restype: Any, *argtypes: Any) -> Callable[..., Any]:
@@ -251,7 +263,7 @@ def _vst3_parameters(controller: int) -> list[PluginParameter]:
 
 def scan_vst3(module: Path, class_id: bytes) -> list[PluginParameter]:
     """Automatable parameters of the VST3 class ``class_id`` in ``module``."""
-    _require_macos()
+    require_macos()
     cf = _cf()
     with _stdout_to_stderr():
         bundle = _load_bundle(cf, module)
@@ -264,16 +276,24 @@ def scan_vst3(module: Path, class_id: bytes) -> list[PluginParameter]:
         factory = C.CFUNCTYPE(C.c_void_p)(get_factory)()
         if not factory:
             raise load_failed(f"{module.name}: GetPluginFactory returned nothing", path=str(module))
-        host = _Host()
-        create = _method(factory, 6, _TRESULT, C.c_char_p, C.c_char_p, C.POINTER(C.c_void_p))
-        component = C.c_void_p()
-        if create(factory, class_id, _ICOMPONENT, C.byref(component)) != 0 or not component:
-            raise load_failed(
-                f"{module.name} has no VST3 class {class_id.hex()}",
-                path=str(module),
-                class_id=class_id.hex(),
-            )
-        comp = component.value
+        try:
+            return _vst3_factory_parameters(module, factory, class_id)
+        finally:
+            _method(factory, 2, C.c_uint32)(factory)
+
+
+def _vst3_factory_parameters(module: Path, factory: int, class_id: bytes) -> list[PluginParameter]:
+    host = _Host()
+    create = _method(factory, 6, _TRESULT, C.c_char_p, C.c_char_p, C.POINTER(C.c_void_p))
+    component = C.c_void_p()
+    if create(factory, class_id, _ICOMPONENT, C.byref(component)) != 0 or not component:
+        raise load_failed(
+            f"{module.name} has no VST3 class {class_id.hex()}",
+            path=str(module),
+            class_id=class_id.hex(),
+        )
+    comp = component.value
+    try:
         _method(comp, 3, _TRESULT, C.c_void_p)(comp, host.pointer)
         controller_cid = (C.c_uint8 * 16)()
         controller = C.c_void_p()
@@ -285,22 +305,20 @@ def scan_vst3(module: Path, class_id: bytes) -> list[PluginParameter]:
         )
         if separate:
             _method(controller.value, 3, _TRESULT, C.c_void_p)(controller.value, host.pointer)
-        elif (
-            _method(comp, 0, _TRESULT, C.c_char_p, C.POINTER(C.c_void_p))(
-                comp, _IEDITCONTROLLER, C.byref(controller)
-            )
-            != 0
-            or not controller.value
-        ):
-            raise load_failed(f"{module.name} has no edit controller", path=str(module))
+        else:
+            controller = C.c_void_p()
+            query = _method(comp, 0, _TRESULT, C.c_char_p, C.POINTER(C.c_void_p))
+            if query(comp, _IEDITCONTROLLER, C.byref(controller)) != 0 or not controller.value:
+                raise load_failed(f"{module.name} has no edit controller", path=str(module))
         try:
             return _vst3_parameters(controller.value)
         finally:
             if separate:
                 _method(controller.value, 4, _TRESULT)(controller.value)
             _method(controller.value, 2, C.c_uint32)(controller.value)
-            _method(comp, 4, _TRESULT)(comp)
-            _method(comp, 2, C.c_uint32)(comp)
+    finally:
+        _method(comp, 4, _TRESULT)(comp)
+        _method(comp, 2, C.c_uint32)(comp)
 
 
 # ---- Audio Unit ----------------------------------------------------------
@@ -314,6 +332,8 @@ _K_CF_NAME_RELEASE = 1 << 4
 _K_IS_WRITABLE = 1 << 31
 _K_UNIT_INDEXED = 1
 _K_UNIT_BOOLEAN = 2
+_K_UNIT_CUSTOM = 26
+_I64_MAX = 2**63 - 1
 
 
 class _ComponentDescription(C.Structure):
@@ -380,19 +400,31 @@ def _audio_toolbox() -> C.CDLL:
     return au
 
 
+def _saturating_int(value: float) -> int:
+    """Rust's saturating ``value as i64``: NaN is 0, infinities clamp to the i64 range."""
+    if math.isnan(value):
+        return 0
+    if math.isinf(value):
+        return _I64_MAX if value > 0 else -_I64_MAX - 1
+    return max(-_I64_MAX - 1, min(_I64_MAX, int(value)))
+
+
 def _au_item_count(info: _AUParameterInfo) -> int | None:
     if info.unit == _K_UNIT_BOOLEAN:
         return 2
     if info.unit == _K_UNIT_INDEXED:
-        return int(info.max_value) - int(info.min_value) + 1
+        count = _saturating_int(info.max_value) - _saturating_int(info.min_value) + 1
+        return max(1, min(_I64_MAX, count))
     return None
 
 
-def _au_value(info: _AUParameterInfo, raw: float, item_count: int | None) -> float:
+def _au_value(info: _AUParameterInfo, raw: float, item_count: int | None) -> float | None:
     if item_count is not None:
-        return float(round(raw - info.min_value))
+        offset = raw - info.min_value
+        return float(round(offset)) if math.isfinite(offset) else None
     span = info.max_value - info.min_value
-    return (raw - info.min_value) / span if span else 0.0
+    value = (raw - info.min_value) / span if span else 0.0
+    return value if math.isfinite(value) else None
 
 
 def _restore_au_state(cf: C.CDLL, au: C.CDLL, instance: C.c_void_p, class_info: bytes) -> None:
@@ -418,12 +450,15 @@ def _au_class_info_xml(cf: C.CDLL, au: C.CDLL, instance: C.c_void_p) -> bytes:
     size = C.c_uint32(C.sizeof(holder))
     if au.AudioUnitGetProperty(instance, _K_CLASS_INFO, 0, 0, C.byref(holder), C.byref(size)):
         raise load_failed("The Audio Unit did not return its state")
+    if not holder.value:
+        raise load_failed("The Audio Unit did not return its state")
     data = cf.CFPropertyListCreateData(None, holder, _XML_PLIST_FORMAT, 0, None)
     cf.CFRelease(holder)
     if not data:
         raise load_failed("The Audio Unit state could not be written as a property list")
     try:
-        return C.string_at(cf.CFDataGetBytePtr(data), cf.CFDataGetLength(data))
+        length, pointer = cf.CFDataGetLength(data), cf.CFDataGetBytePtr(data)
+        return C.string_at(pointer, length) if length > 0 and pointer else b""
     finally:
         cf.CFRelease(data)
 
@@ -455,7 +490,7 @@ def _au_session(
     *,
     export: bool,
 ) -> tuple[list[PluginParameter], bytes | None]:
-    _require_macos()
+    require_macos()
     cf = _cf()
     au = _audio_toolbox()
     description = _ComponentDescription(component_type, subtype, manufacturer, 0, 0)
@@ -481,25 +516,32 @@ def _au_session(
             if status != 0 or size.value == 0:
                 return [], state
             ids = (C.c_uint32 * (size.value // 4))()
-            au.AudioUnitGetProperty(instance, _K_PARAMETER_LIST, 0, 0, ids, C.byref(size))
+            if au.AudioUnitGetProperty(instance, _K_PARAMETER_LIST, 0, 0, ids, C.byref(size)):
+                return [], state
             parameters: list[PluginParameter] = []
-            for parameter_id in ids:
+            for parameter_id in ids[: size.value // 4]:
                 info = _AUParameterInfo()
                 info_size = C.c_uint32(C.sizeof(info))
                 status = au.AudioUnitGetProperty(
                     instance, _K_PARAMETER_INFO, 0, parameter_id, C.byref(info), C.byref(info_size)
                 )
-                if status != 0 or not info.flags & _K_IS_WRITABLE:
+                if status != 0:
                     continue
                 name = info.name.decode("utf-8", "replace")
                 if info.flags & _K_HAS_CF_NAME and info.cf_name:
                     name = _cf_to_str(cf, info.cf_name) or name
-                    if info.flags & _K_CF_NAME_RELEASE:
+                if info.flags & _K_CF_NAME_RELEASE:
+                    if info.flags & _K_HAS_CF_NAME and info.cf_name:
                         cf.CFRelease(info.cf_name)
+                    if info.unit == _K_UNIT_CUSTOM and info.unit_name:
+                        cf.CFRelease(info.unit_name)
+                if not info.flags & _K_IS_WRITABLE:
+                    continue
                 item_count = _au_item_count(info)
                 raw = C.c_float(0.0)
                 value = None
-                if au.AudioUnitGetParameter(instance, parameter_id, 0, 0, C.byref(raw)) == 0:
+                status = au.AudioUnitGetParameter(instance, parameter_id, 0, 0, C.byref(raw))
+                if status == 0 and math.isfinite(raw.value):
                     value = _au_value(info, raw.value, item_count)
                 parameters.append(
                     PluginParameter(
@@ -547,6 +589,10 @@ class Vst2Preset:
 
 def parse_fxp(data: bytes) -> Vst2Preset:
     """Parse a VST2 program (``.fxp``) or bank (``.fxb``) file; all fields are big-endian."""
+    return _parse_fxp(data, allow_bank=True)
+
+
+def _parse_fxp(data: bytes, *, allow_bank: bool) -> Vst2Preset:
     if len(data) < 60 or data[:4] != b"CcnK":
         raise _preset_invalid("not a VST2 preset (missing CcnK header)")
     magic = data[8:12]
@@ -556,11 +602,12 @@ def parse_fxp(data: bytes) -> Vst2Preset:
         if magic == b"FxCk":
             return Vst2Preset(unique_id, name, values=_floats(data, 56, count))
         return Vst2Preset(unique_id, name, chunk=_sized(data, 56))
-    if magic == b"FBCh":
+    if magic == b"FBCh" and allow_bank:
         return Vst2Preset(unique_id, "", chunk=_sized(data, 156), bank=True)
-    if magic == b"FxBk":
-        program = parse_fxp(data[156:])
-        return Vst2Preset(unique_id, program.name, values=program.values)
+    if magic == b"FxBk" and allow_bank:
+        # A bank of programs: load its first program, which is a program chunk or values.
+        program = _parse_fxp(data[156:], allow_bank=False)
+        return Vst2Preset(unique_id, program.name, chunk=program.chunk, values=program.values)
     raise _preset_invalid(f"unsupported VST2 preset type {magic!r}")
 
 
@@ -571,6 +618,8 @@ def _floats(data: bytes, offset: int, count: int) -> tuple[float, ...]:
 
 
 def _sized(data: bytes, offset: int) -> bytes:
+    if len(data) < offset + 4:
+        raise _preset_invalid("the preset chunk is shorter than its size")
     size = struct.unpack(">i", data[offset : offset + 4])[0]
     if size < 0 or len(data) < offset + 4 + size:
         raise _preset_invalid("the preset chunk is shorter than its size")
@@ -598,22 +647,22 @@ def scan_vst2(
 
 
 def vst2_preset_state(
-    module: Path, unique_id: int, preset: Vst2Preset, *, bank_chunk: bool
+    module: Path, unique_id: int, preset: Vst2Preset, *, export: Vst2Export
 ) -> tuple[bytes, list[PluginParameter]]:
     """Load a preset into a VST2 plug-in; return the state Live stores and the values.
 
-    Live keeps a bank chunk (``FBCh``) for plug-ins that use chunks, otherwise a
-    28-byte program name followed by little-endian parameter values (``FxBk``).
+    Live keeps a bank (``FBCh``) or program (``FPCh``) chunk for plug-ins that use chunks,
+    otherwise a 28-byte program name followed by little-endian parameter values.
     """
-    parameters, state = _vst2_session(module, unique_id, preset, export=bank_chunk)
+    parameters, state = _vst2_session(module, unique_id, preset, export=export)
     assert state is not None
     return state, parameters
 
 
 def _vst2_session(
-    module: Path, unique_id: int, preset: Vst2Preset | None, *, export: bool | None
+    module: Path, unique_id: int, preset: Vst2Preset | None, *, export: Vst2Export | None
 ) -> tuple[list[PluginParameter], bytes | None]:
-    _require_macos()
+    require_macos()
     cf = _cf()
 
     def audio_master(
@@ -640,6 +689,8 @@ def _vst2_session(
         effect = _AEffect.from_address(effect_ptr)
         if effect.magic != _VST_MAGIC:
             raise load_failed(f"{module.name} returned an invalid AEffect", path=str(module))
+        if not (effect.dispatcher and effect.get_parameter and effect.set_parameter):
+            raise load_failed(f"{module.name} returned an incomplete AEffect", path=str(module))
         dispatcher = dispatch_type(effect.dispatcher)
         get_parameter = C.CFUNCTYPE(C.c_float, C.c_void_p, C.c_int32)(effect.get_parameter)
         set_parameter = C.CFUNCTYPE(None, C.c_void_p, C.c_int32, C.c_float)(effect.set_parameter)
@@ -658,12 +709,17 @@ def _vst2_session(
                 dispatcher(effect_ptr, _EFF_GET_PARAM_NAME, index, 0, buffer, 0.0)
                 name = buffer.value.decode("utf-8", "replace")
                 value = float(get_parameter(effect_ptr, index))
-                parameters.append(PluginParameter(id=index, name=name, value=value))
+                parameters.append(
+                    PluginParameter(
+                        id=index, name=name, value=value if math.isfinite(value) else None
+                    )
+                )
             if export is None:
                 return parameters, None
-            if export:
+            if export != "params":
                 pointer = C.c_void_p()
-                size = dispatcher(effect_ptr, _EFF_GET_CHUNK, 0, 0, C.byref(pointer), 0.0)
+                index = 0 if export == "bank_chunk" else 1
+                size = dispatcher(effect_ptr, _EFF_GET_CHUNK, index, 0, C.byref(pointer), 0.0)
                 if size <= 0 or not pointer.value:
                     raise load_failed(f"{module.name} returned no state chunk", path=str(module))
                 return parameters, C.string_at(pointer.value, size)
@@ -693,14 +749,24 @@ def parse_vstpreset(data: bytes) -> Vst3Preset:
     except (UnicodeDecodeError, ValueError) as exc:
         raise _preset_invalid("the class ID is not hex") from exc
     list_offset = struct.unpack("<q", data[40:48])[0]
-    if data[list_offset : list_offset + 4] != b"List":
+    if (
+        list_offset < 48
+        or list_offset + 8 > len(data)
+        or data[list_offset : list_offset + 4] != b"List"
+    ):
         raise _preset_invalid("missing chunk list")
     count = struct.unpack("<i", data[list_offset + 4 : list_offset + 8])[0]
+    if count < 0 or list_offset + 8 + 20 * count > len(data):
+        raise _preset_invalid("the chunk list is truncated")
     chunks: dict[bytes, bytes] = {}
     for index in range(count):
         entry = list_offset + 8 + 20 * index
         chunk_id = data[entry : entry + 4]
+        if chunk_id not in (b"Comp", b"Cont"):
+            continue
         offset, size = struct.unpack("<qq", data[entry + 4 : entry + 20])
+        if offset < 0 or size < 0 or offset + size > len(data):
+            raise _preset_invalid("a chunk lies outside the file")
         chunks[chunk_id] = data[offset : offset + size]
     if b"Comp" not in chunks:
         raise _preset_invalid("the preset has no component state")

@@ -66,12 +66,22 @@ impl XmlNode {
         self.children.iter().find(|c| c.tag == tag)
     }
 
-    /// The descendant (or self) at the address of `target`, found earlier through `&self`.
-    pub fn node_mut(&mut self, target: *const XmlNode) -> Option<&mut XmlNode> {
+    /// Child indices from `self` down to `target`, a descendant (or self) found through `&self`.
+    pub fn path_to(&self, target: &XmlNode) -> Option<Vec<usize>> {
         if std::ptr::eq(self, target) {
-            return Some(self);
+            return Some(Vec::new());
         }
-        self.children.iter_mut().find_map(|c| c.node_mut(target))
+        self.children.iter().enumerate().find_map(|(index, child)| {
+            let mut path = child.path_to(target)?;
+            path.insert(0, index);
+            Some(path)
+        })
+    }
+
+    /// The descendant at the child indices `path_to` returned.
+    pub fn at_mut(&mut self, path: &[usize]) -> Option<&mut XmlNode> {
+        path.iter()
+            .try_fold(self, |node, &index| node.children.get_mut(index))
     }
 
     pub fn child_mut(&mut self, tag: &str) -> Option<&mut XmlNode> {

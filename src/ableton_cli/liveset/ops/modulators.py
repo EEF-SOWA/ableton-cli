@@ -13,7 +13,7 @@ from typing import Any
 
 from ...errors import AppError, ErrorCode, ExitCode
 from ..document import LiveSetDocument
-from ..model import require
+from ..model import parse_number, require
 from .automation import AutomationScope, _owner, _parameter
 
 LFO_PATCH = "Devices/Audio Effects/LFO/Ableton Folder Info/LFO.amxd"
@@ -66,15 +66,21 @@ def _lfo_device(owner: ET.Element, device_index: int) -> ET.Element:
 
 def _lom_id(document: LiveSetDocument, parameter: ET.Element) -> int:
     element = require(document, parameter, "LomId", where=parameter.tag)
-    current = int(element.get("Value", "0"))
+    where = f"{parameter.tag}/LomId"
+    current = parse_number(document, element.get("Value", "0"), element=where, kind=int)
     if current:
         return current
-    used = (
-        int(node.get("Value", "0"))
-        for node in document.root.iter()
-        if node.tag in {"LomId", "LomIdView"}
-    )
-    new_id = max(used, default=0) + 1
+    used = 0
+    for node in document.root.iter():
+        if node.tag in {"LomId", "LomIdView"}:
+            raw = node.get("Value", "0")
+            used = max(used, parse_number(document, raw, element=node.tag, kind=int))
+        # List wrappers such as <DevicesListWrapper LomId="3"/> share the ID space.
+        attribute = node.get("LomId")
+        if attribute is not None:
+            where = f"{node.tag}@LomId"
+            used = max(used, parse_number(document, attribute, element=where, kind=int))
+    new_id = used + 1
     element.set("Value", str(new_id))
     return new_id
 

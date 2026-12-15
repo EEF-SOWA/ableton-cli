@@ -142,10 +142,7 @@ pub fn list_scanned_plugins(
         None => None,
     };
 
-    let output = Command::new(SQLITE3_BIN)
-        .args(["-readonly", "-json", &resolved, QUERY_SQL])
-        .output()
-        .map_err(|_| Stop::Fallback)?;
+    let output = sqlite3(&resolved, QUERY_SQL)?;
     if !output.status.success() {
         return Err(Stop::Fallback);
     }
@@ -204,7 +201,7 @@ pub fn list_scanned_plugins(
 }
 
 /// The installed module of a VST3 class, from the class ID Live keeps in its plug-in DB.
-pub fn vst3_module_path(db_raw: Option<&str>, class_id: &[u8]) -> Result<Option<String>, Stop> {
+pub fn vst3_module_path(db_raw: Option<&str>, class_id: &[u8; 16]) -> Result<Option<String>, Stop> {
     let hexed: String = class_id.iter().map(|b| format!("{b:02x}")).collect();
     let uuid = format!(
         "{}-{}-{}-{}-{}",
@@ -222,14 +219,52 @@ pub fn vst3_module_path(db_raw: Option<&str>, class_id: &[u8]) -> Result<Option<
          WHERE p.dev_identifier LIKE 'device:vst3:%' AND lower(p.dev_identifier) LIKE '%:{uuid}' \
          ORDER BY p.plugin_id DESC LIMIT 1"
     );
-    let output = Command::new(SQLITE3_BIN)
-        .args(["-readonly", "-json", &resolved, &sql])
+    Ok(query_rows(&resolved, &sql)?
+        .first()
+        .and_then(|row| row.get("path"))
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string))
+}
+
+/// Whether Live scanned a plug-in module at one of `paths`; uses `db_raw` if given, else the
+/// newest default DB, and is false when there is none.
+pub fn plugin_module_known(db_raw: Option<&str>, paths: &[&str]) -> Result<bool, Stop> {
+    let resolved = match db_raw {
+        Some(_) => resolve_plugin_db_path(db_raw)?,
+        None => match default_db_candidates()?.pop() {
+            Some(latest) => latest
+                .into_os_string()
+                .into_string()
+                .map_err(|_| Stop::Fallback)?,
+            None => return Ok(false),
+        },
+    };
+    let quoted: Vec<String> = paths
+        .iter()
+        .map(|path| format!("'{}'", path.replace('\'', "''")))
+        .collect();
+    let sql = format!(
+        "SELECT 1 AS known FROM plugin_modules WHERE path IN ({}) LIMIT 1",
+        quoted.join(", ")
+    );
+    Ok(!query_rows(&resolved, &sql)?.is_empty())
+}
+
+/// Runs `sql` read-only; `--` keeps a DB name such as `-init.db` from parsing as an option.
+fn sqlite3(resolved: &str, sql: &str) -> Result<std::process::Output, Stop> {
+    Command::new(SQLITE3_BIN)
+        .args(["-readonly", "-json", "--", resolved, sql])
         .output()
-        .map_err(|_| Stop::Fallback)?;
+        .map_err(|_| Stop::Fallback)
+}
+
+fn query_rows(resolved: &str, sql: &str) -> Result<Vec<Map<String, Value>>, Stop> {
+    let output = sqlite3(resolved, sql)?;
     if !output.status.success() {
-        let name = Path::new(&resolved)
+        let name = Path::new(resolved)
             .file_name()
-            .map_or(resolved.clone(), |n| n.to_string_lossy().into_owned());
+            .map_or(resolved.to_string(), |n| n.to_string_lossy().into_owned());
         let cause = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(AppError::invalid_argument(
             format!("Invalid Live plugin database {name}: {cause}"),
@@ -239,14 +274,102 @@ pub fn vst3_module_path(db_raw: Option<&str>, class_id: &[u8]) -> Result<Option<
     }
     let stdout = String::from_utf8(output.stdout).map_err(|_| Stop::Fallback)?;
     if stdout.trim().is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let rows: Vec<Map<String, Value>> =
-        serde_json::from_str(&stdout).map_err(|_| Stop::Fallback)?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.get("path"))
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string))
+    serde_json::from_str(&stdout).map_err(|_| Stop::Fallback)
+}
+
+/// A minimal Live plug-in DB at `dir/name` with `extra_sql` run after the schema.
+#[cfg(test)]
+pub(crate) fn test_db(dir: &Path, name: &str, extra_sql: &str) -> String {
+    let path = dir.join(name);
+    let _ = fs::remove_file(&path);
+    let schema = "CREATE TABLE plugins (plugin_id INTEGER PRIMARY KEY, module_id INTEGER, \
+                  dev_identifier TEXT); \
+                  CREATE TABLE plugin_modules (module_id INTEGER PRIMARY KEY, path TEXT);";
+    let status = Command::new(SQLITE3_BIN)
+        .arg(&path)
+        .arg(format!("{schema} {extra_sql}"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    const SERUM: &str = "INSERT INTO plugin_modules VALUES (1, '/Library/Audio/Plug-Ins/VST3/Serum.vst3'); \
+         INSERT INTO plugins VALUES (1, 1, 'device:vst3:instr:56535458-6673-5873-6572-756d00000000');";
+    const CLASS_ID: [u8; 16] = *b"VSTXfsXserum\0\0\0\0";
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ableton-cli-plugins-db-{name}-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn vst3_module_path_matches_misses_and_rejects_corrupt_databases() {
+        let dir = temp_dir("vst3");
+        let db = test_db(&dir, "Live-plugins-1.db", SERUM);
+        assert_eq!(
+            vst3_module_path(Some(&db), &CLASS_ID)
+                .ok()
+                .unwrap()
+                .as_deref(),
+            Some("/Library/Audio/Plug-Ins/VST3/Serum.vst3")
+        );
+        assert_eq!(vst3_module_path(Some(&db), &[0; 16]).ok().unwrap(), None);
+
+        let corrupt = dir.join("corrupt.db");
+        fs::write(&corrupt, b"not a database").unwrap();
+        match vst3_module_path(Some(&corrupt.to_string_lossy()), &CLASS_ID) {
+            Err(Stop::Error(e)) => {
+                assert_eq!(e.code, "INVALID_ARGUMENT");
+                assert!(
+                    e.message
+                        .starts_with("Invalid Live plugin database corrupt.db: ")
+                );
+            }
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
+
+    #[test]
+    fn a_leading_dash_database_name_is_not_a_sqlite3_option() {
+        let dir = temp_dir("dash");
+        let db = test_db(&dir, "-init.db", SERUM);
+        assert!(
+            vst3_module_path(Some(&db), &CLASS_ID)
+                .ok()
+                .unwrap()
+                .is_some()
+        );
+        // pystr::path_str turns "./-init.db" into "-init.db"; -readonly never creates it.
+        let output = sqlite3("-ableton-cli-missing.db", "SELECT 1").ok().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("unknown option"), "{stderr}");
+        assert!(!Path::new("-ableton-cli-missing.db").exists());
+    }
+
+    #[test]
+    fn plugin_module_known_checks_every_path() {
+        let dir = temp_dir("known");
+        let db = test_db(
+            &dir,
+            "Live-plugins-1.db",
+            "INSERT INTO plugin_modules VALUES (1, '/Library/Audio/Plug-Ins/VST/O''Synth.vst');",
+        );
+        let known = |paths: &[&str]| plugin_module_known(Some(&db), paths).ok().unwrap();
+        assert!(known(&[
+            "/x.vst",
+            "/Library/Audio/Plug-Ins/VST/O'Synth.vst"
+        ]));
+        assert!(!known(&["/x.vst"]));
+    }
 }

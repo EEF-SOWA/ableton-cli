@@ -163,3 +163,18 @@ pub fn load_live_set(raw_path: &str) -> Result<LiveSetDocument, Stop> {
         version,
     })
 }
+
+/// A Live 12 document parsed from XML text, for unit tests.
+#[cfg(test)]
+pub fn from_xml(xml: &str) -> LiveSetDocument {
+    LiveSetDocument {
+        path: PathBuf::from("/tmp/Test.als"),
+        path_str: "/tmp/Test.als".to_string(),
+        root: parse_xml(xml.as_bytes()).unwrap(),
+        version: SetVersion {
+            major: "5".to_string(),
+            minor: "12.0_12402".to_string(),
+            creator: "Ableton Live 12.4.6".to_string(),
+        },
+    }
+}

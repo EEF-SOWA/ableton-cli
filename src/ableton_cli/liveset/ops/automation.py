@@ -137,7 +137,7 @@ def _plugin_parameter(device: ET.Element, raw_id: str) -> tuple[ET.Element, str]
     hint = "Configure it first with 'set plugins configure', then use the target it reports."
     if device.tag not in {"PluginDevice", "AuPluginDevice"}:
         raise _invalid(f"{device.tag} is not a plug-in device", "Use device.<index>.<Tag>.")
-    if not raw_id.isdigit():
+    if not (raw_id.isascii() and raw_id.isdigit()):
         raise _invalid(f"plug-in parameter ID must be a number, got {raw_id!r}", hint)
     for slot in device.findall("ParameterList/*"):
         slot_id = slot.find("ParameterId")
@@ -156,7 +156,7 @@ def _plugin_parameter(device: ET.Element, raw_id: str) -> tuple[ET.Element, str]
 
 def _device_parameter(owner: ET.Element, target: str) -> tuple[ET.Element, str]:
     parts = target.split(".", 2)
-    if len(parts) != 3 or not parts[1].isdigit() or not parts[2]:
+    if len(parts) != 3 or not (parts[1].isascii() and parts[1].isdigit()) or not parts[2]:
         raise _invalid(f"unknown target {target!r}", _TARGET_HINT)
     devices = owner.findall("DeviceChain/DeviceChain/Devices/*")
     index = int(parts[1])
@@ -175,7 +175,7 @@ def _device_parameter(owner: ET.Element, target: str) -> tuple[ET.Element, str]:
 
 def _send_parameter(owner: ET.Element, target: str) -> ET.Element:
     raw = target.removeprefix("send.")
-    if not raw.isdigit():
+    if not (raw.isascii() and raw.isdigit()):
         raise _invalid(f"unknown target {target!r}", _TARGET_HINT)
     holders = owner.findall("DeviceChain/Mixer/Sends/TrackSendHolder")
     if int(raw) >= len(holders):

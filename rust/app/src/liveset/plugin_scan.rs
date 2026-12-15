@@ -85,15 +85,16 @@ fn le_i64(data: &[u8], offset: usize) -> Option<i64> {
     ))
 }
 
-/// Python slice `data[start:start+len]` clamped to the buffer.
-fn clamped(data: &[u8], start: i64, len: i64) -> &[u8] {
-    let n = data.len() as i64;
-    let begin = start.clamp(0, n) as usize;
-    let end = start.saturating_add(len.max(0)).clamp(0, n) as usize;
-    if end <= begin { &[] } else { &data[begin..end] }
-}
-
 // ---- VST2 preset files -------------------------------------------------------
+
+/// What a VST2 preset load exports: Live's `FBCh` bank chunk, `FPCh` program chunk or a 28-byte
+/// program name followed by little-endian parameter values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vst2Export {
+    BankChunk,
+    ProgramChunk,
+    Params,
+}
 
 /// The parts of an `.fxp`/`.fxb` file a VST2 plug-in loads.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +108,10 @@ pub struct Vst2Preset {
 
 /// Parse a VST2 program (`.fxp`) or bank (`.fxb`) file; all fields are big-endian.
 pub fn parse_fxp(data: &[u8]) -> Result<Vst2Preset, Stop> {
+    parse_fxp_inner(data, true)
+}
+
+fn parse_fxp_inner(data: &[u8], allow_bank: bool) -> Result<Vst2Preset, Stop> {
     if data.len() < 60 || &data[..4] != b"CcnK" {
         return Err(preset_invalid("not a VST2 preset (missing CcnK header)"));
     }
@@ -137,10 +142,11 @@ pub fn parse_fxp(data: &[u8]) -> Result<Vst2Preset, Stop> {
             false,
             None,
         )),
-        b"FBCh" => Ok(preset(String::new(), Some(sized(data, 156)?), true, None)),
-        b"FxBk" => {
-            let program = parse_fxp(data.get(156..).unwrap_or(&[]))?;
-            Ok(preset(program.name, None, false, program.values))
+        b"FBCh" if allow_bank => Ok(preset(String::new(), Some(sized(data, 156)?), true, None)),
+        b"FxBk" if allow_bank => {
+            // A bank of programs: load its first program, which is a program chunk or values.
+            let program = parse_fxp_inner(data.get(156..).unwrap_or(&[]), false)?;
+            Ok(preset(program.name, program.chunk, false, program.values))
         }
         _ => Err(preset_invalid(&format!(
             "unsupported VST2 preset type {}",
@@ -182,7 +188,7 @@ pub struct Vst3Preset {
 }
 
 pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len())
@@ -200,24 +206,40 @@ pub fn parse_vstpreset(data: &[u8]) -> Result<Vst3Preset, Stop> {
         .ok()
         .and_then(hex_decode)
         .ok_or_else(|| preset_invalid("the class ID is not hex"))?;
-    let list_offset = le_i64(data, 40).unwrap_or(0);
-    if clamped(data, list_offset, 4) != b"List" {
-        return Err(preset_invalid("missing chunk list"));
-    }
-    let list = list_offset as usize;
-    let count = le_i32(data, list + 4).ok_or_else(|| preset_invalid("missing chunk list"))?;
+    let list = le_i64(data, 40)
+        .and_then(|offset| usize::try_from(offset).ok())
+        .filter(|&list| list >= 48 && list.checked_add(8).is_some_and(|end| end <= data.len()))
+        .filter(|&list| &data[list..list + 4] == b"List")
+        .ok_or_else(|| preset_invalid("missing chunk list"))?;
+    let truncated = || preset_invalid("the chunk list is truncated");
+    let count = le_i32(data, list + 4)
+        .and_then(|count| usize::try_from(count).ok())
+        .filter(|&count| {
+            count
+                .checked_mul(20)
+                .and_then(|size| size.checked_add(list + 8))
+                .is_some_and(|end| end <= data.len())
+        })
+        .ok_or_else(truncated)?;
     let mut component = None;
     let mut controller = None;
-    for index in 0..count.max(0) as usize {
+    for index in 0..count {
         let entry = list + 8 + 20 * index;
-        let (Some(offset), Some(size)) = (le_i64(data, entry + 4), le_i64(data, entry + 12)) else {
-            break;
-        };
-        let chunk = clamped(data, offset, size).to_vec();
-        match data.get(entry..entry + 4) {
-            Some(b"Comp") => component = Some(chunk),
-            Some(b"Cont") => controller = Some(chunk),
-            _ => {}
+        let id = &data[entry..entry + 4];
+        if id != b"Comp" && id != b"Cont" {
+            continue;
+        }
+        let range = le_i64(data, entry + 4)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .zip(le_i64(data, entry + 12).and_then(|size| usize::try_from(size).ok()))
+            .and_then(|(offset, size)| Some(offset..offset.checked_add(size)?))
+            .filter(|range| range.end <= data.len())
+            .ok_or_else(|| preset_invalid("a chunk lies outside the file"))?;
+        let chunk = Some(data[range].to_vec());
+        if id == b"Comp" {
+            component = chunk;
+        } else {
+            controller = chunk;
         }
     }
     let component = component.ok_or_else(|| preset_invalid("the preset has no component state"))?;
@@ -230,21 +252,50 @@ pub fn parse_vstpreset(data: &[u8]) -> Result<Vst3Preset, Stop> {
 
 // ---- Loading plug-ins ----------------------------------------------------------
 
-#[cfg(not(target_os = "macos"))]
-fn unsupported_os() -> Stop {
-    AppError::with_code(
+/// A `.vstpreset` with a `Comp` chunk, an optional `Cont` chunk and a dummy entry.
+#[cfg(test)]
+pub(crate) fn vstpreset_bytes(class_hex: &str, comp: &[u8], cont: Option<&[u8]>) -> Vec<u8> {
+    let mut data = b"VST3".to_vec();
+    data.extend(1i32.to_le_bytes());
+    data.extend(class_hex.as_bytes());
+    data.extend(0i64.to_le_bytes());
+    let mut entries = vec![(*b"Comp", data.len() as i64, comp.len() as i64)];
+    data.extend(comp);
+    if let Some(cont) = cont {
+        entries.push((*b"Cont", data.len() as i64, cont.len() as i64));
+        data.extend(cont);
+    }
+    entries.push((*b"Info", i64::MAX, i64::MAX));
+    let list_offset = data.len() as i64;
+    data[40..48].copy_from_slice(&list_offset.to_le_bytes());
+    data.extend(b"List");
+    data.extend((entries.len() as i32).to_le_bytes());
+    for (id, offset, size) in entries {
+        data.extend(id);
+        data.extend(offset.to_le_bytes());
+        data.extend(size.to_le_bytes());
+    }
+    data
+}
+
+/// Plug-ins load through macOS frameworks only.
+pub fn require_macos() -> Result<(), Stop> {
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    Err(AppError::with_code(
         "UNSUPPORTED_OS",
         "Listing plug-in parameters needs macOS",
         Some("Run this command on the Mac where Live and the plug-in are installed.".to_string()),
         ExitCode::ExecutionFailed,
         None,
     )
-    .into()
+    .into())
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn scan_vst3(_module: &str, _class_id: &[u8]) -> Result<Vec<PluginParameter>, Stop> {
-    Err(unsupported_os())
+pub fn scan_vst3(_module: &str, _class_id: &[u8; 16]) -> Result<Vec<PluginParameter>, Stop> {
+    require_macos().map(|()| Vec::new())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -252,9 +303,9 @@ pub fn scan_vst2(
     _module: &str,
     _unique_id: i64,
     _preset: Option<&Vst2Preset>,
-    _export: Option<bool>,
+    _export: Option<Vst2Export>,
 ) -> Result<(Vec<PluginParameter>, Option<Vec<u8>>), Stop> {
-    Err(unsupported_os())
+    require_macos().map(|()| (Vec::new(), None))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -263,7 +314,7 @@ pub fn scan_au(
     _class_info: Option<&[u8]>,
     _export: bool,
 ) -> Result<(Vec<PluginParameter>, Option<Vec<u8>>), Stop> {
-    Err(unsupported_os())
+    require_macos().map(|()| (Vec::new(), None))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -282,7 +333,7 @@ mod macos {
 
     use serde_json::{Map, Value, json};
 
-    use super::{PluginParameter, Vst2Preset, load_failed};
+    use super::{PluginParameter, Vst2Export, Vst2Preset, load_failed};
     use crate::errors::Stop;
 
     type Ref = *const c_void;
@@ -317,7 +368,7 @@ mod macos {
         fn CFDictionaryGetTypeID() -> usize;
         fn CFDictionaryGetValue(d: Ref, key: Ref) -> Ref;
         fn CFNumberGetTypeID() -> usize;
-        fn CFNumberGetValue(n: Ref, kind: std::ffi::c_int, out: *mut c_void) -> bool;
+        fn CFNumberGetValue(n: Ref, kind: isize, out: *mut c_void) -> bool;
     }
 
     #[link(name = "AudioToolbox", kind = "framework")]
@@ -368,7 +419,9 @@ mod macos {
             // SAFETY: plain fd duplication on the process's own descriptors.
             unsafe {
                 let saved = dup(1);
-                dup2(2, 1);
+                if saved >= 0 {
+                    dup2(2, 1);
+                }
                 Self(saved)
             }
         }
@@ -379,8 +432,10 @@ mod macos {
             // SAFETY: flush C stdio buffers the plug-in filled, then restore the saved fd 1.
             unsafe {
                 fflush(std::ptr::null_mut());
-                dup2(self.0, 1);
-                close(self.0);
+                if self.0 >= 0 {
+                    dup2(self.0, 1);
+                    close(self.0);
+                }
             }
         }
     }
@@ -434,7 +489,11 @@ mod macos {
             }
             let bundle = CFBundleCreate(std::ptr::null(), url);
             CFRelease(url);
-            if bundle.is_null() || !CFBundleLoadExecutable(bundle) {
+            if bundle.is_null() {
+                return Err(failed());
+            }
+            if !CFBundleLoadExecutable(bundle) {
+                CFRelease(bundle);
                 return Err(failed());
             }
             Ok(bundle)
@@ -512,12 +571,17 @@ mod macos {
         iid: *const u8,
         out: *mut *mut c_void,
     ) -> i32 {
-        // SAFETY: the plug-in passes a 16-byte IID and a valid out pointer.
+        if out.is_null() {
+            return 1;
+        }
+        // SAFETY: out is non-null; a non-null iid points at a 16-byte IID.
         unsafe {
-            let wanted = std::slice::from_raw_parts(iid, 16);
-            if wanted == FUNKNOWN || wanted == IHOSTAPPLICATION {
-                *out = this;
-                return 0;
+            if !iid.is_null() {
+                let wanted = std::slice::from_raw_parts(iid, 16);
+                if wanted == FUNKNOWN || wanted == IHOSTAPPLICATION {
+                    *out = this;
+                    return 0;
+                }
             }
             *out = std::ptr::null_mut();
         }
@@ -527,6 +591,9 @@ mod macos {
         1
     }
     unsafe extern "C" fn host_name(_this: *mut c_void, out: *mut u16) -> i32 {
+        if out.is_null() {
+            return 1;
+        }
         for (i, ch) in "ableton-cli\0".encode_utf16().enumerate() {
             // SAFETY: String128 out buffer holds 128 UTF-16 units.
             unsafe { *out.add(i) = ch };
@@ -539,8 +606,10 @@ mod macos {
         _iid: *const u8,
         out: *mut *mut c_void,
     ) -> i32 {
-        // SAFETY: the plug-in passes a valid out pointer.
-        unsafe { *out = std::ptr::null_mut() };
+        if !out.is_null() {
+            // SAFETY: out is non-null.
+            unsafe { *out = std::ptr::null_mut() };
+        }
         1
     }
 
@@ -593,7 +662,7 @@ mod macos {
     }
 
     /// Automatable parameters of the VST3 class `class_id` in `module`.
-    pub fn scan_vst3(module: &str, class_id: &[u8]) -> Result<Vec<PluginParameter>, Stop> {
+    pub fn scan_vst3(module: &str, class_id: &[u8; 16]) -> Result<Vec<PluginParameter>, Stop> {
         let name = file_name(module);
         let path_details = || details(&[("path", module.to_string())]);
         let _redirect = StdoutToStderr::new();
@@ -626,6 +695,20 @@ mod macos {
                     path_details(),
                 ));
             }
+            let result = factory_parameters(module, factory, class_id);
+            method::<RefFn>(factory, 2)(factory);
+            result
+        }
+    }
+
+    unsafe fn factory_parameters(
+        module: &str,
+        factory: *mut c_void,
+        class_id: &[u8; 16],
+    ) -> Result<Vec<PluginParameter>, Stop> {
+        let name = file_name(module);
+        // SAFETY (caller): factory is a live IPluginFactory.
+        unsafe {
             let host = &HOST as *const HostObject as *mut c_void;
             let create = method::<CreateFn>(factory, 6);
             let mut comp: *mut c_void = std::ptr::null_mut();
@@ -639,6 +722,22 @@ mod macos {
                 ));
             }
             method::<InitFn>(comp, 3)(comp, host);
+            let result = component_parameters(module, factory, comp, host);
+            method::<TermFn>(comp, 4)(comp);
+            method::<RefFn>(comp, 2)(comp);
+            result
+        }
+    }
+
+    unsafe fn component_parameters(
+        module: &str,
+        factory: *mut c_void,
+        comp: *mut c_void,
+        host: *mut c_void,
+    ) -> Result<Vec<PluginParameter>, Stop> {
+        // SAFETY (caller): comp is an initialized IComponent made by factory.
+        unsafe {
+            let create = method::<CreateFn>(factory, 6);
             let mut controller_cid = [0u8; 16];
             let mut controller: *mut c_void = std::ptr::null_mut();
             let separate = method::<ControllerCidFn>(comp, 5)(comp, controller_cid.as_mut_ptr())
@@ -659,8 +758,8 @@ mod macos {
                     || controller.is_null()
                 {
                     return Err(load_failed(
-                        format!("{name} has no edit controller"),
-                        path_details(),
+                        format!("{} has no edit controller", file_name(module)),
+                        details(&[("path", module.to_string())]),
                     ));
                 }
             }
@@ -669,8 +768,6 @@ mod macos {
                 method::<TermFn>(controller, 4)(controller);
             }
             method::<RefFn>(controller, 2)(controller);
-            method::<TermFn>(comp, 4)(comp);
-            method::<RefFn>(comp, 2)(comp);
             Ok(parameters)
         }
     }
@@ -686,6 +783,7 @@ mod macos {
     const K_IS_WRITABLE: u32 = 1 << 31;
     const K_UNIT_INDEXED: u32 = 1;
     const K_UNIT_BOOLEAN: u32 = 2;
+    const K_UNIT_CUSTOM: u32 = 26;
 
     #[repr(C)]
     struct ComponentDescription {
@@ -712,22 +810,31 @@ mod macos {
     fn au_item_count(info: &AuParameterInfo) -> Option<i64> {
         match info.unit {
             K_UNIT_BOOLEAN => Some(2),
-            K_UNIT_INDEXED => Some(info.max_value as i64 - info.min_value as i64 + 1),
+            // `as` saturates and maps NaN to 0; a bad range still leaves one choice.
+            K_UNIT_INDEXED => Some(
+                (info.max_value as i64)
+                    .saturating_sub(info.min_value as i64)
+                    .saturating_add(1)
+                    .max(1),
+            ),
             _ => None,
         }
     }
 
-    fn au_value(info: &AuParameterInfo, raw: f32, item_count: Option<i64>) -> f64 {
+    fn au_value(info: &AuParameterInfo, raw: f32, item_count: Option<i64>) -> Option<f64> {
         let (raw, min, max) = (
             f64::from(raw),
             f64::from(info.min_value),
             f64::from(info.max_value),
         );
-        if item_count.is_some() {
-            return (raw - min).round_ties_even();
-        }
-        let span = max - min;
-        if span != 0.0 { (raw - min) / span } else { 0.0 }
+        let value = if item_count.is_some() {
+            (raw - min).round_ties_even()
+        } else if max - min != 0.0 {
+            (raw - min) / (max - min)
+        } else {
+            0.0
+        };
+        value.is_finite().then_some(value)
     }
 
     /// The `type`, `subtype` and `manufacturer` integers of an `.aupreset` property list.
@@ -735,6 +842,9 @@ mod macos {
         // SAFETY: CoreFoundation property-list parsing of an owned buffer; refs released below.
         unsafe {
             let cf_data = CFDataCreate(std::ptr::null(), data.as_ptr(), data.len() as isize);
+            if cf_data.is_null() {
+                return Err("the file is not a property list".to_string());
+            }
             let plist = CFPropertyListCreateWithData(
                 std::ptr::null(),
                 cf_data,
@@ -838,6 +948,12 @@ mod macos {
                     Map::new(),
                 ));
             }
+            if holder.is_null() {
+                return Err(load_failed(
+                    "The Audio Unit did not return its state",
+                    Map::new(),
+                ));
+            }
             let data = CFPropertyListCreateData(
                 std::ptr::null(),
                 holder,
@@ -852,9 +968,12 @@ mod macos {
                     Map::new(),
                 ));
             }
-            let bytes =
-                std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize)
-                    .to_vec();
+            let (len, ptr) = (CFDataGetLength(data), CFDataGetBytePtr(data));
+            let bytes = if len > 0 && !ptr.is_null() {
+                std::slice::from_raw_parts(ptr, len as usize).to_vec()
+            } else {
+                Vec::new()
+            };
             CFRelease(data);
             Ok(bytes)
         }
@@ -937,14 +1056,18 @@ mod macos {
                 return Ok((Vec::new(), state));
             }
             let mut ids = vec![0u32; size as usize / 4];
-            AudioUnitGetProperty(
+            if AudioUnitGetProperty(
                 instance,
                 K_PARAMETER_LIST,
                 0,
                 0,
                 ids.as_mut_ptr().cast(),
                 &mut size,
-            );
+            ) != 0
+            {
+                return Ok((Vec::new(), state));
+            }
+            ids.truncate((size as usize / 4).min(ids.len()));
             let mut parameters = Vec::new();
             for id in ids {
                 let mut info: AuParameterInfo = std::mem::zeroed();
@@ -957,24 +1080,38 @@ mod macos {
                     (&mut info as *mut AuParameterInfo).cast(),
                     &mut info_size,
                 );
-                if status != 0 || info.flags & K_IS_WRITABLE == 0 {
+                if status != 0 {
                     continue;
                 }
                 let end = info.name.iter().position(|&b| b == 0).unwrap_or(52);
                 let mut name = String::from_utf8_lossy(&info.name[..end]).into_owned();
-                if info.flags & K_HAS_CF_NAME != 0 && !info.cf_name.is_null() {
+                let has_cf_name = info.flags & K_HAS_CF_NAME != 0 && !info.cf_name.is_null();
+                if has_cf_name {
                     let cf_name = cf_to_string(info.cf_name);
                     if !cf_name.is_empty() {
                         name = cf_name;
                     }
-                    if info.flags & K_CF_NAME_RELEASE != 0 {
+                }
+                if info.flags & K_CF_NAME_RELEASE != 0 {
+                    if has_cf_name {
                         CFRelease(info.cf_name);
                     }
+                    if info.unit == K_UNIT_CUSTOM && !info.unit_name.is_null() {
+                        CFRelease(info.unit_name);
+                    }
+                }
+                if info.flags & K_IS_WRITABLE == 0 {
+                    continue;
                 }
                 let item_count = au_item_count(&info);
                 let mut raw: f32 = 0.0;
-                let value = (AudioUnitGetParameter(instance, id, 0, 0, &mut raw) == 0)
-                    .then(|| au_value(&info, raw, item_count));
+                let value = if AudioUnitGetParameter(instance, id, 0, 0, &mut raw) == 0
+                    && raw.is_finite()
+                {
+                    au_value(&info, raw, item_count)
+                } else {
+                    None
+                };
                 parameters.push(PluginParameter {
                     id: i64::from(id),
                     name,
@@ -1005,12 +1142,20 @@ mod macos {
     #[repr(C)]
     struct AEffect {
         magic: i32,
-        dispatcher: DispatchFn,
+        dispatcher: Option<DispatchFn>,
         process: *const c_void,
-        set_parameter: SetParamFn,
-        get_parameter: GetParamFn,
+        set_parameter: Option<SetParamFn>,
+        get_parameter: Option<GetParamFn>,
         num_programs: i32,
         num_params: i32,
+    }
+
+    /// The callbacks of an `AEffect`, checked to be non-null.
+    #[derive(Clone, Copy)]
+    struct Callbacks {
+        dispatcher: DispatchFn,
+        set_parameter: SetParamFn,
+        get_parameter: GetParamFn,
     }
 
     /// The unique ID `audio_master` reports; it picks the sub-plug-in of a shell plug-in.
@@ -1032,13 +1177,12 @@ mod macos {
     }
 
     /// Every parameter of a VST2 plug-in after loading `preset`; Live's VST2 parameter ID is the
-    /// index. `export` also returns the state Live stores: a bank chunk (`Some(true)`) or a
-    /// 28-byte program name followed by little-endian parameter values (`Some(false)`).
+    /// index. `export` also returns the state Live stores.
     pub fn scan_vst2(
         module: &str,
         unique_id: i64,
         preset: Option<&Vst2Preset>,
-        export: Option<bool>,
+        export: Option<Vst2Export>,
     ) -> Result<(Vec<PluginParameter>, Option<Vec<u8>>), Stop> {
         let name = file_name(module);
         let path_details = || details(&[("path", module.to_string())]);
@@ -1071,9 +1215,23 @@ mod macos {
                     path_details(),
                 ));
             }
-            let dispatcher = (*effect).dispatcher;
+            let (Some(dispatcher), Some(set_parameter), Some(get_parameter)) = (
+                (*effect).dispatcher,
+                (*effect).set_parameter,
+                (*effect).get_parameter,
+            ) else {
+                return Err(load_failed(
+                    format!("{name} returned an incomplete AEffect"),
+                    path_details(),
+                ));
+            };
+            let callbacks = Callbacks {
+                dispatcher,
+                set_parameter,
+                get_parameter,
+            };
             dispatcher(effect, EFF_OPEN, 0, 0, std::ptr::null_mut(), 0.0);
-            let result = vst2_session(effect, name, preset, export, path_details);
+            let result = vst2_session(effect, callbacks, name, preset, export, path_details);
             dispatcher(effect, EFF_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
             result
         }
@@ -1081,14 +1239,15 @@ mod macos {
 
     unsafe fn vst2_session(
         effect: *mut AEffect,
+        callbacks: Callbacks,
         name: &str,
         preset: Option<&Vst2Preset>,
-        export: Option<bool>,
+        export: Option<Vst2Export>,
         path_details: impl Fn() -> Map<String, Value>,
     ) -> Result<(Vec<PluginParameter>, Option<Vec<u8>>), Stop> {
         // SAFETY (caller): effect is an open AEffect.
         unsafe {
-            let dispatcher = (*effect).dispatcher;
+            let dispatcher = callbacks.dispatcher;
             let num_params = (*effect).num_params.max(0);
             if let Some(preset) = preset {
                 if let Some(chunk) = &preset.chunk {
@@ -1104,7 +1263,7 @@ mod macos {
                     );
                 } else if let Some(values) = &preset.values {
                     for (index, value) in values.iter().take(num_params as usize).enumerate() {
-                        ((*effect).set_parameter)(effect, index as i32, *value as f32);
+                        (callbacks.set_parameter)(effect, index as i32, *value as f32);
                     }
                 }
             }
@@ -1120,21 +1279,22 @@ mod macos {
                     0.0,
                 );
                 let end = buffer.iter().position(|&b| b == 0).unwrap_or(256);
+                let value = f64::from((callbacks.get_parameter)(effect, index));
                 parameters.push(PluginParameter {
                     id: i64::from(index),
                     name: String::from_utf8_lossy(&buffer[..end]).into_owned(),
                     item_count: None,
-                    value: Some(f64::from(((*effect).get_parameter)(effect, index))),
+                    value: value.is_finite().then_some(value),
                 });
             }
             match export {
                 None => Ok((parameters, None)),
-                Some(true) => {
+                Some(chunk @ (Vst2Export::BankChunk | Vst2Export::ProgramChunk)) => {
                     let mut pointer: *mut c_void = std::ptr::null_mut();
                     let size = dispatcher(
                         effect,
                         EFF_GET_CHUNK,
-                        0,
+                        i32::from(chunk == Vst2Export::ProgramChunk),
                         0,
                         (&mut pointer as *mut *mut c_void).cast(),
                         0.0,
@@ -1149,7 +1309,7 @@ mod macos {
                         std::slice::from_raw_parts(pointer as *const u8, size as usize).to_vec();
                     Ok((parameters, Some(state)))
                 }
-                Some(false) => {
+                Some(Vst2Export::Params) => {
                     let program = preset.map_or("", |p| p.name.as_str());
                     let mut state: Vec<u8> = program
                         .chars()
@@ -1243,5 +1403,119 @@ mod tests {
         assert_eq!(parsed.component, b"COMP");
         assert_eq!(parsed.controller.as_deref(), Some(&b"ct"[..]));
         assert!(parse_vstpreset(b"nope").is_err());
+    }
+
+    fn invalid_message<T: std::fmt::Debug>(result: Result<T, Stop>) -> String {
+        match result {
+            Err(Stop::Error(e)) => {
+                assert_eq!(e.code, "INVALID_ARGUMENT");
+                e.message
+                    .trim_start_matches("Invalid plug-in preset: ")
+                    .to_string()
+            }
+            Err(Stop::Fallback) => panic!("unexpected fallback"),
+            Ok(value) => panic!("expected INVALID_ARGUMENT, got {value:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_fxp_reads_banks_and_rejects_nested_or_short_ones() {
+        let mut bank = fxp_header(b"FBCh", 9, 1, b"");
+        bank.resize(156, 0);
+        bank.extend(2i32.to_be_bytes());
+        bank.extend(b"ab");
+        let parsed = parse_fxp(&bank).ok().unwrap();
+        assert_eq!((parsed.unique_id, parsed.bank), (9, true));
+        assert_eq!(parsed.chunk.as_deref(), Some(&b"ab"[..]));
+
+        let mut short = fxp_header(b"FBCh", 9, 1, b"");
+        short.resize(100, 0);
+        assert_eq!(
+            invalid_message(parse_fxp(&short)),
+            "the preset chunk is shorter than its size"
+        );
+
+        let mut program = fxp_header(b"FPCh", 9, 0, b"Pad");
+        program.extend(1i32.to_be_bytes());
+        program.push(b'z');
+        let mut wrapped = fxp_header(b"FxBk", 9, 1, b"");
+        wrapped.resize(156, 0);
+        wrapped.extend(&program);
+        let parsed = parse_fxp(&wrapped).ok().unwrap();
+        assert_eq!(parsed.name, "Pad");
+        assert_eq!(parsed.chunk.as_deref(), Some(&b"z"[..]));
+        assert!(!parsed.bank && parsed.values.is_none());
+
+        let mut values = fxp_header(b"FxCk", 9, 1, b"Init");
+        values.extend(0.5f32.to_be_bytes());
+        let mut bank_of_values = fxp_header(b"FxBk", 9, 1, b"");
+        bank_of_values.resize(156, 0);
+        bank_of_values.extend(&values);
+        assert_eq!(
+            parse_fxp(&bank_of_values).ok().unwrap().values,
+            Some(vec![0.5])
+        );
+
+        let mut nested = fxp_header(b"FxBk", 9, 1, b"");
+        nested.resize(156, 0);
+        nested.extend(&wrapped);
+        assert_eq!(
+            invalid_message(parse_fxp(&nested)),
+            "unsupported VST2 preset type b'FxBk'"
+        );
+    }
+
+    #[test]
+    fn parse_vstpreset_rejects_truncated_and_out_of_bounds_lists() {
+        let class_id = "5653545866737266736572756d000000";
+        let good = vstpreset_bytes(class_id, b"COMP", None);
+        let parsed = parse_vstpreset(&good).ok().unwrap();
+        assert_eq!(parsed.component, b"COMP");
+        assert_eq!(parsed.controller, None);
+
+        let list = good.len() - 8 - 20 * 2;
+        let with_offset = |offset: i64| {
+            let mut data = good.clone();
+            data[40..48].copy_from_slice(&offset.to_le_bytes());
+            data
+        };
+        for offset in [-1, 0, 47, good.len() as i64 - 4, i64::MAX] {
+            assert_eq!(
+                invalid_message(parse_vstpreset(&with_offset(offset))),
+                "missing chunk list"
+            );
+        }
+        let mut truncated = good.clone();
+        truncated.truncate(good.len() - 1);
+        assert_eq!(
+            invalid_message(parse_vstpreset(&truncated)),
+            "the chunk list is truncated"
+        );
+        for count in [-1i32, i32::MAX] {
+            let mut data = good.clone();
+            data[list + 4..list + 8].copy_from_slice(&count.to_le_bytes());
+            assert_eq!(
+                invalid_message(parse_vstpreset(&data)),
+                "the chunk list is truncated"
+            );
+        }
+        for (offset, size) in [(-1i64, 4i64), (48, -1), (48, 1 << 40), (i64::MAX, 1)] {
+            let mut data = good.clone();
+            data[list + 12..list + 20].copy_from_slice(&offset.to_le_bytes());
+            data[list + 20..list + 28].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(
+                invalid_message(parse_vstpreset(&data)),
+                "a chunk lies outside the file"
+            );
+        }
+    }
+
+    #[test]
+    fn hex_decode_accepts_only_hex_digit_pairs() {
+        assert_eq!(hex_decode("0aFf"), Some(vec![0x0a, 0xff]));
+        assert_eq!(hex_decode(""), Some(Vec::new()));
+        for bad in ["+a", "-1", "abc", "zz", "é0"] {
+            assert_eq!(hex_decode(bad), None, "{bad}");
+        }
     }
 }

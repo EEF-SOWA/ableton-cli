@@ -6,7 +6,8 @@
 //! -1. Configure writes the plug-in's parameter ID, its name and the next `VisualIndex` into a
 //! free slot; the slot's existing `AutomationTarget` makes it automatable.
 
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -16,16 +17,17 @@ use crate::pystr;
 
 use super::super::document::LiveSetDocument;
 use super::super::model::{
-    format_py_g_precision, parse_int, require, require_mut_by_path, require_value,
-    schema_unsupported,
+    format_py_g_precision, parse_int, require, require_value, schema_unsupported,
 };
 use super::super::plugin_scan::{
-    PluginParameter, Vst2Preset, au_preset_codes, hex_decode, load_failed, parse_fxp,
-    parse_vstpreset, scan_au, scan_vst2, scan_vst3,
+    PluginParameter, Vst2Export, Vst2Preset, au_preset_codes, hex_decode, load_failed, parse_fxp,
+    parse_vstpreset, require_macos, scan_au, scan_vst2, scan_vst3,
 };
-use super::super::plugins_db::vst3_module_path;
+use super::super::plugins_db::{plugin_module_known, vst3_module_path};
 use super::super::xml::XmlNode;
-use super::automation::{AutomationScope, resolve_owner};
+use super::automation::{
+    AutomationScope, OwnerRef, resolve_owner, top_level_device, top_level_device_mut,
+};
 
 pub const FLOAT_SLOT: &str = "PluginFloatParameter";
 pub const ENUM_SLOT: &str = "PluginEnumParameter";
@@ -33,6 +35,7 @@ const PARAMS_HINT: &str =
     "Pass a parameter ID or exact name from 'set plugins params --available'.";
 const VST2_BANK_CHUNK: i64 = i32::from_be_bytes(*b"FBCh") as i64;
 const VST2_PROGRAM_CHUNK: i64 = i32::from_be_bytes(*b"FPCh") as i64;
+const VST2_LITTLE_ENDIAN: &str = "2";
 
 fn invalid(message: impl Into<String>, hint: &str) -> Stop {
     AppError::invalid_argument(message, hint).into()
@@ -41,7 +44,7 @@ fn invalid(message: impl Into<String>, hint: &str) -> Stop {
 pub struct PluginIdentity {
     pub format: &'static str,
     pub name: String,
-    pub class_id: Option<Vec<u8>>,
+    pub class_id: Option<[u8; 16]>,
     pub module: Option<String>,
     pub unique_id: Option<i64>,
     pub component: Option<(u32, u32, u32)>,
@@ -67,19 +70,6 @@ impl PluginIdentity {
             values: None,
         }
     }
-}
-
-fn top_level_device(owner: &XmlNode, device_index: i64) -> Result<&XmlNode, Stop> {
-    let devices = owner.findall("DeviceChain/DeviceChain/Devices/*");
-    usize::try_from(device_index)
-        .ok()
-        .and_then(|i| devices.get(i).copied())
-        .ok_or_else(|| {
-            invalid(
-                format!("device index out of range: {device_index}"),
-                "Use a top-level device index from 'set inspect'.",
-            )
-        })
 }
 
 pub fn plugin_device(owner: &XmlNode, device_index: i64) -> Result<&XmlNode, Stop> {
@@ -132,17 +122,23 @@ fn vst2_state(
         identity.bank = kind == VST2_BANK_CHUNK;
         return Ok(());
     }
-    let count = usize::try_from(int_value(doc, preset, "ParameterCount", &where_)?)
-        .map_err(|_| Stop::Fallback)?;
-    let little = preset.child("ByteOrder").and_then(|el| el.get("Value")) == Some("2");
-    if data.len() < 4 * count {
+    let Ok(count) = usize::try_from(int_value(doc, preset, "ParameterCount", &where_)?) else {
+        return Err(schema_unsupported(
+            doc,
+            &format!("{where_}/ParameterCount"),
+            "ParameterCount is negative",
+        ));
+    };
+    let little =
+        preset.child("ByteOrder").and_then(|el| el.get("Value")) == Some(VST2_LITTLE_ENDIAN);
+    let Some(needed) = count.checked_mul(4).filter(|&needed| needed <= data.len()) else {
         return Err(schema_unsupported(
             doc,
             &format!("{where_}/Buffer"),
             "Buffer is shorter than its parameters",
         ));
-    }
-    let values = data[data.len() - 4 * count..]
+    };
+    let values = data[data.len() - needed..]
         .as_chunks::<4>()
         .0
         .iter()
@@ -163,10 +159,10 @@ pub fn plugin_identity(doc: &LiveSetDocument, device: &XmlNode) -> Result<Plugin
     let where_ = format!("{}/PluginDesc/{}", device.tag, info.tag);
     match info.tag.as_str() {
         "Vst3PluginInfo" => {
-            let mut class_id = Vec::with_capacity(16);
-            for i in 0..4 {
+            let mut class_id = [0u8; 16];
+            for (i, bytes) in class_id.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let field = int_value(doc, info, &format!("Uid/Fields.{i}"), &where_)?;
-                class_id.extend(((field & 0xFFFF_FFFF) as u32).to_be_bytes());
+                *bytes = ((field & 0xFFFF_FFFF) as u32).to_be_bytes();
             }
             let mut identity =
                 PluginIdentity::new("vst3", require_value(doc, info, "Name", &where_)?);
@@ -205,10 +201,56 @@ pub fn plugin_identity(doc: &LiveSetDocument, device: &XmlNode) -> Result<Plugin
     }
 }
 
+fn vst2_folders() -> Vec<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Library/Audio/Plug-Ins/VST")];
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join("Library/Audio/Plug-Ins/VST"));
+    }
+    roots
+        .into_iter()
+        .map(|root| std::fs::canonicalize(&root).unwrap_or(root))
+        .collect()
+}
+
+/// A VST2 bundle runs inside this process, so only load one Live would load too.
+pub fn require_loadable_vst2(module: &str, db: Option<&str>) -> Result<(), Stop> {
+    require_macos()?;
+    let path_details = || output::object(json!({ "path": module }));
+    let Ok(resolved) = std::fs::canonicalize(module) else {
+        return Err(load_failed(
+            format!("VST2 plug-in not found: {module}"),
+            path_details(),
+        ));
+    };
+    let is_vst = resolved
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vst"));
+    if is_vst
+        && (vst2_folders().iter().any(|root| resolved.starts_with(root))
+            || plugin_module_known(db, &[module, &resolved.to_string_lossy()])?)
+    {
+        return Ok(());
+    }
+    Err(AppError::with_code(
+        "PLUGIN_LOAD_FAILED",
+        format!("Refusing to load {module}: not a .vst bundle in a VST folder or Live's database"),
+        Some(
+            "Install the plug-in in /Library/Audio/Plug-Ins/VST or ~/Library/Audio/Plug-Ins/VST \
+             and let Live scan it, then retry."
+                .to_string(),
+        ),
+        ExitCode::ExecutionFailed,
+        Some(path_details()),
+    )
+    .into())
+}
+
 pub fn scan_plugin(
     identity: &PluginIdentity,
     db: Option<&str>,
 ) -> Result<Vec<PluginParameter>, Stop> {
+    require_macos()?;
     if let Some(class_id) = &identity.class_id {
         let Some(module) = vst3_module_path(db, class_id)? else {
             let hexed: String = class_id.iter().map(|b| format!("{b:02x}")).collect();
@@ -223,6 +265,7 @@ pub fn scan_plugin(
         return scan_vst3(&module, class_id);
     }
     if let (Some(module), Some(unique_id)) = (&identity.module, identity.unique_id) {
+        require_loadable_vst2(module, db)?;
         let preset = identity.state.as_ref().map(|chunk| Vst2Preset {
             unique_id,
             name: String::new(),
@@ -247,18 +290,7 @@ pub fn scan_plugin(
     Ok(scan_au(component, identity.state.as_deref(), false)?.0)
 }
 
-fn value_int(slot: &XmlNode, tag: &str) -> Result<i64, Stop> {
-    let raw = slot
-        .child(tag)
-        .and_then(|el| el.get("Value"))
-        .ok_or(Stop::Fallback)?;
-    match pystr::parse_int(raw) {
-        pystr::IntParse::Value(v) => Ok(v),
-        _ => Err(Stop::Fallback),
-    }
-}
-
-/// Indices of the Configure slots in the device's `ParameterList`.
+/// Indices of the Configure slots in the device's `ParameterList`, with integer IDs checked.
 fn slots(doc: &LiveSetDocument, device: &XmlNode) -> Result<Vec<usize>, Stop> {
     let list = require(doc, device, "ParameterList", &device.tag)?;
     let mut out = Vec::new();
@@ -266,16 +298,23 @@ fn slots(doc: &LiveSetDocument, device: &XmlNode) -> Result<Vec<usize>, Stop> {
         if slot.tag != FLOAT_SLOT && slot.tag != ENUM_SLOT {
             continue;
         }
-        for tag in ["ParameterName", "ParameterId", "VisualIndex"] {
-            require_value(doc, slot, tag, &slot.tag)?;
+        require_value(doc, slot, "ParameterName", &slot.tag)?;
+        for tag in ["ParameterId", "VisualIndex"] {
+            int_value(doc, slot, tag, &slot.tag)?;
         }
-        value_int(slot, "ParameterId")?;
-        value_int(slot, "VisualIndex")?;
         out.push(index);
     }
     Ok(out)
 }
 
+fn value_int(slot: &XmlNode, tag: &str) -> Option<i64> {
+    match pystr::parse_int(slot.child(tag)?.get("Value")?) {
+        pystr::IntParse::Value(v) => Some(v),
+        _ => None,
+    }
+}
+
+// `slots` checked both values, so the defaults are never used.
 fn slot_id(slot: &XmlNode) -> i64 {
     value_int(slot, "ParameterId").unwrap_or(-1)
 }
@@ -324,9 +363,19 @@ fn free_counts(list: &XmlNode, indices: &[usize]) -> Value {
     })
 }
 
-fn param_list(device: &XmlNode) -> &XmlNode {
-    // INFALLIBLE: callers ran `slots`, which requires ParameterList.
-    device.child("ParameterList").unwrap()
+fn param_list(device: &XmlNode) -> Result<&XmlNode, Stop> {
+    // `slots` already required ParameterList.
+    device.child("ParameterList").ok_or(Stop::Fallback)
+}
+
+fn param_list_mut(
+    doc: &mut LiveSetDocument,
+    owner: OwnerRef,
+    device_index: i64,
+) -> Result<&mut XmlNode, Stop> {
+    top_level_device_mut(owner.get_mut(doc), device_index)
+        .and_then(|device| device.child_mut("ParameterList"))
+        .ok_or(Stop::Fallback)
 }
 
 pub fn list_plugin_parameters(
@@ -340,14 +389,15 @@ pub fn list_plugin_parameters(
     let device = plugin_device(owner_ref.get(doc), device_index)?;
     let identity = plugin_identity(doc, device)?;
     let indices = slots(doc, device)?;
-    let list = param_list(device);
-    let configured_ids: Vec<i64> = configured(list, &indices)
-        .into_iter()
-        .map(|i| slot_id(&list.children[i]))
+    let list = param_list(device)?;
+    let configured_slots = configured(list, &indices);
+    let configured_ids: HashSet<i64> = configured_slots
+        .iter()
+        .map(|&i| slot_id(&list.children[i]))
         .collect();
-    let configured_payload: Vec<Value> = configured(list, &indices)
-        .into_iter()
-        .map(|i| slot_payload(&list.children[i], device_index))
+    let configured_payload: Vec<Value> = configured_slots
+        .iter()
+        .map(|&i| slot_payload(&list.children[i], device_index))
         .collect();
     let available_payload = if available {
         let items: Vec<Value> = scan_plugin(&identity, db)?
@@ -379,20 +429,26 @@ fn resolve<'a>(
     selector: &str,
     parameters: &'a [PluginParameter],
 ) -> Result<&'a PluginParameter, Stop> {
-    let mut matches: Vec<&PluginParameter> =
-        if !selector.is_empty() && selector.bytes().all(|b| b.is_ascii_digit()) {
-            let id: i64 = selector.parse().map_err(|_| Stop::Fallback)?;
-            parameters.iter().filter(|p| p.id == id).collect()
+    let numeric = !selector.is_empty() && selector.bytes().all(|b| b.is_ascii_digit());
+    let matches: Vec<&PluginParameter> = if numeric {
+        // An ID beyond i64 matches no parameter.
+        selector.parse::<i64>().map_or_else(
+            |_| Vec::new(),
+            |id| parameters.iter().filter(|p| p.id == id).collect(),
+        )
+    } else {
+        let exact: Vec<&PluginParameter> =
+            parameters.iter().filter(|p| p.name == selector).collect();
+        if exact.is_empty() {
+            let folded = pystr::casefold(selector);
+            parameters
+                .iter()
+                .filter(|p| pystr::casefold(&p.name) == folded)
+                .collect()
         } else {
-            parameters.iter().filter(|p| p.name == selector).collect()
-        };
-    if matches.is_empty() && !selector.bytes().all(|b| b.is_ascii_digit()) {
-        let folded = selector.to_lowercase();
-        matches = parameters
-            .iter()
-            .filter(|p| p.name.to_lowercase() == folded)
-            .collect();
-    }
+            exact
+        }
+    };
     match matches.len() {
         1 => Ok(matches[0]),
         0 => Err(invalid(
@@ -452,26 +508,6 @@ fn fill(slot: &mut XmlNode, parameter: &PluginParameter, visual: i64) {
     set_value(slot, "LastUserRange/Last", "1");
 }
 
-/// Clone of the selected plug-in device and a pointer to the original for writing it back.
-fn device_copy(
-    doc: &LiveSetDocument,
-    scope: &AutomationScope,
-    device_index: i64,
-) -> Result<(Value, *const XmlNode, XmlNode), Stop> {
-    let (owner_ref, scope_payload) = resolve_owner(doc, scope)?;
-    let device = plugin_device(owner_ref.get(doc), device_index)?;
-    Ok((scope_payload, device as *const XmlNode, device.clone()))
-}
-
-fn write_back(
-    doc: &mut LiveSetDocument,
-    original: *const XmlNode,
-    device: XmlNode,
-) -> Result<(), Stop> {
-    *doc.root.node_mut(original).ok_or(Stop::Fallback)? = device;
-    Ok(())
-}
-
 pub fn configure_plugin_parameters(
     doc: &mut LiveSetDocument,
     scope: &AutomationScope,
@@ -479,9 +515,10 @@ pub fn configure_plugin_parameters(
     selectors: &[String],
     db: Option<&str>,
 ) -> Result<Map<String, Value>, Stop> {
-    let (scope_payload, original, mut device) = device_copy(doc, scope, device_index)?;
-    let identity = plugin_identity(doc, &device)?;
-    let indices = slots(doc, &device)?;
+    let (owner_ref, scope_payload) = resolve_owner(doc, scope)?;
+    let device = plugin_device(owner_ref.get(doc), device_index)?;
+    let identity = plugin_identity(doc, device)?;
+    let indices = slots(doc, device)?;
     let scanned = scan_plugin(&identity, db)?;
     let mut wanted: Vec<&PluginParameter> = Vec::new();
     for selector in selectors {
@@ -490,9 +527,9 @@ pub fn configure_plugin_parameters(
             wanted.push(parameter);
         }
     }
-    let list = device.child_mut("ParameterList").ok_or(Stop::Fallback)?;
+    let list = param_list(device)?;
     let configured_slots = configured(list, &indices);
-    let used: Vec<i64> = configured_slots
+    let used: HashSet<i64> = configured_slots
         .iter()
         .map(|&i| slot_id(&list.children[i]))
         .collect();
@@ -501,12 +538,18 @@ pub fn configure_plugin_parameters(
         .map(|&i| visual_index(&list.children[i]))
         .max()
         .unwrap_or(-1);
-    let mut added = Vec::new();
-    let new = wanted.iter().filter(|p| !used.contains(&p.id));
-    for (next_visual, parameter) in (first_visual..).zip(new) {
+    // Pick every slot before writing, so running out of slots leaves the set untouched.
+    let mut free_float = free(list, &indices, FLOAT_SLOT).into_iter();
+    let mut free_enum = free(list, &indices, ENUM_SLOT).into_iter();
+    let mut plan = Vec::new();
+    for parameter in wanted.iter().filter(|p| !used.contains(&p.id)) {
         let enum_slot = identity.format == "au" && parameter.item_count.is_some();
-        let kind = if enum_slot { ENUM_SLOT } else { FLOAT_SLOT };
-        let Some(&slot) = free(list, &indices, kind).first() else {
+        let next = if enum_slot {
+            free_enum.next()
+        } else {
+            free_float.next()
+        };
+        let Some(slot) = next else {
             return Err(invalid(
                 format!(
                     "no free {} parameter slot left for {}",
@@ -516,22 +559,25 @@ pub fn configure_plugin_parameters(
                 "Live keeps at most 128 configured parameters of each kind per device.",
             ));
         };
-        fill(&mut list.children[slot], parameter, next_visual);
-        added.push(slot_payload(&list.children[slot], device_index));
+        plan.push((slot, *parameter));
     }
     let already: Vec<Value> = wanted
         .iter()
         .filter(|p| used.contains(&p.id))
         .map(|p| Value::Object(p.to_map()))
         .collect();
-    let free_slots = free_counts(list, &indices);
-    write_back(doc, original, device)?;
+    let list = param_list_mut(doc, owner_ref, device_index)?;
+    let mut added = Vec::new();
+    for ((slot, parameter), visual) in plan.into_iter().zip(first_visual..) {
+        fill(&mut list.children[slot], parameter, visual);
+        added.push(slot_payload(&list.children[slot], device_index));
+    }
     Ok(output::object(json!({
         "scope": scope_payload,
         "device": device_payload(device_index, &identity),
         "added": added,
         "already_configured": already,
-        "free_slots": free_slots,
+        "free_slots": free_counts(list, &indices),
     })))
 }
 
@@ -570,8 +616,9 @@ fn au_preset_matches(identity: &PluginIdentity, data: &[u8]) -> Result<(), Stop>
         .map_err(|err| preset_mismatch(format!("not an Audio Unit preset: {err}")))?;
     let (t, s, m) = identity.component.ok_or(Stop::Fallback)?;
     if codes != [Some(i64::from(t)), Some(i64::from(s)), Some(i64::from(m))] {
+        // Python formats the codes tuple inside the parentheses.
         return Err(preset_mismatch(format!(
-            "the preset belongs to another Audio Unit ({}, {}, {})",
+            "the preset belongs to another Audio Unit (({}, {}, {}))",
             py_optional_int(codes[0]),
             py_optional_int(codes[1]),
             py_optional_int(codes[2])
@@ -585,9 +632,13 @@ pub fn load_plugin_preset(
     scope: &AutomationScope,
     device_index: i64,
     preset_path: &str,
+    db: Option<&str>,
 ) -> Result<Map<String, Value>, Stop> {
-    let (scope_payload, original, mut device) = device_copy(doc, scope, device_index)?;
-    let identity = plugin_identity(doc, &device)?;
+    let (owner_ref, scope_payload) = resolve_owner(doc, scope)?;
+    let device = plugin_device(owner_ref.get(doc), device_index)?;
+    let identity = plugin_identity(doc, device)?;
+    let indices = slots(doc, device)?;
+    let configured_slots = configured(param_list(device)?, &indices);
     let path = Path::new(preset_path);
     if !path.is_file() {
         return Err(invalid(
@@ -596,37 +647,32 @@ pub fn load_plugin_preset(
         ));
     }
     let data = std::fs::read(path).map_err(|_| Stop::Fallback)?;
-    let device_tag = device.tag.clone();
-    let info = require_mut_by_path(&doc.path_str, &mut device, "PluginDesc/*", &device_tag)?;
-    let info_tag = info.tag.clone();
-    let mut values: Vec<PluginParameter> = Vec::new();
-    let preset_tag = match identity.format {
-        "vst3" => "Preset/Vst3Preset",
-        "vst2" => "Preset/VstPreset",
-        _ => "Preset/AuPreset",
+    let info = require(doc, device, "PluginDesc/*", &device.tag)?;
+    let (preset_tag, short_tag) = match identity.format {
+        "vst3" => ("Preset/Vst3Preset", "Vst3Preset"),
+        "vst2" => ("Preset/VstPreset", "VstPreset"),
+        _ => ("Preset/AuPreset", "AuPreset"),
     };
-    let preset = require_mut_by_path(&doc.path_str, info, preset_tag, &info_tag)?;
-    let short_tag = preset.tag.clone();
+    let preset = require(doc, info, preset_tag, &info.tag)?;
+    let mut values: Vec<PluginParameter> = Vec::new();
+    // (child tag, bytes) written only after every check passed.
+    let mut writes: Vec<(&str, Vec<u8>)> = Vec::new();
+    let mut params_export = false;
     match identity.format {
         "vst3" => {
             let parsed = parse_vstpreset(&data)?;
-            if Some(&parsed.class_id) != identity.class_id.as_ref() {
+            if identity.class_id.as_ref().map(|id| id.as_slice())
+                != Some(parsed.class_id.as_slice())
+            {
                 return Err(preset_mismatch(
                     "the preset belongs to another VST3 plug-in",
                 ));
             }
             for tag in ["ProcessorState", "ControllerState"] {
-                require_mut_by_path(&doc.path_str, preset, tag, &short_tag)?;
+                require(doc, preset, tag, short_tag)?;
             }
-            set_hex(
-                preset.child_mut("ProcessorState").ok_or(Stop::Fallback)?,
-                &parsed.component,
-            );
-            let controller = parsed.controller.unwrap_or_default();
-            set_hex(
-                preset.child_mut("ControllerState").ok_or(Stop::Fallback)?,
-                &controller,
-            );
+            writes.push(("ProcessorState", parsed.component));
+            writes.push(("ControllerState", parsed.controller.unwrap_or_default()));
         }
         "vst2" => {
             let parsed = parse_fxp(&data)?;
@@ -635,41 +681,53 @@ pub fn load_plugin_preset(
                     "the preset belongs to another VST2 plug-in",
                 ));
             }
-            let kind = int_value(doc, preset, "Type", &short_tag)?;
+            let export = match int_value(doc, preset, "Type", short_tag)? {
+                VST2_BANK_CHUNK => Vst2Export::BankChunk,
+                VST2_PROGRAM_CHUNK => Vst2Export::ProgramChunk,
+                _ => Vst2Export::Params,
+            };
+            require(doc, preset, "Buffer", short_tag)?;
             let module = identity.module.as_deref().ok_or(Stop::Fallback)?;
             let unique_id = identity.unique_id.ok_or(Stop::Fallback)?;
-            let (scanned, state) = scan_vst2(
-                module,
-                unique_id,
-                Some(&parsed),
-                Some(kind == VST2_BANK_CHUNK),
-            )?;
-            let buffer = require_mut_by_path(&doc.path_str, preset, "Buffer", &short_tag)?;
-            set_hex(buffer, &state.ok_or(Stop::Fallback)?);
+            require_loadable_vst2(module, db)?;
+            let (scanned, state) = scan_vst2(module, unique_id, Some(&parsed), Some(export))?;
+            writes.push(("Buffer", state.ok_or(Stop::Fallback)?));
+            params_export = export == Vst2Export::Params;
             values = scanned;
         }
         _ => {
             au_preset_matches(&identity, &data)?;
+            require(doc, preset, "Buffer", short_tag)?;
             let component = identity.component.ok_or(Stop::Fallback)?;
             let (scanned, state) = scan_au(component, Some(&data), true)?;
-            let buffer = require_mut_by_path(&doc.path_str, preset, "Buffer", &short_tag)?;
-            set_hex(buffer, &state.ok_or(Stop::Fallback)?);
+            writes.push(("Buffer", state.ok_or(Stop::Fallback)?));
             values = scanned;
         }
     }
-    if let Some(name) = preset.child_mut("Name") {
-        let stem = path
-            .file_stem()
-            .map_or(String::new(), |s| s.to_string_lossy().into_owned());
-        name.set("Value", stem);
+    let by_id: HashMap<i64, Option<f64>> = values.iter().map(|p| (p.id, p.value)).collect();
+    let stem = path
+        .file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned());
+
+    let device =
+        top_level_device_mut(owner_ref.get_mut(doc), device_index).ok_or(Stop::Fallback)?;
+    let preset = device
+        .find_mut(&format!("PluginDesc/*/{preset_tag}"))
+        .ok_or(Stop::Fallback)?;
+    for (tag, payload) in &writes {
+        set_hex(preset.child_mut(tag).ok_or(Stop::Fallback)?, payload);
     }
-    let indices = slots(doc, &device)?;
+    if params_export {
+        // The buffer now holds little-endian floats, one per parameter.
+        set_value(preset, "ByteOrder", VST2_LITTLE_ENDIAN);
+        set_value(preset, "ParameterCount", &values.len().to_string());
+    }
+    set_value(preset, "Name", &stem);
     let list = device.child_mut("ParameterList").ok_or(Stop::Fallback)?;
     let mut updated = 0;
-    for index in configured(list, &indices) {
+    for index in configured_slots {
         let slot = &mut list.children[index];
-        let id = slot_id(slot);
-        let Some(value) = values.iter().find(|p| p.id == id).and_then(|p| p.value) else {
+        let Some(Some(value)) = by_id.get(&slot_id(slot)).copied() else {
             continue;
         };
         let enum_slot = slot.tag == ENUM_SLOT;
@@ -679,7 +737,6 @@ pub fn load_plugin_preset(
         manual.set("Value", manual_text(enum_slot, value));
         updated += 1;
     }
-    write_back(doc, original, device)?;
     Ok(output::object(json!({
         "scope": scope_payload,
         "device": device_payload(device_index, &identity),
@@ -691,6 +748,75 @@ pub fn load_plugin_preset(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::liveset::document::from_xml;
+    use crate::liveset::plugin_scan::vstpreset_bytes;
+
+    fn failure<T>(result: Result<T, Stop>) -> (String, String) {
+        match result {
+            Err(Stop::Error(e)) => (e.code.to_string(), e.message.clone()),
+            Err(Stop::Fallback) => panic!("unexpected fallback"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    const VST3_INFO: &str = concat!(
+        r#"<Vst3PluginInfo Id="0"><Name Value="Serum"/><Uid><Fields.0 Value="1448301656"/>"#,
+        r#"<Fields.1 Value="1718835315"/><Fields.2 Value="1701999981"/><Fields.3 Value="0"/>"#,
+        r#"</Uid><Preset><Vst3Preset Id="0"><ProcessorState>"#,
+        "\n\t\t\t\t\t\tAA\n\t\t\t\t\t",
+        r#"</ProcessorState><ControllerState /><Name Value="Old"/></Vst3Preset></Preset>"#,
+        r#"</Vst3PluginInfo>"#,
+    );
+
+    fn slot(tag: &str, id: i64, visual: i64) -> String {
+        format!(
+            r#"<{tag} Id="0"><ParameterName Value="P{id}"/><ParameterId Value="{id}"/><VisualIndex Value="{visual}"/><ParameterValue><Manual Value="0.5"/></ParameterValue></{tag}>"#
+        )
+    }
+
+    fn plugin_set(device: &str, info: &str, slots: &str) -> LiveSetDocument {
+        from_xml(&format!(
+            r#"<Ableton><LiveSet><Tracks><MidiTrack Id="10"><Name><EffectiveName Value="Synth"/><UserName Value=""/></Name><DeviceChain><DeviceChain><Devices><{device} Id="0"><PluginDesc>{info}</PluginDesc><ParameterList>{slots}</ParameterList></{device}></Devices></DeviceChain></DeviceChain></MidiTrack></Tracks></LiveSet></Ableton>"#
+        ))
+    }
+
+    fn vst3_set() -> LiveSetDocument {
+        let slots = [
+            slot(FLOAT_SLOT, 45, 1),
+            slot(FLOAT_SLOT, 7, 0),
+            slot(FLOAT_SLOT, -1, 1073741823),
+        ]
+        .concat();
+        plugin_set("PluginDevice", VST3_INFO, &slots)
+    }
+
+    fn vst2_info(path: &str, kind: &[u8; 4], count: &str) -> String {
+        format!(
+            r#"<VstPluginInfo Id="0"><PlugName Value="Synth"/><Path Value="{path}"/><UniqueId Value="42"/><Preset><VstPreset Id="0"><Type Value="{}"/><ParameterCount Value="{count}"/><ByteOrder Value="2"/><Buffer>6E616D65{}000080400000403F</Buffer></VstPreset></Preset></VstPluginInfo>"#,
+            i32::from_be_bytes(*kind),
+            "00".repeat(24)
+        )
+    }
+
+    fn track() -> AutomationScope {
+        AutomationScope::Track {
+            index: Some(0),
+            name: None,
+        }
+    }
+
+    fn owner(doc: &LiveSetDocument) -> &XmlNode {
+        resolve_owner(doc, &track()).ok().unwrap().0.get(doc)
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ableton-cli-plugin-params-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn set_hex_keeps_indentation_and_wraps_at_80_digits() {
@@ -718,13 +844,335 @@ mod tests {
             p(45, "Fil Cutoff"),
             p(8, "Dup"),
             p(9, "Dup"),
+            p(10, "Straße"),
         ];
         assert_eq!(resolve("45", &params).ok().unwrap().id, 45);
         assert_eq!(resolve("fil cutoff", &params).ok().unwrap().id, 45);
+        assert_eq!(resolve("STRASSE", &params).ok().unwrap().id, 10);
         match resolve("Dup", &params) {
             Err(Stop::Error(e)) => assert_eq!(e.message, "parameter name 'Dup' is ambiguous"),
             _ => panic!("expected ambiguity"),
         }
         assert!(resolve("77", &params).is_err());
+        assert_eq!(
+            failure(resolve("99999999999999999999", &params)),
+            (
+                "INVALID_ARGUMENT".to_string(),
+                "the plug-in has no automatable parameter '99999999999999999999'".to_string()
+            )
+        );
+        assert_eq!(failure(resolve("²", &params)).0, "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn plugin_identity_reads_each_format() {
+        let doc = vst3_set();
+        let device = plugin_device(owner(&doc), 0).ok().unwrap();
+        let identity = plugin_identity(&doc, device).ok().unwrap();
+        assert_eq!(identity.format, "vst3");
+        assert_eq!(&identity.class_id.unwrap()[..4], b"VSTX");
+
+        let doc = plugin_set("PluginDevice", &vst2_info("/x/Synth.vst", b"FxBk", "2"), "");
+        let device = plugin_device(owner(&doc), 0).ok().unwrap();
+        let identity = plugin_identity(&doc, device).ok().unwrap();
+        assert_eq!(identity.unique_id, Some(42));
+        assert_eq!(identity.values, Some(vec![4.0, 0.75]));
+        assert!(identity.state.is_none());
+
+        let doc = plugin_set("PluginDevice", &vst2_info("/x/Synth.vst", b"FPCh", "2"), "");
+        let device = plugin_device(owner(&doc), 0).ok().unwrap();
+        let identity = plugin_identity(&doc, device).ok().unwrap();
+        assert!(!identity.bank);
+        assert_eq!(identity.state.map(|state| state.len()), Some(36));
+
+        let au = r#"<AuPluginInfo Id="0"><Name Value="Dyn"/><ComponentType Value="1635083896"/><ComponentSubType Value="1684237680"/><ComponentManufacturer Value="1634758764"/></AuPluginInfo>"#;
+        let doc = plugin_set("AuPluginDevice", au, "");
+        let device = plugin_device(owner(&doc), 0).ok().unwrap();
+        let identity = plugin_identity(&doc, device).ok().unwrap();
+        assert_eq!(
+            identity.component,
+            Some((1635083896, 1684237680, 1634758764))
+        );
+    }
+
+    #[test]
+    fn vst2_state_rejects_negative_and_overflowing_counts() {
+        for (count, message) in [
+            ("-1", "ParameterCount is negative"),
+            (
+                "4611686018427387904",
+                "Buffer is shorter than its parameters",
+            ),
+            ("10", "Buffer is shorter than its parameters"),
+        ] {
+            let doc = plugin_set(
+                "PluginDevice",
+                &vst2_info("/x/Synth.vst", b"FxBk", count),
+                "",
+            );
+            let device = plugin_device(owner(&doc), 0).ok().unwrap();
+            let (code, text) = failure(plugin_identity(&doc, device));
+            assert_eq!(code, "SET_SCHEMA_UNSUPPORTED");
+            assert!(text.ends_with(message), "{text}");
+        }
+    }
+
+    #[test]
+    fn list_plugin_parameters_reports_configured_slots_in_visual_order() {
+        let doc = vst3_set();
+        let result = list_plugin_parameters(&doc, &track(), 0, false, None)
+            .ok()
+            .unwrap();
+        let ids: Vec<i64> = result["configured"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, vec![7, 45]);
+        assert_eq!(result["configured"][1]["target"], "device.0.param.45");
+        assert_eq!(result["free_slots"], json!({ "float": 1, "enum": 0 }));
+        assert_eq!(result["available"], Value::Null);
+    }
+
+    #[test]
+    fn configure_rejects_bad_devices_and_slots_before_scanning() {
+        let mut doc = from_xml(
+            r#"<Ableton><LiveSet><Tracks><MidiTrack Id="10"><Name><EffectiveName Value="Synth"/><UserName Value=""/></Name><DeviceChain><DeviceChain><Devices><Eq8 Id="0"/></Devices></DeviceChain></DeviceChain></MidiTrack></Tracks></LiveSet></Ableton>"#,
+        );
+        let selectors = vec!["0".to_string()];
+        let (code, message) = failure(configure_plugin_parameters(
+            &mut doc,
+            &track(),
+            0,
+            &selectors,
+            None,
+        ));
+        assert_eq!(code, "INVALID_ARGUMENT");
+        assert_eq!(message, "device 0 is a Eq8, not a plug-in");
+        assert_eq!(
+            failure(configure_plugin_parameters(
+                &mut doc,
+                &track(),
+                3,
+                &selectors,
+                None
+            ))
+            .1,
+            "device index out of range: 3"
+        );
+
+        let bad =
+            slot(FLOAT_SLOT, 0, 0).replace(r#"ParameterId Value="0""#, r#"ParameterId Value="x""#);
+        let mut doc = plugin_set("PluginDevice", VST3_INFO, &bad);
+        let (code, message) = failure(configure_plugin_parameters(
+            &mut doc,
+            &track(),
+            0,
+            &selectors,
+            None,
+        ));
+        assert_eq!(code, "SET_SCHEMA_UNSUPPORTED");
+        assert!(message.ends_with("PluginFloatParameter/ParameterId is not a number: 'x'"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn configure_reports_a_vst3_missing_from_the_database_without_writing() {
+        let dir = temp_dir("configure");
+        let db = crate::liveset::plugins_db::test_db(&dir, "Live-plugins-1.db", "");
+        let mut doc = vst3_set();
+        let before = doc.root.to_xml_string();
+        let (code, message) = failure(configure_plugin_parameters(
+            &mut doc,
+            &track(),
+            0,
+            &["0".to_string()],
+            Some(&db),
+        ));
+        assert_eq!(code, "PLUGIN_LOAD_FAILED");
+        assert_eq!(
+            message,
+            "VST3 plug-in 'Serum' is not in Live's plug-in database"
+        );
+        assert_eq!(doc.root.to_xml_string(), before);
+    }
+
+    #[test]
+    fn load_plugin_preset_writes_vst3_states_and_name() {
+        let dir = temp_dir("vst3");
+        let mut doc = vst3_set();
+        let device = plugin_device(owner(&doc), 0).ok().unwrap();
+        let class_id = plugin_identity(&doc, device)
+            .ok()
+            .unwrap()
+            .class_id
+            .unwrap();
+        let hexed: String = class_id.iter().map(|b| format!("{b:02x}")).collect();
+        let preset = dir.join("Bright Lead.vstpreset");
+        std::fs::write(&preset, vstpreset_bytes(&hexed, b"COMP", Some(&b"ct"[..]))).unwrap();
+
+        let result = load_plugin_preset(&mut doc, &track(), 0, &preset.to_string_lossy(), None)
+            .ok()
+            .unwrap();
+
+        assert_eq!(result["updated_parameters"], 0);
+        let state = doc.root.find(".//Vst3Preset").unwrap();
+        assert_eq!(
+            state.child("ProcessorState").unwrap().text.as_deref(),
+            Some("\n\t\t\t\t\t\t434F4D50\n\t\t\t\t\t")
+        );
+        assert_eq!(
+            state.child("ControllerState").unwrap().text.as_deref(),
+            Some("\n6374")
+        );
+        assert_eq!(
+            state.child("Name").unwrap().get("Value"),
+            Some("Bright Lead")
+        );
+    }
+
+    #[test]
+    fn load_plugin_preset_rejects_bad_presets_without_writing() {
+        let dir = temp_dir("vst3-bad");
+        let other = dir.join("other.vstpreset");
+        std::fs::write(&other, vstpreset_bytes(&"0".repeat(32), b"COMP", None)).unwrap();
+        let missing = dir.join("missing.vstpreset");
+        let mut doc = vst3_set();
+        let before = doc.root.to_xml_string();
+        assert_eq!(
+            failure(load_plugin_preset(
+                &mut doc,
+                &track(),
+                0,
+                &other.to_string_lossy(),
+                None
+            ))
+            .1,
+            "the preset belongs to another VST3 plug-in"
+        );
+        assert_eq!(
+            failure(load_plugin_preset(
+                &mut doc,
+                &track(),
+                0,
+                &missing.to_string_lossy(),
+                None
+            ))
+            .1,
+            format!("Preset file not found: {}", missing.to_string_lossy())
+        );
+        assert_eq!(doc.root.to_xml_string(), before);
+
+        let device = plugin_device(owner(&doc), 0).ok().unwrap();
+        let class_id = plugin_identity(&doc, device)
+            .ok()
+            .unwrap()
+            .class_id
+            .unwrap();
+        let hexed: String = class_id.iter().map(|b| format!("{b:02x}")).collect();
+        let good = dir.join("good.vstpreset");
+        std::fs::write(&good, vstpreset_bytes(&hexed, b"COMP", None)).unwrap();
+        let mut doc = plugin_set(
+            "PluginDevice",
+            &VST3_INFO.replace("<ControllerState />", ""),
+            "",
+        );
+        let before = doc.root.to_xml_string();
+        let (code, message) = failure(load_plugin_preset(
+            &mut doc,
+            &track(),
+            0,
+            &good.to_string_lossy(),
+            None,
+        ));
+        assert_eq!(code, "SET_SCHEMA_UNSUPPORTED");
+        assert!(message.ends_with("missing element Vst3Preset/ControllerState"));
+        assert_eq!(doc.root.to_xml_string(), before);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn vst2_modules_outside_plugin_folders_and_the_database_are_refused() {
+        let dir = temp_dir("vst2");
+        let bundle = dir.join("Evil.vst");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let module = bundle.to_string_lossy().into_owned();
+        let resolved = std::fs::canonicalize(&bundle).unwrap();
+        let empty = crate::liveset::plugins_db::test_db(&dir, "empty.db", "");
+        let known = crate::liveset::plugins_db::test_db(
+            &dir,
+            "known.db",
+            &format!(
+                "INSERT INTO plugin_modules VALUES (1, '{}');",
+                resolved.to_string_lossy()
+            ),
+        );
+
+        let (code, message) = failure(require_loadable_vst2(&module, Some(&empty)));
+        assert_eq!(code, "PLUGIN_LOAD_FAILED");
+        assert!(message.starts_with("Refusing to load "));
+        assert!(require_loadable_vst2(&module, Some(&known)).is_ok());
+        let missing = dir.join("Missing.vst").to_string_lossy().into_owned();
+        assert_eq!(
+            failure(require_loadable_vst2(&missing, Some(&known))).1,
+            format!("VST2 plug-in not found: {missing}")
+        );
+        let plain = dir.join("Evil.dylib");
+        std::fs::write(&plain, b"").unwrap();
+        let plain_known = crate::liveset::plugins_db::test_db(
+            &dir,
+            "plain.db",
+            &format!(
+                "INSERT INTO plugin_modules VALUES (1, '{}');",
+                std::fs::canonicalize(&plain).unwrap().to_string_lossy()
+            ),
+        );
+        assert_eq!(
+            failure(require_loadable_vst2(
+                &plain.to_string_lossy(),
+                Some(&plain_known)
+            ))
+            .0,
+            "PLUGIN_LOAD_FAILED"
+        );
+
+        let mut doc = plugin_set("PluginDevice", &vst2_info(&module, b"FxBk", "2"), "");
+        let mut fxp = b"CcnK".to_vec();
+        fxp.extend(0i32.to_be_bytes());
+        fxp.extend(b"FxCk");
+        fxp.extend([0, 0, 0, 1, 0, 0, 0, 42, 0, 0, 0, 1, 0, 0, 0, 0]);
+        fxp.extend([0u8; 32]);
+        let preset = dir.join("p.fxp");
+        std::fs::write(&preset, fxp).unwrap();
+        let before = doc.root.to_xml_string();
+        assert_eq!(
+            failure(load_plugin_preset(
+                &mut doc,
+                &track(),
+                0,
+                &preset.to_string_lossy(),
+                Some(&empty)
+            ))
+            .0,
+            "PLUGIN_LOAD_FAILED"
+        );
+        assert_eq!(doc.root.to_xml_string(), before);
+    }
+
+    #[test]
+    fn au_preset_mismatch_matches_the_python_tuple_message() {
+        assert_eq!(py_optional_int(None), "None");
+        let identity = PluginIdentity {
+            component: Some((1, 2, 3)),
+            ..PluginIdentity::new("au", "Dyn")
+        };
+        if cfg!(target_os = "macos") {
+            let plist = br#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>type</key><integer>1</integer><key>subtype</key><integer>2</integer><key>manufacturer</key><integer>4</integer></dict></plist>"#;
+            assert_eq!(
+                failure(au_preset_matches(&identity, plist)).1,
+                "the preset belongs to another Audio Unit ((1, 2, 4))"
+            );
+        }
     }
 }

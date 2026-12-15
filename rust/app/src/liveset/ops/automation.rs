@@ -76,6 +76,33 @@ fn invalid(message: impl Into<String>, hint: &str) -> Stop {
     AppError::invalid_argument(message, hint).into()
 }
 
+/// Device `device_index` of `DeviceChain/DeviceChain/Devices/*` in a track.
+pub fn top_level_device(owner: &XmlNode, device_index: i64) -> Result<&XmlNode, Stop> {
+    let devices = owner.findall("DeviceChain/DeviceChain/Devices/*");
+    usize::try_from(device_index)
+        .ok()
+        .and_then(|i| devices.get(i).copied())
+        .ok_or_else(|| {
+            invalid(
+                format!("device index out of range: {device_index}"),
+                "Use a top-level device index from 'set inspect'.",
+            )
+        })
+}
+
+/// The device `top_level_device` found, for writing.
+pub fn top_level_device_mut(owner: &mut XmlNode, device_index: i64) -> Option<&mut XmlNode> {
+    let tagged = |tag: &'static str| move |node: &&mut XmlNode| node.tag == tag;
+    owner
+        .children
+        .iter_mut()
+        .filter(tagged("DeviceChain"))
+        .flat_map(|chain| chain.children.iter_mut().filter(tagged("DeviceChain")))
+        .flat_map(|chain| chain.children.iter_mut().filter(tagged("Devices")))
+        .flat_map(|devices| devices.children.iter_mut())
+        .nth(usize::try_from(device_index).ok()?)
+}
+
 fn invalid_with_details(
     message: impl Into<String>,
     hint: &str,
@@ -256,9 +283,11 @@ fn plugin_parameter<'a>(device: &'a XmlNode, raw_id: &str) -> Result<(&'a XmlNod
         ));
     }
     if raw_id.is_empty() || !raw_id.bytes().all(|b| b.is_ascii_digit()) {
-        let shown = pystr::repr_ascii(raw_id).ok_or(Stop::Fallback)?;
         return Err(invalid(
-            format!("plug-in parameter ID must be a number, got {shown}"),
+            format!(
+                "plug-in parameter ID must be a number, got {}",
+                pystr::repr_str(raw_id)
+            ),
             hint,
         ));
     }
@@ -297,15 +326,8 @@ fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<(&'a XmlNode
         let shown = pystr::repr_ascii(target).ok_or(Stop::Fallback)?;
         return Err(invalid(format!("unknown target {shown}"), TARGET_HINT));
     }
-    let devices = owner.findall("DeviceChain/DeviceChain/Devices/*");
-    let index: usize = parts[1].parse().map_err(|_| Stop::Fallback)?;
-    if index >= devices.len() {
-        return Err(invalid(
-            format!("device index out of range: {index}"),
-            "Use a top-level device index from 'set inspect'.",
-        ));
-    }
-    let device = devices[index];
+    let index: i64 = parts[1].parse().map_err(|_| Stop::Fallback)?;
+    let device = top_level_device(owner, index)?;
     if let Some(raw_id) = parts[2].strip_prefix("param.") {
         return plugin_parameter(device, raw_id);
     }
@@ -727,6 +749,85 @@ mod tests {
                 assert_eq!(error.message, "no track named '없는트랙'");
             }
             _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
+
+    fn plugin_doc() -> LiveSetDocument {
+        let float_slot = concat!(
+            r#"<PluginFloatParameter Id="0"><ParameterName Value="Cutoff"/><ParameterId Value="45"/>"#,
+            r#"<ParameterValue><Manual Value="0.5"/><MidiControllerRange><Min Value="0"/>"#,
+            r#"<Max Value="1"/></MidiControllerRange><AutomationTarget Id="5000"/>"#,
+            r#"<ModulationTarget Id="5001"/></ParameterValue></PluginFloatParameter>"#,
+        );
+        let enum_slot = concat!(
+            r#"<PluginEnumParameter Id="1"><ParameterName Value="Mode"/><ParameterId Value="7"/>"#,
+            r#"<ParameterValue><Manual Value="1"/><AutomationTarget Id="5002"/></ParameterValue>"#,
+            r#"</PluginEnumParameter>"#,
+        );
+        crate::liveset::document::from_xml(&format!(
+            concat!(
+                r#"<Ableton><LiveSet><Tracks><MidiTrack Id="10"><Name><EffectiveName Value="Synth"/>"#,
+                r#"<UserName Value=""/></Name><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>"#,
+                r#"<DeviceChain><DeviceChain><Devices><PluginDevice Id="0"><ParameterList>{}{}"#,
+                r#"</ParameterList></PluginDevice><Eq8 Id="1"/></Devices></DeviceChain></DeviceChain>"#,
+                r#"</MidiTrack></Tracks></LiveSet></Ableton>"#,
+            ),
+            float_slot, enum_slot
+        ))
+    }
+
+    fn point(time: f64, value: f64) -> AutomationPoint {
+        AutomationPoint {
+            time,
+            value,
+            curve_control_1_x: None,
+            curve_control_1_y: None,
+            curve_control_2_x: None,
+            curve_control_2_y: None,
+        }
+    }
+
+    #[test]
+    fn plugin_parameter_targets_need_a_configured_continuous_slot() {
+        let scope = AutomationScope::Track {
+            index: Some(0),
+            name: None,
+        };
+        let mut doc = plugin_doc();
+        let points = [point(0.0, 0.2), point(4.0, 1.0)];
+        let result = write_automation(&mut doc, &scope, "device.0.param.45", &points)
+            .ok()
+            .unwrap();
+        assert_eq!(result["parameter"], "Cutoff");
+        let pointee = doc
+            .root
+            .find(".//AutomationEnvelope/EnvelopeTarget/PointeeId")
+            .unwrap();
+        assert_eq!(pointee.get("Value"), Some("5000"));
+
+        for (target, message) in [
+            (
+                "device.0.param.46",
+                "plug-in parameter 46 is not configured on this device",
+            ),
+            (
+                "device.0.param.7",
+                "plug-in parameter 'Mode' is not continuous, which is not supported",
+            ),
+            (
+                "device.0.param.²",
+                "plug-in parameter ID must be a number, got '²'",
+            ),
+            ("device.1.param.1", "Eq8 is not a plug-in device"),
+            ("device.2.param.1", "device index out of range: 2"),
+        ] {
+            match write_automation(&mut doc, &scope, target, &points) {
+                Err(Stop::Error(error)) => {
+                    assert_eq!(error.code, "INVALID_ARGUMENT");
+                    assert_eq!(error.message, message);
+                }
+                _ => panic!("expected INVALID_ARGUMENT for {target}"),
+            }
         }
     }
 }

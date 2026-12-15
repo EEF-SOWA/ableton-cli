@@ -25,16 +25,18 @@ from ..document import LiveSetDocument
 from ..model import parse_number, require, require_value, schema_unsupported
 from ..plugin_scan import (
     PluginParameter,
+    Vst2Export,
     au_preset_state,
     load_failed,
     parse_fxp,
     parse_vstpreset,
+    require_macos,
     scan_au,
     scan_vst2,
     scan_vst3,
     vst2_preset_state,
 )
-from ..plugins_db import vst3_module_path
+from ..plugins_db import plugin_module_known, vst3_module_path
 from .automation import AutomationScope, _owner
 
 UNSET_ID = "-1"
@@ -45,6 +47,7 @@ _PARAMS_HINT = "Pass a parameter ID or exact name from 'set plugins params --ava
 _VST2_BANK_CHUNK = int.from_bytes(b"FBCh", "big")
 _VST2_PROGRAM_CHUNK = int.from_bytes(b"FPCh", "big")
 _VST2_LITTLE_ENDIAN = "2"
+_VST2_FOLDERS = ("/Library/Audio/Plug-Ins/VST", "~/Library/Audio/Plug-Ins/VST")
 
 
 def _invalid(message: str, hint: str, **details: Any) -> AppError:
@@ -112,6 +115,8 @@ def _vst2_state(document: LiveSetDocument, info: ET.Element, where: str) -> dict
     if kind in (_VST2_BANK_CHUNK, _VST2_PROGRAM_CHUNK):
         return {"state": buffer, "bank": kind == _VST2_BANK_CHUNK}
     count = _int_value(document, preset, "ParameterCount", where)
+    if count < 0:
+        raise schema_unsupported(document, f"{where}/ParameterCount", "ParameterCount is negative")
     byte_order = preset.find("ByteOrder")
     order = (
         "<" if byte_order is not None and byte_order.get("Value") == _VST2_LITTLE_ENDIAN else ">"
@@ -159,7 +164,30 @@ def plugin_identity(document: LiveSetDocument, device: ET.Element) -> PluginIden
     )
 
 
+def require_loadable_vst2(module: Path, db: Path | None) -> None:
+    """A VST2 bundle runs inside this process, so only load one Live would load too."""
+    require_macos()
+    try:
+        resolved = module.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise load_failed(f"VST2 plug-in not found: {module}", path=str(module)) from exc
+    if resolved.suffix.lower() == ".vst" and (
+        any(resolved.is_relative_to(Path(root).expanduser().resolve()) for root in _VST2_FOLDERS)
+        or plugin_module_known(db, [str(module), str(resolved)])
+    ):
+        return
+    raise AppError(
+        error_code=ErrorCode.PLUGIN_LOAD_FAILED,
+        message=f"Refusing to load {module}: not a .vst bundle in a VST folder or Live's database",
+        hint="Install the plug-in in /Library/Audio/Plug-Ins/VST or ~/Library/Audio/Plug-Ins/VST "
+        "and let Live scan it, then retry.",
+        exit_code=ExitCode.EXECUTION_FAILED,
+        details={"path": str(module)},
+    )
+
+
 def scan_plugin(identity: PluginIdentity, db: Path | None) -> list[PluginParameter]:
+    require_macos()
     if identity.class_id is not None:
         module = vst3_module_path(db, identity.class_id)
         if module is None:
@@ -169,6 +197,7 @@ def scan_plugin(identity: PluginIdentity, db: Path | None) -> list[PluginParamet
             )
         return scan_vst3(module, identity.class_id)
     if identity.module is not None and identity.unique_id is not None:
+        require_loadable_vst2(identity.module, db)
         scanned = scan_vst2(identity.module, identity.unique_id, identity.state, bank=identity.bank)
         if identity.values is None:
             return scanned
@@ -189,11 +218,13 @@ def _slots(document: LiveSetDocument, device: ET.Element) -> list[ET.Element]:
         if slot.tag in (FLOAT_SLOT, ENUM_SLOT)
     ]
     for slot in slots:
-        for tag in ("ParameterName", "ParameterId", "VisualIndex"):
-            require_value(document, slot, tag, where=slot.tag)
+        require_value(document, slot, "ParameterName", where=slot.tag)
+        for tag in ("ParameterId", "VisualIndex"):
+            _int_value(document, slot, tag, slot.tag)
     return slots
 
 
+# _slots validated both values as integers.
 def _slot_id(slot: ET.Element) -> int:
     return int(slot.find("ParameterId").get("Value"))  # type: ignore[union-attr, arg-type]
 
@@ -260,7 +291,7 @@ def list_plugin_parameters(
 
 
 def _resolve(selector: str, parameters: list[PluginParameter]) -> PluginParameter:
-    if selector.isdigit():
+    if selector.isascii() and selector.isdigit():
         matches = [parameter for parameter in parameters if parameter.id == int(selector)]
     else:
         matches = [parameter for parameter in parameters if parameter.name == selector]
@@ -318,18 +349,21 @@ def configure_plugin_parameters(
     configured = _configured(slots)
     used = {_slot_id(slot) for slot in configured}
     next_visual = 1 + max((_visual_index(slot) for slot in configured), default=-1)
-    added: list[dict[str, Any]] = []
+    free = {kind: _free(slots, kind) for kind in (FLOAT_SLOT, ENUM_SLOT)}
+    plan: list[tuple[ET.Element, PluginParameter]] = []
     for parameter in (parameter for parameter in wanted if parameter.id not in used):
         enum = identity.format == "au" and parameter.item_count is not None
-        free = _free(slots, ENUM_SLOT if enum else FLOAT_SLOT)
-        if not free:
+        kind_free = free[ENUM_SLOT if enum else FLOAT_SLOT]
+        if not kind_free:
             raise _invalid(
                 f"no free {'enum' if enum else 'float'} parameter slot left for {parameter.name!r}",
                 "Live keeps at most 128 configured parameters of each kind per device.",
             )
-        _fill(free[0], parameter, next_visual)
-        added.append(_slot_payload(free[0], device_index))
-        next_visual += 1
+        plan.append((kind_free.pop(0), parameter))
+    added: list[dict[str, Any]] = []
+    for visual_index, (slot, parameter) in enumerate(plan, start=next_visual):
+        _fill(slot, parameter, visual_index)
+        added.append(_slot_payload(slot, device_index))
     return {
         "scope": scope_payload,
         "device": _device_payload(device_index, identity),
@@ -371,48 +405,76 @@ def load_plugin_preset(
     scope: AutomationScope,
     device_index: int,
     preset_path: Path,
+    *,
+    db: Path | None = None,
 ) -> dict[str, Any]:
     owner, scope_payload = _owner(document, scope)
     device = plugin_device(owner, device_index)
     identity = plugin_identity(document, device)
+    configured = _configured(_slots(document, device))
     if not preset_path.is_file():
         raise _invalid(f"Preset file not found: {preset_path}", "Pass an existing preset file.")
     data = preset_path.read_bytes()
     info = require(document, device, "PluginDesc/*", where=device.tag)
-    values: list[PluginParameter] | None = None
+    values: list[PluginParameter] = []
+    #: (element, bytes) pairs written only after every check passed.
+    writes: list[tuple[ET.Element, bytes]] = []
+    vst2_params: ET.Element | None = None
     if identity.format == "vst3":
         preset = require(document, info, "Preset/Vst3Preset", where=info.tag)
         parsed = parse_vstpreset(data)
         if parsed.class_id != identity.class_id:
             raise _preset_mismatch("the preset belongs to another VST3 plug-in")
-        _set_hex(require(document, preset, "ProcessorState", where="Vst3Preset"), parsed.component)
-        _set_hex(
-            require(document, preset, "ControllerState", where="Vst3Preset"),
-            parsed.controller or b"",
-        )
+        writes = [
+            (require(document, preset, "ProcessorState", where="Vst3Preset"), parsed.component),
+            (
+                require(document, preset, "ControllerState", where="Vst3Preset"),
+                parsed.controller or b"",
+            ),
+        ]
     elif identity.format == "vst2":
         assert identity.module is not None and identity.unique_id is not None
         preset = require(document, info, "Preset/VstPreset", where=info.tag)
         parsed_fxp = parse_fxp(data)
         if parsed_fxp.unique_id != identity.unique_id:
             raise _preset_mismatch("the preset belongs to another VST2 plug-in")
-        bank_chunk = _int_value(document, preset, "Type", "VstPreset") == _VST2_BANK_CHUNK
-        state, values = vst2_preset_state(
-            identity.module, identity.unique_id, parsed_fxp, bank_chunk=bank_chunk
+        kind = _int_value(document, preset, "Type", "VstPreset")
+        buffer = require(document, preset, "Buffer", where="VstPreset")
+        export: Vst2Export = (
+            "bank_chunk"
+            if kind == _VST2_BANK_CHUNK
+            else "program_chunk"
+            if kind == _VST2_PROGRAM_CHUNK
+            else "params"
         )
-        _set_hex(require(document, preset, "Buffer", where="VstPreset"), state)
+        require_loadable_vst2(identity.module, db)
+        state, values = vst2_preset_state(
+            identity.module, identity.unique_id, parsed_fxp, export=export
+        )
+        writes = [(buffer, state)]
+        if export == "params":
+            vst2_params = preset
     else:
         assert identity.component is not None
         preset = require(document, info, "Preset/AuPreset", where=info.tag)
         _au_preset_matches(identity, data)
+        buffer = require(document, preset, "Buffer", where="AuPreset")
         state, values = au_preset_state(*identity.component, data)
-        _set_hex(require(document, preset, "Buffer", where="AuPreset"), state)
+        writes = [(buffer, state)]
+    for element, payload in writes:
+        _set_hex(element, payload)
+    if vst2_params is not None:
+        # The buffer now holds little-endian floats, one per parameter.
+        for tag, value in (("ByteOrder", _VST2_LITTLE_ENDIAN), ("ParameterCount", len(values))):
+            element = vst2_params.find(tag)
+            if element is not None:
+                element.set("Value", str(value))
     name = preset.find("Name")
     if name is not None:
         name.set("Value", preset_path.stem)
     updated = 0
-    by_id = {parameter.id: parameter for parameter in values or []}
-    for slot in _configured(_slots(document, device)):
+    by_id = {parameter.id: parameter for parameter in values}
+    for slot in configured:
         parameter = by_id.get(_slot_id(slot))
         manual = slot.find("ParameterValue/Manual")
         if parameter is None or parameter.value is None or manual is None:

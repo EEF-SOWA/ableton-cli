@@ -136,7 +136,8 @@ def set_automation_write(
         str,
         typer.Option(
             "--target",
-            help="mixer.volume | mixer.pan | mixer.tempo | send.<index> | device.<index>.<Tag>",
+            help="mixer.volume | mixer.pan | mixer.tempo | send.<index> | device.<index>.<Tag> "
+            "| device.<index>.param.<PluginParameterId>",
         ),
     ],
     points_json: Annotated[

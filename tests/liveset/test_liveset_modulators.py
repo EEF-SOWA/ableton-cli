@@ -134,3 +134,63 @@ def test_cli_map_writes_a_lint_clean_set(runner, cli_app, live_set_factory, tmp_
     assert payload["result"]["target_scope"] == {"kind": "track", "index": 1, "name": "Target"}
     assert _refs(read_live_set_xml(out))[0][1] == "obj-23::obj-8.1::obj-16::obj-5"
     assert lint_live_set(load_live_set(out))["error_count"] == 0
+
+
+def _plugin_target_set(live_set_factory, *, pan_lom: str = "0") -> Path:
+    def mutate(root: ET.Element) -> None:
+        _prepare(root)
+        target = list(root.find("LiveSet/Tracks"))[1]
+        target.find("DeviceChain/Mixer/Pan/LomId").set("Value", pan_lom)
+        chain = ET.SubElement(target.find("DeviceChain"), "DeviceChain")
+        ET.SubElement(chain, "DevicesListWrapper", LomId="20")
+        device = ET.SubElement(ET.SubElement(chain, "Devices"), "PluginDevice", Id="0")
+        slot = ET.SubElement(ET.SubElement(device, "ParameterList"), "PluginFloatParameter", Id="0")
+        ET.SubElement(slot, "ParameterName", Value="Cutoff")
+        ET.SubElement(slot, "ParameterId", Value="45")
+        value = ET.SubElement(slot, "ParameterValue")
+        ET.SubElement(value, "LomId", Value="0")
+        ET.SubElement(value, "Manual", Value="0.5")
+        value_range = ET.SubElement(value, "MidiControllerRange")
+        ET.SubElement(value_range, "Min", Value="0")
+        ET.SubElement(value_range, "Max", Value="1")
+        ET.SubElement(value, "AutomationTarget", Id="5000")
+        ET.SubElement(value, "ModulationTarget", Id="5001")
+
+    spec = SetSpec(
+        tracks=[
+            TrackSpec(name="Mod", devices=[DeviceSpec("MxDeviceAudioEffect")]),
+            TrackSpec(id=11, name="Target", tag="AudioTrack"),
+        ]
+    )
+    return live_set_factory(spec, mutate=mutate)
+
+
+def test_map_targets_a_plugin_parameter_past_list_wrapper_lom_ids(live_set_factory) -> None:
+    document = load_live_set(_plugin_target_set(live_set_factory))
+
+    result = map_lfo(document, LFO_TRACK, 0, 3, TARGET_TRACK, "device.0.param.45")
+
+    assert result["parameter"] == "Cutoff"
+    lom = document.root.find(".//PluginFloatParameter/ParameterValue/LomId")
+    assert lom.get("Value") == "21"
+    assert [ref[2] for ref in _refs(document.root)] == ["21", "21", "21", "0"]
+
+
+def test_map_reuses_an_existing_lom_id(live_set_factory) -> None:
+    document = load_live_set(_plugin_target_set(live_set_factory, pan_lom="5"))
+
+    map_lfo(document, LFO_TRACK, 0, 1, TARGET_TRACK, "mixer.pan")
+
+    assert _lom_id(document.root, 1, "Pan") == "5"
+    assert _refs(document.root)[0][2] == "5"
+
+
+def test_map_rejects_malformed_lom_ids_without_writing(live_set_factory) -> None:
+    document = load_live_set(_plugin_target_set(live_set_factory, pan_lom="x"))
+    before = ET.tostring(document.root)
+
+    with pytest.raises(AppError, match="Pan/LomId is not a number") as error:
+        map_lfo(document, LFO_TRACK, 0, 1, TARGET_TRACK, "mixer.pan")
+
+    assert error.value.error_code == ErrorCode.SET_SCHEMA_UNSUPPORTED
+    assert ET.tostring(document.root) == before

@@ -128,18 +128,40 @@ def vst3_module_path(db_path: Path | None, class_id: bytes) -> Path | None:
     """The installed module of a VST3 class, from the class ID Live keeps in its plug-in DB."""
     hexed = class_id.hex()
     uuid = "-".join((hexed[:8], hexed[8:12], hexed[12:16], hexed[16:20], hexed[20:]))
-    resolved = resolve_plugin_db_path(db_path)
+    row = _query_one(
+        resolve_plugin_db_path(db_path),
+        """
+        SELECT pm.path FROM plugins AS p
+        JOIN plugin_modules AS pm ON p.module_id = pm.module_id
+        WHERE p.dev_identifier LIKE 'device:vst3:%' AND lower(p.dev_identifier) LIKE ?
+        ORDER BY p.plugin_id DESC LIMIT 1
+        """,
+        (f"%:{uuid}",),
+    )
+    return Path(row[0]) if row and row[0] else None
+
+
+def plugin_module_known(db_path: Path | None, paths: list[str]) -> bool:
+    """Whether Live scanned a plug-in module at one of ``paths``.
+
+    Uses ``db_path`` if given, else the newest default DB; False when there is none.
+    """
+    if db_path is None:
+        candidates = _default_db_candidates()
+        if not candidates:
+            return False
+        resolved = candidates[-1]
+    else:
+        resolved = resolve_plugin_db_path(db_path)
+    marks = ", ".join("?" for _ in paths)
+    sql = f"SELECT 1 FROM plugin_modules WHERE path IN ({marks}) LIMIT 1"
+    return _query_one(resolved, sql, tuple(paths)) is not None
+
+
+def _query_one(resolved: Path, sql: str, params: tuple[str, ...]) -> tuple[Any, ...] | None:
     conn = sqlite3.connect(f"file:{resolved}?mode=ro", uri=True)
     try:
-        row = conn.execute(
-            """
-            SELECT pm.path FROM plugins AS p
-            JOIN plugin_modules AS pm ON p.module_id = pm.module_id
-            WHERE p.dev_identifier LIKE 'device:vst3:%' AND lower(p.dev_identifier) LIKE ?
-            ORDER BY p.plugin_id DESC LIMIT 1
-            """,
-            (f"%:{uuid}",),
-        ).fetchone()
+        return conn.execute(sql, params).fetchone()
     except sqlite3.Error as exc:
         raise AppError(
             error_code=ErrorCode.INVALID_ARGUMENT,
@@ -149,4 +171,3 @@ def vst3_module_path(db_path: Path | None, class_id: bytes) -> Path | None:
         ) from exc
     finally:
         conn.close()
-    return Path(row[0]) if row and row[0] else None

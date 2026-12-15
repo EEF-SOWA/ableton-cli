@@ -187,13 +187,6 @@ impl TrackSelector {
         Some(true)
     }
 
-    fn given(&self) -> bool {
-        self.track_index.is_some()
-            || self.track_name.is_some()
-            || self.return_track_index.is_some()
-            || self.main
-    }
-
     fn scope(&self) -> Result<AutomationScope, Stop> {
         automation_scope(
             self.track_index,
@@ -871,7 +864,7 @@ fn target_scope(scope: &AutomationScope, target: &TrackSelector) -> Result<Autom
     .iter()
     .filter(|g| **g)
     .count();
-    if !target.given() {
+    if given == 0 {
         return Ok(scope.clone());
     }
     if given > 1 {
@@ -1044,7 +1037,7 @@ pub fn execute(command: &SetCommand, runtime: &Runtime) -> Option<ExitCode> {
                     &path_str,
                     &out_str,
                     selector,
-                    |doc, scope| load_plugin_preset(doc, scope, *device_index, &preset_str),
+                    |doc, scope| load_plugin_preset(doc, scope, *device_index, &preset_str, None),
                 )
             })
         }
@@ -1493,6 +1486,101 @@ mod tests {
             "unknown --path a.als",
         ] {
             assert!(parse(&words(line)).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn parse_covers_plugin_and_modulator_commands() {
+        assert!(matches!(
+            parse(&words(
+                "plugins params --path a.als --track-index 0 --device-index 1 --available --db x.db"
+            )),
+            Some(SetCommand::PluginsParams {
+                device_index: 1,
+                available: true,
+                db: Some(_),
+                ..
+            })
+        ));
+        match parse(&words(
+            "plugins configure --path a.als --out b.als --main --device-index 0 --parameter 45 --parameter Cutoff",
+        )) {
+            Some(SetCommand::PluginsConfigure {
+                parameters,
+                selector,
+                ..
+            }) => {
+                assert_eq!(parameters, ["45", "Cutoff"]);
+                assert!(selector.main);
+            }
+            _ => panic!("expected plugins configure"),
+        }
+        assert!(matches!(
+            parse(&words(
+                "plugins preset --path a.als --out b.als --return-track-index 0 --device-index 0 --preset p.fxp"
+            )),
+            Some(SetCommand::PluginsPreset { .. })
+        ));
+        match parse(&words(
+            "modulator map --path a.als --out b.als --track-index 0 --device-index 0 --slot 8 --target device.0.param.45 --target-track-name Bass",
+        )) {
+            Some(SetCommand::ModulatorMap {
+                slot,
+                target,
+                target_selector,
+                ..
+            }) => {
+                assert_eq!((slot, target.as_str()), (8, "device.0.param.45"));
+                assert_eq!(target_selector.track_name.as_deref(), Some("Bass"));
+            }
+            _ => panic!("expected modulator map"),
+        }
+        for line in [
+            "plugins configure --path a.als --out b.als --track-index 0 --device-index 0",
+            "plugins preset --path a.als --out b.als --track-index 0 --device-index 0 --preset p.fxp --db x.db",
+            "modulator map --path a.als --out b.als --track-index 0 --device-index 0 --slot 9 --target mixer.pan",
+        ] {
+            assert!(parse(&words(line)).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn target_scope_defaults_to_the_device_track_and_allows_one_selector() {
+        let scope = AutomationScope::Track {
+            index: Some(0),
+            name: None,
+        };
+        let none = TrackSelector::default();
+        assert!(matches!(
+            target_scope(&scope, &none),
+            Ok(AutomationScope::Track { index: Some(0), .. })
+        ));
+        let main = TrackSelector {
+            main: true,
+            ..TrackSelector::default()
+        };
+        assert!(matches!(
+            target_scope(&scope, &main),
+            Ok(AutomationScope::Main)
+        ));
+        let returns = TrackSelector {
+            return_track_index: Some(1),
+            ..TrackSelector::default()
+        };
+        assert!(matches!(
+            target_scope(&scope, &returns),
+            Ok(AutomationScope::Return { index: 1 })
+        ));
+        let both = TrackSelector {
+            track_index: Some(1),
+            main: true,
+            ..TrackSelector::default()
+        };
+        match target_scope(&scope, &both) {
+            Err(Stop::Error(error)) => {
+                assert_eq!(error.message, "Pass at most one target track selector")
+            }
+            _ => panic!("expected INVALID_ARGUMENT"),
         }
     }
 }

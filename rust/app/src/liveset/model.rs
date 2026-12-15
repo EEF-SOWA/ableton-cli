@@ -231,36 +231,7 @@ pub fn format_py_g(value: f64) -> Result<String, Stop> {
     if !value.is_finite() {
         return Err(Stop::Fallback);
     }
-    if value == 0.0 {
-        return Ok(if value.is_sign_negative() { "-0" } else { "0" }.to_string());
-    }
-    let sign = if value < 0.0 { "-" } else { "" };
-    let abs = value.abs();
-    let exp = abs.log10().floor() as i32;
-    // Python :g uses precision=6; switches to scientific if exp < -4 or exp >= 6.
-    if (-4..6).contains(&exp) {
-        let decimals = (5 - exp).max(0) as usize;
-        let formatted = format!("{abs:.decimals$}");
-        let trimmed = if formatted.contains('.') {
-            formatted
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
-        } else {
-            formatted
-        };
-        Ok(format!("{sign}{trimmed}"))
-    } else {
-        let raw = format!("{abs:.5e}");
-        let (mantissa, exp_part) = raw.split_once('e').unwrap();
-        let mantissa_trimmed = if mantissa.contains('.') {
-            mantissa.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            mantissa
-        };
-        let exp_num: i32 = exp_part.parse().unwrap_or(0);
-        Ok(format!("{sign}{mantissa_trimmed}e{exp_num:+03}"))
-    }
+    Ok(format_py_g_precision(value, 6))
 }
 
 #[cfg(test)]
