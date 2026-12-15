@@ -5,7 +5,9 @@ Verified with Ableton Live 12.4, Remote Script 0.5.0, and Serum 2 (VST3).
 Routes, cheapest first: a CLI command, a Live menu item through `live-menu run`, an offline `.als`
 edit, then GUI only. `live-menu list [MENU]` prints every menu item and whether it is enabled; item
 names change with state (`Freeze Track` becomes `Unfreeze Track`). Menu routes need macOS and
-Accessibility permission, bring Live to the front, and move the pointer briefly. `--track N` clicks
+Accessibility permission; by default they bring Live to the front and move the pointer briefly.
+Pass global `--headless` (or `ABLETON_CLI_HEADLESS=1`) to run `live-set` (`start`/`open`/`restart`/`hide`)
+and single-track `live-menu` commands in the background without stealing focus or moving the pointer. `--track N` clicks
 that track's header first, so the menu acts on it. Items with Bounce, Flatten or Delete in the name
 need `--yes`.
 

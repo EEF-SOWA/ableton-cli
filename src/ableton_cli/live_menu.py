@@ -228,15 +228,15 @@ def _select_track(
     names: list[str],
     *,
     clip: int | None = None,
+    headless: bool = False,
     osascript: Callable[[str], str],
     click: Callable[[list[Point]], None],
     sleep: Callable[[float], None],
 ) -> None:
     """Make Live's menus act on this track: click its session header, like a user would.
 
-    view_select alone moved the Remote Script's selection but not the header Live's Edit
-    menu acted on, so a menu command hit the previously highlighted track. Without the
-    osascript Accessibility grant the headers cannot be read, so view_select is all there is.
+    In headless mode, skip activating Live and clicking screen coordinates: rely on Remote
+    Script ``view_select`` instead.
     """
     if not 0 <= track < len(names):
         raise _fail(
@@ -244,6 +244,14 @@ def _select_track(
             "Use an index from tracks list.",
             ErrorCode.INVALID_ARGUMENT,
         )
+    if headless:
+        client.view_show("session")
+        client.view_select(track_ref=_index_ref(track))
+        sleep(0.3)
+        if clip is not None:
+            client.view_select(track_ref=_index_ref(track), clip=clip)
+            sleep(0.3)
+        return
     if names.count(names[track]) > 1:
         # Headers are found by name; a duplicate could land the click on the other track.
         raise _fail(
@@ -277,6 +285,7 @@ def group_tracks(
     first: int,
     last: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -291,36 +300,51 @@ def group_tracks(
             ErrorCode.INVALID_ARGUMENT,
         )
     wanted = names[first : last + 1]
-    if len(set(wanted)) != len(wanted) or any(names.count(n) > 1 for n in wanted):
-        raise _fail(
-            "The tracks to group need unique names",
-            "Rename duplicates first.",
-            ErrorCode.INVALID_ARGUMENT,
-        )
-    client.view_show("session")
-    client.view_select(track_ref=_index_ref(first))  # makes Live scroll to it
-    activate(osascript)
-    sleep(0.4)
-    try:
-        points = header_points([wanted[0], wanted[-1]], osascript)
-    except OSError as error:
-        if not _is_assistive_denied(error):
-            raise
-        raise _fail(
-            "Grouping needs to click track headers, which needs Accessibility permission",
-            "Give the terminal Accessibility permission, or select the tracks in Live and use "
-            "live-menu run Edit 'Group Tracks'.",
-        ) from error
-    missing = [n for n in (wanted[0], wanted[-1]) if n not in points]
-    if missing:
-        raise _fail(
-            f"Track headers not visible in Live: {', '.join(missing)}",
-            "Scroll Live's Session View so both tracks show, or group fewer tracks.",
-        )
-    click([points[wanted[0]]] if first == last else [points[wanted[0]], points[wanted[-1]]])
-    sleep(0.3)
-    click_menu("Edit", "Group Tracks", osascript)
-    sleep(0.8)
+    if headless:
+        if first != last:
+            raise _fail(
+                "live-menu group with multiple tracks requires foreground header clicks and "
+                "cannot run in --headless mode",
+                "Use offline 'ableton-cli set group create --path <set.als> --out <new.als> ...' "
+                "or re-run without --headless.",
+                ErrorCode.INVALID_ARGUMENT,
+            )
+        client.view_show("session")
+        client.view_select(track_ref=_index_ref(first))
+        sleep(0.3)
+        click_menu("Edit", "Group Tracks", osascript)
+        sleep(0.8)
+    else:
+        if len(set(wanted)) != len(wanted) or any(names.count(n) > 1 for n in wanted):
+            raise _fail(
+                "The tracks to group need unique names",
+                "Rename duplicates first.",
+                ErrorCode.INVALID_ARGUMENT,
+            )
+        client.view_show("session")
+        client.view_select(track_ref=_index_ref(first))  # makes Live scroll to it
+        activate(osascript)
+        sleep(0.4)
+        try:
+            points = header_points([wanted[0], wanted[-1]], osascript)
+        except OSError as error:
+            if not _is_assistive_denied(error):
+                raise
+            raise _fail(
+                "Grouping needs to click track headers, which needs Accessibility permission",
+                "Give the terminal Accessibility permission, or select the tracks in Live and use "
+                "live-menu run Edit 'Group Tracks'.",
+            ) from error
+        missing = [n for n in (wanted[0], wanted[-1]) if n not in points]
+        if missing:
+            raise _fail(
+                f"Track headers not visible in Live: {', '.join(missing)}",
+                "Scroll Live's Session View so both tracks show, or group fewer tracks.",
+            )
+        click([points[wanted[0]]] if first == last else [points[wanted[0]], points[wanted[-1]]])
+        sleep(0.3)
+        click_menu("Edit", "Group Tracks", osascript)
+        sleep(0.8)
     after = _track_names(client)
     if len(after) != len(names) + 1 or not client.lom_get({"kind": "track", "track": first})[
         "values"
@@ -346,6 +370,7 @@ def ungroup_track(
     client: Any,
     track: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -364,7 +389,9 @@ def ungroup_track(
             "Ungroup a group track.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    _select_track(client, track, names, osascript=osascript, click=click, sleep=sleep)
+    _select_track(
+        client, track, names, headless=headless, osascript=osascript, click=click, sleep=sleep
+    )
     click_menu("Edit", "Ungroup Tracks", osascript)
     sleep(0.8)
     return {"ungrouped": track, "track_count": len(_track_names(client))}
@@ -374,6 +401,7 @@ def _select_frozen_track(
     client: Any,
     track: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str],
     click: Callable[[list[Point]], None],
     sleep: Callable[[float], None],
@@ -391,7 +419,9 @@ def _select_frozen_track(
             "Freeze the track first.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    _select_track(client, track, names, osascript=osascript, click=click, sleep=sleep)
+    _select_track(
+        client, track, names, headless=headless, osascript=osascript, click=click, sleep=sleep
+    )
 
 
 def _wait_frozen(
@@ -422,6 +452,7 @@ def freeze_track(
     client: Any,
     track: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -431,7 +462,13 @@ def freeze_track(
     """Edit > Freeze Track on the given track; waits until Live reports it frozen."""
     _require_macos()
     _select_track(
-        client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
+        client,
+        track,
+        _track_names(client),
+        headless=headless,
+        osascript=osascript,
+        click=click,
+        sleep=sleep,
     )
     click_menu("Edit", "Freeze Track", osascript)
     if _wait_frozen(
@@ -451,15 +488,18 @@ def unfreeze_track(
     client: Any,
     track: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
     wait_seconds: float = 30.0,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    """Edit > Unfreeze Track on the given frozen track; waits until Live reports it unfrozen."""
+    """Edit > Unfreeze Track on the given frozen track; waits until unfrozen."""
     _require_macos()
-    _select_frozen_track(client, track, osascript=osascript, click=click, sleep=sleep)
+    _select_frozen_track(
+        client, track, headless=headless, osascript=osascript, click=click, sleep=sleep
+    )
     click_menu("Edit", "Unfreeze Track", osascript)
     if _wait_frozen(
         client,
@@ -478,6 +518,7 @@ def flatten_track(
     client: Any,
     track: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -486,7 +527,9 @@ def flatten_track(
 ) -> dict[str, Any]:
     """Edit > Flatten on a frozen track; waits until Live reports the track no longer frozen."""
     _require_macos()
-    _select_frozen_track(client, track, osascript=osascript, click=click, sleep=sleep)
+    _select_frozen_track(
+        client, track, headless=headless, osascript=osascript, click=click, sleep=sleep
+    )
     try:
         flatten_exists = osascript(
             f'tell application "System Events" to exists {_menu_item("Edit", "Flatten")}'
@@ -526,6 +569,7 @@ def bounce_track(
     client: Any,
     track: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -533,7 +577,13 @@ def bounce_track(
     """Edit > Bounce Track in Place: replaces the track's devices and clips with audio."""
     _require_macos()
     _select_track(
-        client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
+        client,
+        track,
+        _track_names(client),
+        headless=headless,
+        osascript=osascript,
+        click=click,
+        sleep=sleep,
     )
     click_menu("Edit", "Bounce Track in Place", osascript)
     sleep(1.0)
@@ -548,6 +598,7 @@ def clip_to_midi(
     track: int,
     clip: int,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -562,7 +613,16 @@ def clip_to_midi(
         )
     names = _track_names(client)
     before = len(names)
-    _select_track(client, track, names, clip=clip, osascript=osascript, click=click, sleep=sleep)
+    _select_track(
+        client,
+        track,
+        names,
+        clip=clip,
+        headless=headless,
+        osascript=osascript,
+        click=click,
+        sleep=sleep,
+    )
     click_menu("Create", _TO_MIDI[kind], osascript)
     sleep(2.0)
     _raise_if_refused(osascript)
@@ -598,6 +658,7 @@ def run_menu_item(
     track: int | None = None,
     yes: bool = False,
     *,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     click: Callable[[list[Point]], None] = post_clicks,
     sleep: Callable[[float], None] = time.sleep,
@@ -614,7 +675,13 @@ def run_menu_item(
         )
     if track is not None:
         _select_track(
-            client, track, _track_names(client), osascript=osascript, click=click, sleep=sleep
+            client,
+            track,
+            _track_names(client),
+            headless=headless,
+            osascript=osascript,
+            click=click,
+            sleep=sleep,
         )
     click_menu(menu, item, osascript)
     sleep(1.0)

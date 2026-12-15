@@ -348,6 +348,70 @@ def test_live_menu_mutating_commands_respect_read_only(runner, cli_app, argv: li
     assert payload["error"]["code"] == "READ_ONLY_VIOLATION"
 
 
+def test_headless_menu_skips_activate_and_pointer_clicks() -> None:
+    from ableton_cli import live_menu
+
+    client = _FakeLive(["A", "A"], frozen_on_poll=1)
+    scripts: list[str] = []
+    clicks: list[object] = []
+
+    def osascript(script: str) -> str:
+        scripts.append(script)
+        if "get enabled" in script:
+            return "true"
+        return ""
+
+    res = live_menu.freeze_track(
+        client, 1, headless=True, osascript=osascript, click=clicks.append, sleep=_no_wait
+    )
+    assert res == {"track": 1, "frozen": True}
+    assert clicks == []
+    assert not any("to activate" in s for s in scripts)
+    assert any('click menu item "Freeze Track"' in s for s in scripts)
+
+    run_res = live_menu.run_menu_item(
+        client,
+        "Edit",
+        "Undo",
+        track=0,
+        headless=True,
+        osascript=osascript,
+        click=clicks.append,
+        sleep=_no_wait,
+    )
+    assert run_res["menu"] == "Edit"
+    assert clicks == []
+    assert not any("to activate" in s for s in scripts)
+
+
+def test_headless_group_allows_single_track_and_rejects_multi_track() -> None:
+    from ableton_cli import live_menu
+
+    client = _FakeLive(["A", "B"])
+    scripts: list[str] = []
+
+    def osascript(script: str) -> str:
+        scripts.append(script)
+        if "get enabled" in script:
+            return "true"
+        if 'click menu item "Group Tracks"' in script:
+            client.group(0, 0)
+        return ""
+
+    res = live_menu.group_tracks(
+        client, 0, 0, headless=True, osascript=osascript, click=_no_click, sleep=_no_wait
+    )
+    assert res == {"group_track": 0, "grouped": [1], "track_count": 3}
+    assert not any("to activate" in s for s in scripts)
+
+    with pytest.raises(AppError) as exc:
+        live_menu.group_tracks(
+            client, 0, 1, headless=True, osascript=osascript, click=_no_click, sleep=_no_wait
+        )
+    assert exc.value.error_code == "INVALID_ARGUMENT"
+    assert "set group create" in (exc.value.hint or "")
+
+
 def test_unfreeze_and_flatten_track_commands(runner, cli_app) -> None:
     from ableton_cli.live_menu import flatten_track, unfreeze_track
 

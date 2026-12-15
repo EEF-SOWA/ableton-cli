@@ -7,7 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 from ableton_cli.errors import AppError, ExitCode
-from ableton_cli.live_set import document_path, open_set, restart_set, save_set
+from ableton_cli.live_set import (
+    document_path,
+    hide_live,
+    open_set,
+    restart_set,
+    save_set,
+    start_set,
+)
 
 _SAVE_CHANGES = "T|Save changes to 'Untitled'?\nB|Yes\nB|No\nB|Cancel\n"
 
@@ -271,3 +278,119 @@ def test_save_and_restart_wrap_osascript_oserror_as_internal_error() -> None:
     assert restart_exc.value.error_code == "INTERNAL_ERROR"
     assert restart_exc.value.exit_code == ExitCode.EXECUTION_FAILED
     assert "Could not read Live's open Set" in restart_exc.value.message
+
+
+def test_hide_live_hides_and_reports_not_running() -> None:
+    scripts: list[str] = []
+
+    def hide_ok(script: str) -> str:
+        scripts.append(script)
+        return "hidden\n"
+
+    assert hide_live(osascript=hide_ok) == {"hidden": True}
+    assert "set visible of process" in scripts[0]
+
+    with pytest.raises(AppError) as exc:
+        hide_live(osascript=lambda _s: "not_running\n")
+    assert exc.value.error_code == "INTERNAL_ERROR"
+    assert "not running" in exc.value.message
+
+
+@_posix_tmp_path
+def test_open_and_restart_headless_use_background_launch_and_hide(tmp_path: Path) -> None:
+    target = tmp_path / "Idea.als"
+    target.write_bytes(b"x")
+    cmds: list[list[str]] = []
+    scripts: list[str] = []
+
+    def osascript(script: str) -> str:
+        scripts.append(script)
+        if "AXDocument" in script:
+            return f"file://{target}\n"
+        if "set visible" in script:
+            return "hidden\n"
+        return ""
+
+    res = open_set(
+        str(target),
+        headless=True,
+        run=cmds.append,
+        osascript=osascript,
+        sleep=lambda _s: None,
+    )
+    assert res["opened"] is True
+    assert cmds == [["open", "-g", "-j", "-a", "Ableton Live 12 Suite", str(target)]]
+    assert any("set visible of process" in s for s in scripts)
+
+    restart_calls: list[dict[str, object]] = []
+    scripts.clear()
+
+    def fake_restart(**kwargs: object) -> dict[str, object]:
+        restart_calls.append(kwargs)
+        return {"force_killed": False}
+
+    restarted = restart_set(
+        ping=lambda: True,
+        path=str(target),
+        headless=True,
+        osascript=osascript,
+        sleep=lambda _s: None,
+        restart=fake_restart,
+        open_file=lambda _p, **kw: {"opened": kw.get("headless", False)},
+    )
+    assert restart_calls[0]["headless"] is True
+    assert restarted["opened"] is True
+    assert any("set visible of process" in s for s in scripts)
+
+
+@_posix_tmp_path
+def test_start_set_launches_headless_answers_dialog_and_opens_set(tmp_path: Path) -> None:
+    target = tmp_path / "Idea.als"
+    target.write_bytes(b"x")
+    cmds: list[list[str]] = []
+    state = {"dialog": "T|Audio is disabled\nB|OK\n", "pings": 0}
+    clicks: list[str] = []
+
+    def ping() -> bool:
+        state["pings"] += 1
+        return not state["dialog"]
+
+    def osascript(script: str) -> str:
+        if "set visible" in script:
+            return "hidden\n"
+        if 'description is "OK"' in script:
+            clicks.append("OK")
+            state["dialog"] = ""
+            return ""
+        return state["dialog"]
+
+    result = start_set(
+        ping=ping,
+        path=str(target),
+        headless=True,
+        pgrep=lambda _app: [],
+        run=cmds.append,
+        osascript=osascript,
+        sleep=lambda _s: None,
+        open_file=lambda _p, **kw: {"opened": kw.get("headless") is True},
+    )
+    assert cmds == [["open", "-g", "-j", "-a", "Ableton Live 12 Suite"]]
+    assert clicks == ["OK"]
+    assert result["already_running"] is False
+    assert result["headless"] is True
+    assert result["hidden"] is True
+    assert result["opened"] is True
+    assert result["ready"] is True
+
+    cmds.clear()
+    already = start_set(
+        ping=lambda: True,
+        headless=True,
+        pgrep=lambda _app: [999],
+        run=cmds.append,
+        osascript=osascript,
+        sleep=lambda _s: None,
+    )
+    assert cmds == []
+    assert already["already_running"] is True
+    assert already["hidden"] is True

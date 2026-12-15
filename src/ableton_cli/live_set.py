@@ -26,7 +26,7 @@ from .live_dialog import (
     handle_dialogs,
     read_live_dialog,
 )
-from .live_restart import DEFAULT_APP, restart_live
+from .live_restart import DEFAULT_APP, default_pgrep, restart_live
 
 SAVE_WAIT_SECONDS = 10.0
 RESTART_WAIT_SECONDS = 120.0
@@ -51,6 +51,14 @@ _SAVE_SCRIPT = (
     f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
     'menu item "Save Live Set" of menu 1 of menu bar item "File" of menu bar 1'
 )
+
+_HIDE_SCRIPT = f"""
+tell application "System Events"
+  if not (exists process "{PROCESS_NAME}") then return "not_running"
+  set visible of process "{PROCESS_NAME}" to false
+  return "hidden"
+end tell
+"""
 
 
 def _fail(message: str, hint: str, code: ErrorCode = ErrorCode.INTERNAL_ERROR) -> AppError:
@@ -136,6 +144,29 @@ def _ui(osascript: Callable[[str], str]) -> dict[str, Any]:
     }
 
 
+def hide_live(osascript: Callable[[str], str] = _osascript) -> dict[str, Any]:
+    """Hide Ableton Live's windows via System Events without quitting."""
+    _require_macos()
+    try:
+        outcome = osascript(_HIDE_SCRIPT).strip()
+    except OSError as error:
+        raise _fail("Could not hide Ableton Live", f"{error}. Is Live running?") from error
+    if outcome == "not_running":
+        raise _fail(
+            "Ableton Live is not running",
+            "Start Live first, e.g. 'ableton-cli --headless live-set start'.",
+        )
+    return {"hidden": True}
+
+
+def hide_best_effort(osascript: Callable[[str], str] = _osascript) -> bool:
+    """Best-effort hide Live after a headless launch or open; never fails the caller."""
+    try:
+        return osascript(_HIDE_SCRIPT).strip() == "hidden"
+    except OSError:
+        return False
+
+
 def _matches_target_path(doc: str | None, target: Path) -> bool:
     if doc is None:
         return False
@@ -153,6 +184,7 @@ def open_set(
     unsaved: str = "fail",
     recover: bool = False,
     app: str = DEFAULT_APP,
+    headless: bool = False,
     run: Callable[[list[str]], None] | None = None,
     osascript: Callable[[str], str] = _osascript,
     desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
@@ -175,7 +207,12 @@ def open_set(
         def run(cmd: list[str]) -> None:
             subprocess.run(cmd, check=True, capture_output=True, timeout=15)
 
-    run(["open", "-a", app, str(target)])
+    cmd = (
+        ["open", "-g", "-j", "-a", app, str(target)]
+        if headless
+        else ["open", "-a", app, str(target)]
+    )
+    run(cmd)
     opened, dialogs = handle_dialogs(
         lambda: _is_open(target, osascript, desktop),
         timeout=wait_seconds,
@@ -185,7 +222,97 @@ def open_set(
         handled=handled,
         **_ui(osascript),
     )
+    if headless:
+        hide_best_effort(osascript)
     return {"opened": opened, "path": str(target), "dialogs": dialogs}
+
+
+def start_set(
+    *,
+    ping: Callable[[], bool],
+    path: str | None = None,
+    unsaved: str = "fail",
+    recover: bool = False,
+    app: str = DEFAULT_APP,
+    headless: bool = False,
+    pgrep: Callable[[str], list[int]] = default_pgrep,
+    run: Callable[[list[str]], None] | None = None,
+    osascript: Callable[[str], str] = _osascript,
+    sleep: Callable[[float], None] = time.sleep,
+    open_file: Callable[..., dict[str, Any]] = open_set,
+    wait_seconds: float = RESTART_WAIT_SECONDS,
+) -> dict[str, Any]:
+    """Start Live if needed, answer startup dialogs, optionally open a Set, and wait for ping."""
+    _require_macos()
+    if path is not None and not _is_set_file(Path(path).expanduser()):
+        raise _fail(
+            f"Not a Live Set file: {path}",
+            "Pass an existing .als file to --path.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
+    if run is None:
+
+        def run(cmd: list[str]) -> None:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=15)
+
+    already_running = bool(pgrep(app))
+    if not already_running:
+        cmd = ["open", "-g", "-j", "-a", app] if headless else ["open", "-a", app]
+        run(cmd)
+
+    handled: list[dict[str, Any]] = []
+    policy: dict[str, Any] = {"recover": recover, "unsaved": unsaved, **_ui(osascript)}
+
+    def wait_ready() -> None:
+        ready, _ = handle_dialogs(
+            ping, timeout=wait_seconds, sleep=sleep, handled=handled, **policy
+        )
+        if not ready:
+            raise AppError(
+                error_code=ErrorCode.TIMEOUT,
+                message=f"Live did not answer ping within {wait_seconds:.0f}s after start",
+                hint="Check Live's window for a dialog, then run 'ableton-cli wait-ready'.",
+                exit_code=ExitCode.TIMEOUT,
+                details={"handled": handled},
+            )
+
+    wait_ready()
+    hidden = hide_best_effort(osascript) if headless else False
+    opened = None
+    if path is not None:
+        open_kwargs: dict[str, Any] = {
+            "unsaved": unsaved,
+            "recover": recover,
+            "app": app,
+            "osascript": osascript,
+            "sleep": sleep,
+            "wait_seconds": wait_seconds,
+            "handled": handled,
+        }
+        if headless:
+            open_kwargs["headless"] = True
+        opened = open_file(path, **open_kwargs)["opened"]
+        if not opened:
+            raise AppError(
+                error_code=ErrorCode.TIMEOUT,
+                message=f"Live did not finish opening {path} within {wait_seconds:.0f}s",
+                hint="Check Live's window for a dialog, then run 'ableton-cli wait-ready'.",
+                exit_code=ExitCode.TIMEOUT,
+                details={"handled": handled},
+            )
+        wait_ready()
+        if headless:
+            hidden = hide_best_effort(osascript) or hidden
+    return {
+        "app": app,
+        "already_running": already_running,
+        "headless": headless,
+        "hidden": hidden,
+        "path": path,
+        "opened": opened,
+        "ready": True,
+        "dialogs": handled,
+    }
 
 
 def restart_set(
@@ -196,6 +323,7 @@ def restart_set(
     unsaved: str = "fail",
     recover: bool = False,
     app: str = DEFAULT_APP,
+    headless: bool = False,
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
     restart: Callable[..., dict[str, Any]] = restart_live,
@@ -222,7 +350,13 @@ def restart_set(
         except OSError as error:
             raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
     policy: dict[str, Any] = {"recover": recover, "unsaved": unsaved, **_ui(osascript)}
-    restarted = restart(app=app, quit_dialogs=lambda: answer_dialog(handled, **policy))
+    restart_kwargs: dict[str, Any] = {
+        "app": app,
+        "quit_dialogs": lambda: answer_dialog(handled, **policy),
+    }
+    if headless:
+        restart_kwargs["headless"] = True
+    restarted = restart(**restart_kwargs)
 
     def wait_ready() -> None:
         ready, _ = handle_dialogs(
@@ -238,19 +372,23 @@ def restart_set(
             )
 
     wait_ready()
+    if headless:
+        hide_best_effort(osascript)
     opened = None
     if target is not None:
-        opened = open_file(
-            target,
-            unsaved=unsaved,
-            recover=recover,
-            app=app,
-            osascript=osascript,
-            sleep=sleep,
+        open_kwargs: dict[str, Any] = {
+            "unsaved": unsaved,
+            "recover": recover,
+            "app": app,
+            "osascript": osascript,
+            "sleep": sleep,
             # A request held open while the Set loads deadlocks Live: wait for the document first.
-            wait_seconds=wait_seconds,
-            handled=handled,
-        )["opened"]
+            "wait_seconds": wait_seconds,
+            "handled": handled,
+        }
+        if headless:
+            open_kwargs["headless"] = True
+        opened = open_file(target, **open_kwargs)["opened"]
         if not opened:
             raise AppError(
                 error_code=ErrorCode.TIMEOUT,
@@ -260,6 +398,8 @@ def restart_set(
                 details={"handled": handled},
             )
         wait_ready()
+        if headless:
+            hide_best_effort(osascript)
     return {
         "app": app,
         "force_killed": restarted["force_killed"],

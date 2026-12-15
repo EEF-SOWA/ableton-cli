@@ -41,6 +41,7 @@ class RuntimeContext:
     plan: bool = False
     dry_run: bool = False
     compact: bool = False
+    headless: bool = False
     plugins: PluginLoadReport = field(default_factory=lambda: PluginLoadReport(enabled=False))
     _client: AbletonClient | None = None
 

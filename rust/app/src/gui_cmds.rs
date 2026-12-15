@@ -10,7 +10,9 @@ use crate::errors::{AppError, Stop};
 use crate::gui::live_dialog::{UNSAVED_CHOICES, click_recover, read_live_dialog};
 use crate::gui::live_menu;
 use crate::gui::live_restart::DEFAULT_APP;
-use crate::gui::live_set::{RESTART_WAIT_SECONDS, open_set, restart_set, save_set};
+use crate::gui::live_set::{
+    RESTART_WAIT_SECONDS, hide_live, open_set, restart_set, save_set, start_set,
+};
 use crate::gui::plugin_window::{open_plugin_window, toggle_plugin_window};
 use crate::gui::screenshot::capture_screenshot;
 use crate::output;
@@ -66,6 +68,15 @@ pub enum LiveMenuCmd {
 
 pub enum LiveSetCmd {
     Save,
+    Hide,
+    Start {
+        headless: bool,
+        path: Option<String>,
+        unsaved: String,
+        recover: bool,
+        app: String,
+        yes: bool,
+    },
     Open {
         path: String,
         unsaved: String,
@@ -348,26 +359,33 @@ pub fn execute_live_menu(cmd: &LiveMenuCmd, runtime: &Runtime) -> Option<ExitCod
     };
 
     execute_command(runtime, name, args, || {
+        if runtime.headless {
+            return Err(AppError::invalid_argument(
+                "plugin-window requires a visible Live window and cannot run in --headless mode",
+                "Re-run without --headless, or use offline 'set plugins params/configure/preset'.",
+            )
+            .into());
+        }
         let result = match cmd {
             LiveMenuCmd::Group { first, last } => {
                 require_writable(runtime, "live-menu group")?;
                 let mut client = runtime.client()?;
-                live_menu::group_tracks(&mut client, *first, *last)?
+                live_menu::group_tracks(&mut client, *first, *last, runtime.headless)?
             }
             LiveMenuCmd::Ungroup { track } => {
                 require_writable(runtime, "live-menu ungroup")?;
                 let mut client = runtime.client()?;
-                live_menu::ungroup_track(&mut client, *track)?
+                live_menu::ungroup_track(&mut client, *track, runtime.headless)?
             }
             LiveMenuCmd::Freeze { track } => {
                 require_writable(runtime, "live-menu freeze")?;
                 let mut client = runtime.client()?;
-                live_menu::freeze_track(&mut client, *track)?
+                live_menu::freeze_track(&mut client, *track, runtime.headless)?
             }
             LiveMenuCmd::Unfreeze { track } => {
                 require_writable(runtime, "live-menu unfreeze")?;
                 let mut client = runtime.client()?;
-                live_menu::unfreeze_track(&mut client, *track)?
+                live_menu::unfreeze_track(&mut client, *track, runtime.headless)?
             }
             LiveMenuCmd::Flatten { track, yes } => {
                 if !(*yes || runtime.confirm_destructive) {
@@ -380,7 +398,7 @@ pub fn execute_live_menu(cmd: &LiveMenuCmd, runtime: &Runtime) -> Option<ExitCod
                 }
                 require_writable(runtime, "live-menu flatten")?;
                 let mut client = runtime.client()?;
-                live_menu::flatten_track(&mut client, *track)?
+                live_menu::flatten_track(&mut client, *track, runtime.headless)?
             }
             LiveMenuCmd::Bounce { track, yes } => {
                 if !(*yes || runtime.confirm_destructive) {
@@ -393,12 +411,12 @@ pub fn execute_live_menu(cmd: &LiveMenuCmd, runtime: &Runtime) -> Option<ExitCod
                 }
                 require_writable(runtime, "live-menu bounce")?;
                 let mut client = runtime.client()?;
-                live_menu::bounce_track(&mut client, *track)?
+                live_menu::bounce_track(&mut client, *track, runtime.headless)?
             }
             LiveMenuCmd::ToMidi { kind, track, clip } => {
                 require_writable(runtime, "live-menu to-midi")?;
                 let mut client = runtime.client()?;
-                live_menu::clip_to_midi(&mut client, kind, *track, *clip)?
+                live_menu::clip_to_midi(&mut client, kind, *track, *clip, runtime.headless)?
             }
             LiveMenuCmd::List { menu } => live_menu::list_menu_items(menu.as_deref())?,
             LiveMenuCmd::Run {
@@ -410,7 +428,14 @@ pub fn execute_live_menu(cmd: &LiveMenuCmd, runtime: &Runtime) -> Option<ExitCod
                 require_writable(runtime, "live-menu run")?;
                 let confirmed = *yes || runtime.confirm_destructive;
                 let mut client = runtime.client()?;
-                live_menu::run_menu_item(&mut client, menu, item, *track, confirmed)?
+                live_menu::run_menu_item(
+                    &mut client,
+                    menu,
+                    item,
+                    *track,
+                    confirmed,
+                    runtime.headless,
+                )?
             }
         };
         Ok(Executed {
@@ -429,6 +454,34 @@ pub fn parse_live_set(args: &[String]) -> Option<LiveSetCmd> {
             } else {
                 None
             }
+        }
+        "hide" => {
+            if rest.is_empty() {
+                Some(LiveSetCmd::Hide)
+            } else {
+                None
+            }
+        }
+        "start" => {
+            let parsed = scan_args(
+                rest,
+                &["--headless", "--recover", "--yes"],
+                &["--path", "--unsaved", "--live-app"],
+            )?;
+            if !parsed.positionals.is_empty() {
+                return None;
+            }
+            Some(LiveSetCmd::Start {
+                headless: parsed.has_flag("--headless"),
+                path: parsed.get_value("--path").map(str::to_string),
+                unsaved: parsed.get_value("--unsaved").unwrap_or("fail").to_string(),
+                recover: parsed.has_flag("--recover"),
+                app: parsed
+                    .get_value("--live-app")
+                    .unwrap_or(DEFAULT_APP)
+                    .to_string(),
+                yes: parsed.has_flag("--yes"),
+            })
         }
         "open" => {
             let parsed = scan_args(rest, &["--yes"], &["--unsaved"])?;
@@ -491,6 +544,25 @@ fn check_unsaved(unsaved: &str, yes: bool) -> Result<(), Stop> {
 pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode> {
     let (name, args): (&str, Value) = match cmd {
         LiveSetCmd::Save => ("live-set save", json!({})),
+        LiveSetCmd::Hide => ("live-set hide", json!({})),
+        LiveSetCmd::Start {
+            headless,
+            path,
+            unsaved,
+            recover,
+            app,
+            yes,
+        } => (
+            "live-set start",
+            json!({
+                "headless": headless,
+                "path": path,
+                "unsaved": unsaved,
+                "recover": recover,
+                "app": app,
+                "yes": yes,
+            }),
+        ),
         LiveSetCmd::Open { path, unsaved, yes } => (
             "live-set open",
             json!({ "path": path, "unsaved": unsaved, "yes": yes }),
@@ -516,10 +588,48 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
     };
 
     execute_command(runtime, name, args, || {
+        if runtime.headless {
+            return Err(AppError::invalid_argument(
+                "plugin-window requires a visible Live window and cannot run in --headless mode",
+                "Re-run without --headless, or use offline 'set plugins params/configure/preset'.",
+            )
+            .into());
+        }
         let result = match cmd {
             LiveSetCmd::Save => {
                 require_writable(runtime, "live-set save")?;
                 save_set()?
+            }
+            LiveSetCmd::Hide => {
+                require_writable(runtime, "live-set hide")?;
+                hide_live()?
+            }
+            LiveSetCmd::Start {
+                headless,
+                path,
+                unsaved,
+                recover,
+                app,
+                yes,
+            } => {
+                let confirmed = *yes || runtime.confirm_destructive;
+                check_unsaved(unsaved, confirmed)?;
+                require_writable(runtime, "live-set start")?;
+                let ping_fn = || -> bool {
+                    let Ok(mut client) = runtime.client() else {
+                        return false;
+                    };
+                    client.ping().is_ok()
+                };
+                start_set(
+                    ping_fn,
+                    path.as_deref(),
+                    unsaved,
+                    *recover,
+                    app,
+                    *headless || runtime.headless,
+                    RESTART_WAIT_SECONDS,
+                )?
             }
             LiveSetCmd::Open { path, unsaved, yes } => {
                 let confirmed = *yes || runtime.confirm_destructive;
@@ -528,7 +638,15 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                     require_writable(runtime, "live-set open")?;
                 }
                 let mut handled = Vec::new();
-                open_set(path, unsaved, false, DEFAULT_APP, 60.0, &mut handled)?
+                open_set(
+                    path,
+                    unsaved,
+                    false,
+                    DEFAULT_APP,
+                    runtime.headless,
+                    60.0,
+                    &mut handled,
+                )?
             }
             LiveSetCmd::Restart {
                 save,
@@ -561,6 +679,7 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                     unsaved,
                     *recover,
                     app,
+                    runtime.headless,
                     RESTART_WAIT_SECONDS,
                 )?
             }
@@ -623,6 +742,13 @@ pub fn execute_plugin_window(cmd: &PluginWindowCmd, runtime: &Runtime) -> Option
     };
 
     execute_command(runtime, name, args, || {
+        if runtime.headless {
+            return Err(AppError::invalid_argument(
+                "plugin-window requires a visible Live window and cannot run in --headless mode",
+                "Re-run without --headless, or use offline 'set plugins params/configure/preset'.",
+            )
+            .into());
+        }
         let result = match cmd {
             PluginWindowCmd::Toggle { device, app } => toggle_plugin_window(device, app)?,
             PluginWindowCmd::Open {
@@ -721,6 +847,22 @@ mod tests {
             Some(LiveSetCmd::Save)
         ));
         assert!(matches!(
+            parse_live_set(&words("hide")),
+            Some(LiveSetCmd::Hide)
+        ));
+        assert!(matches!(
+            parse_live_set(&words(
+                "start --headless --path ~/Music/Idea.als --recover --yes"
+            )),
+            Some(LiveSetCmd::Start {
+                headless: true,
+                path: Some(_),
+                recover: true,
+                yes: true,
+                ..
+            })
+        ));
+        assert!(matches!(
             parse_live_set(&words("open ~/Music/Idea.als")),
             Some(LiveSetCmd::Open { yes: false, .. })
         ));
@@ -755,6 +897,8 @@ mod tests {
         assert!(parse_live_menu(&words("bounce -7 --yes")).is_none());
         assert!(parse_live_menu(&words("flatten 0 -y")).is_none());
         assert!(parse_live_set(&words("open")).is_none());
+        assert!(parse_live_set(&words("hide extra")).is_none());
+        assert!(parse_live_set(&words("start --unknown")).is_none());
         assert!(parse_live_set(&words("restart -y")).is_none());
         assert!(parse_plugin_window(&words("toggle")).is_none());
         assert!(parse_plugin_window(&words("open --track-index 0")).is_none());

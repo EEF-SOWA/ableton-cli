@@ -201,6 +201,13 @@ def main(
         bool,
         typer.Option("--compact", help="Compact large JSON arrays into summaries"),
     ] = False,
+    headless: Annotated[
+        bool,
+        typer.Option(
+            "--headless",
+            help="Run Live commands in background without stealing focus or moving the pointer",
+        ),
+    ] = False,
     version: Annotated[
         bool,
         typer.Option(
@@ -234,6 +241,7 @@ def main(
             plan=plan,
             dry_run=dry_run,
             compact=compact,
+            headless=headless,
             plugins=click.get_current_context().meta[_PLUGIN_REPORT_META_KEY],
         )
     except AppError as exc:

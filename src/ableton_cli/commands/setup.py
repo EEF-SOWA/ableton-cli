@@ -13,6 +13,7 @@ from ..errors import AppError, ErrorCode, ExitCode
 from ..installer import PluginSkill, install_remote_script, install_skill
 from ..live_dialog import click_recover, wait_and_recover
 from ..live_restart import DEFAULT_APP, restart_live
+from ..live_set import hide_best_effort
 from ..plugins.environment import PluginEnvironment
 from ..plugins.manifest import plugin_manifest_path
 from ..plugins.status import plugin_health
@@ -249,15 +250,20 @@ def _register_install_remote_script_command(app: typer.Typer) -> None:
             )
             restart_result: dict[str, object] | None = None
             if restart_live_flag and not dry_run:
-                restart_result = restart_live(
-                    app=app,
-                    grace_seconds=grace_seconds,
-                    recover_dialog=lambda: wait_and_recover(
+                restart_kwargs: dict[str, object] = {
+                    "app": app,
+                    "grace_seconds": grace_seconds,
+                    "recover_dialog": lambda: wait_and_recover(
                         RECOVER_WAIT_SECONDS,
                         click=lambda: click_recover(recover=not no_recover, dismiss_ok=True),
                         follow_up=RECOVER_FOLLOW_UP_SECONDS,
                     ),
-                )
+                }
+                if runtime.headless:
+                    restart_kwargs["headless"] = True
+                restart_result = restart_live(**restart_kwargs)  # type: ignore[arg-type]
+                if runtime.headless:
+                    hide_best_effort()
             if not verify:
                 return (
                     {**install_result, "restart": restart_result}

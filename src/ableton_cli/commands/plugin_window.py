@@ -5,12 +5,20 @@ from typing import Annotated
 import typer
 
 from ..plugin_window import DEFAULT_APP, open_plugin_window, toggle_plugin_window
-from ..runtime import execute_command, get_client
-from ._validation import require_device_index, require_track_index
+from ..runtime import execute_command, get_client, get_runtime
+from ._validation import invalid_argument, require_device_index, require_track_index
 
 plugin_window_app = typer.Typer(
     help="Plug-in window commands (wrench button and Live's Command+Option+P shortcut)",
     no_args_is_help=True,
+)
+
+
+_HEADLESS_PLUGIN_WINDOW_MSG = (
+    "plugin-window requires a visible Live window and cannot run in --headless mode"
+)
+_HEADLESS_PLUGIN_WINDOW_HINT = (
+    "Re-run without --headless, or use offline 'set plugins params/configure/preset'."
 )
 
 
@@ -27,11 +35,20 @@ def plugin_window_toggle(
     ] = DEFAULT_APP,
 ) -> None:
     """Open or close the plug-in window of the device selected in Live."""
+
+    def _run() -> dict[str, object]:
+        if get_runtime(ctx).headless:
+            raise invalid_argument(
+                message=_HEADLESS_PLUGIN_WINDOW_MSG,
+                hint=_HEADLESS_PLUGIN_WINDOW_HINT,
+            )
+        return toggle_plugin_window(device, app=app)
+
     execute_command(
         ctx,
         command="plugin-window toggle",
         args={"device": device, "app": app},
-        action=lambda: toggle_plugin_window(device, app=app),
+        action=_run,
     )
 
 
@@ -48,16 +65,25 @@ def plugin_window_open(
     ] = DEFAULT_APP,
 ) -> None:
     """Open a device's plug-in window with its wrench button, also the first time."""
-    execute_command(
-        ctx,
-        command="plugin-window open",
-        args={"track_index": track_index, "device_index": device_index, "app": app},
-        action=lambda: open_plugin_window(
+
+    def _run() -> dict[str, object]:
+        if get_runtime(ctx).headless:
+            raise invalid_argument(
+                message=_HEADLESS_PLUGIN_WINDOW_MSG,
+                hint=_HEADLESS_PLUGIN_WINDOW_HINT,
+            )
+        return open_plugin_window(
             get_client(ctx),
             require_track_index(track_index),
             require_device_index(device_index),
             app=app,
-        ),
+        )
+
+    execute_command(
+        ctx,
+        command="plugin-window open",
+        args={"track_index": track_index, "device_index": device_index, "app": app},
+        action=_run,
     )
 
 

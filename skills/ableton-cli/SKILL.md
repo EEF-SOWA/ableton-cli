@@ -43,9 +43,12 @@ To verify that the latest Remote Script is active, run `ableton-cli --output jso
 ```bash
 ableton-cli live-dialog status      # macOS: dialog blocking Live (e.g. "recover your work?")
 ableton-cli live-dialog recover     # click Recover; other dialogs are left alone
+ableton-cli live-set start [--headless] [--path <als>]   # start Live, answer startup dialogs, wait for ping
+ableton-cli live-set hide            # macOS: hide Live's windows in the background
 ableton-cli live-set save            # macOS: File > Save Live Set (Set must have a file)
 ableton-cli live-set open ~/Music/Idea.als   # --unsaved save|discard|fail (default fail; discard needs --yes)
 ableton-cli live-set restart --save --yes    # quit, relaunch, reopen the Set, wait for ping; --recover, --path
+ableton-cli --headless live-menu freeze 1    # global --headless (or ABLETON_CLI_HEADLESS=1): run in background without stealing focus
 ableton-cli live-menu group 0 2     # macOS: Edit > Group Tracks. Brings Live forward and moves the pointer.
 ableton-cli live-menu ungroup 3     # macOS: Edit > Ungroup Tracks. Moves the pointer.
 ableton-cli live-menu freeze 1      # macOS: Edit > Freeze Track. Waits until frozen.

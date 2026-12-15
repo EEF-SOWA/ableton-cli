@@ -270,6 +270,7 @@ fn select_track(
     track: i64,
     names: &[String],
     clip: Option<i64>,
+    headless: bool,
 ) -> Result<(), Stop> {
     if track < 0 || (track as usize) >= names.len() {
         return Err(fail(
@@ -278,6 +279,34 @@ fn select_track(
             "Use an index from tracks list.",
         )
         .into());
+    }
+    if headless {
+        call(client, "view_show", json!({ "view": "session" }))?;
+        call(
+            client,
+            "view_select",
+            json!({
+                "track_ref": index_ref(track),
+                "scene": Value::Null,
+                "clip": Value::Null,
+                "device_ref": Value::Null,
+            }),
+        )?;
+        thread::sleep(Duration::from_millis(300));
+        if let Some(clip_idx) = clip {
+            call(
+                client,
+                "view_select",
+                json!({
+                    "track_ref": index_ref(track),
+                    "scene": Value::Null,
+                    "clip": clip_idx,
+                    "device_ref": Value::Null,
+                }),
+            )?;
+            thread::sleep(Duration::from_millis(300));
+        }
+        return Ok(());
     }
     let track_name = &names[track as usize];
     if names.iter().filter(|n| *n == track_name).count() > 1 {
@@ -338,10 +367,23 @@ fn select_track(
     Ok(())
 }
 
+pub fn validate_headless_group(first: i64, last: i64) -> Result<(), Stop> {
+    if first != last {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            "live-menu group with multiple tracks requires foreground header clicks and cannot run in --headless mode",
+            "Use offline 'ableton-cli set group create --path <set.als> --out <new.als> ...' or re-run without --headless.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub fn group_tracks(
     client: &mut AbletonClient,
     first: i64,
     last: i64,
+    headless: bool,
 ) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let names = track_names(client)?;
@@ -354,78 +396,96 @@ pub fn group_tracks(
         .into());
     }
     let wanted: Vec<String> = names[(first as usize)..=(last as usize)].to_vec();
-    let unique: BTreeSet<&String> = wanted.iter().collect();
-    let has_dup = unique.len() != wanted.len()
-        || wanted
-            .iter()
-            .any(|w| names.iter().filter(|n| *n == w).count() > 1);
-    if has_dup {
-        return Err(fail(
-            "INVALID_ARGUMENT",
-            "The tracks to group need unique names",
-            "Rename duplicates first.",
-        )
-        .into());
-    }
-
-    call(client, "view_show", json!({ "view": "session" }))?;
-    call(
-        client,
-        "view_select",
-        json!({
-            "track_ref": index_ref(first),
-            "scene": Value::Null,
-            "clip": Value::Null,
-            "device_ref": Value::Null,
-        }),
-    )?;
-    activate()?;
-    thread::sleep(Duration::from_millis(400));
-
-    let first_name = &wanted[0];
-    let last_name = &wanted[wanted.len() - 1];
-    let ends = if first == last {
-        vec![first_name.clone()]
+    if headless {
+        validate_headless_group(first, last)?;
+        call(client, "view_show", json!({ "view": "session" }))?;
+        call(
+            client,
+            "view_select",
+            json!({
+                "track_ref": index_ref(first),
+                "scene": Value::Null,
+                "clip": Value::Null,
+                "device_ref": Value::Null,
+            }),
+        )?;
+        thread::sleep(Duration::from_millis(300));
+        click_menu("Edit", "Group Tracks")?;
+        thread::sleep(Duration::from_millis(800));
     } else {
-        vec![first_name.clone(), last_name.clone()]
-    };
-    let points = match header_points(&ends) {
-        Ok(pts) => pts,
-        Err(err) if err.is_assistive_denied() => {
+        let unique: BTreeSet<&String> = wanted.iter().collect();
+        let has_dup = unique.len() != wanted.len()
+            || wanted
+                .iter()
+                .any(|w| names.iter().filter(|n| *n == w).count() > 1);
+        if has_dup {
             return Err(fail(
-                "INTERNAL_ERROR",
-                "Grouping needs to click track headers, which needs Accessibility permission",
-                "Give the terminal Accessibility permission, or select the tracks in Live and use live-menu run Edit 'Group Tracks'.",
+                "INVALID_ARGUMENT",
+                "The tracks to group need unique names",
+                "Rename duplicates first.",
             )
             .into());
         }
-        Err(_) => return Err(Stop::Fallback),
-    };
 
-    let mut missing = Vec::new();
-    for target in [first_name, last_name] {
-        if !points.contains_key(target) {
-            missing.push(target.as_str());
+        call(client, "view_show", json!({ "view": "session" }))?;
+        call(
+            client,
+            "view_select",
+            json!({
+                "track_ref": index_ref(first),
+                "scene": Value::Null,
+                "clip": Value::Null,
+                "device_ref": Value::Null,
+            }),
+        )?;
+        activate()?;
+        thread::sleep(Duration::from_millis(400));
+
+        let first_name = &wanted[0];
+        let last_name = &wanted[wanted.len() - 1];
+        let ends = if first == last {
+            vec![first_name.clone()]
+        } else {
+            vec![first_name.clone(), last_name.clone()]
+        };
+        let points = match header_points(&ends) {
+            Ok(pts) => pts,
+            Err(err) if err.is_assistive_denied() => {
+                return Err(fail(
+                    "INTERNAL_ERROR",
+                    "Grouping needs to click track headers, which needs Accessibility permission",
+                    "Give the terminal Accessibility permission, or select the tracks in Live and use live-menu run Edit 'Group Tracks'.",
+                )
+                .into());
+            }
+            Err(_) => return Err(Stop::Fallback),
+        };
+
+        let mut missing = Vec::new();
+        for target in [first_name, last_name] {
+            if !points.contains_key(target) {
+                missing.push(target.as_str());
+            }
         }
-    }
-    if !missing.is_empty() {
-        return Err(fail(
-            "INTERNAL_ERROR",
-            format!("Track headers not visible in Live: {}", missing.join(", ")),
-            "Scroll Live's Session View so both tracks show, or group fewer tracks.",
-        )
-        .into());
-    }
+        if !missing.is_empty() {
+            return Err(fail(
+                "INTERNAL_ERROR",
+                format!("Track headers not visible in Live: {}", missing.join(", ")),
+                "Scroll Live's Session View so both tracks show, or group fewer tracks.",
+            )
+            .into());
+        }
 
-    let click_pts = if first == last {
-        vec![points[first_name]]
-    } else {
-        vec![points[first_name], points[last_name]]
-    };
-    macos::post_clicks(&click_pts);
-    thread::sleep(Duration::from_millis(300));
-    click_menu("Edit", "Group Tracks")?;
-    thread::sleep(Duration::from_millis(800));
+        let click_pts = if first == last {
+            vec![points[first_name]]
+        } else {
+            vec![points[first_name], points[last_name]]
+        };
+        macos::post_clicks(&click_pts);
+        thread::sleep(Duration::from_millis(300));
+        click_menu("Edit", "Group Tracks")?;
+        thread::sleep(Duration::from_millis(800));
+    }
 
     let after = track_names(client)?;
     if after.len() != names.len() + 1 || !track_flag(client, first, "is_foldable")? {
@@ -457,7 +517,11 @@ pub fn group_tracks(
     })))
 }
 
-pub fn ungroup_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+pub fn ungroup_track(
+    client: &mut AbletonClient,
+    track: i64,
+    headless: bool,
+) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let names = track_names(client)?;
     if track < 0 || (track as usize) >= names.len() {
@@ -476,7 +540,7 @@ pub fn ungroup_track(client: &mut AbletonClient, track: i64) -> Result<Map<Strin
         )
         .into());
     }
-    select_track(client, track, &names, None)?;
+    select_track(client, track, &names, None, headless)?;
     click_menu("Edit", "Ungroup Tracks")?;
     thread::sleep(Duration::from_millis(800));
     let after = track_names(client)?;
@@ -486,7 +550,7 @@ pub fn ungroup_track(client: &mut AbletonClient, track: i64) -> Result<Map<Strin
     })))
 }
 
-fn select_frozen_track(client: &mut AbletonClient, track: i64) -> Result<(), Stop> {
+fn select_frozen_track(client: &mut AbletonClient, track: i64, headless: bool) -> Result<(), Stop> {
     let names = track_names(client)?;
     if track < 0 || (track as usize) >= names.len() {
         return Err(fail(
@@ -504,7 +568,7 @@ fn select_frozen_track(client: &mut AbletonClient, track: i64) -> Result<(), Sto
         )
         .into());
     }
-    select_track(client, track, &names, None)
+    select_track(client, track, &names, None, headless)
 }
 
 fn wait_frozen(
@@ -527,10 +591,14 @@ fn wait_frozen(
     }
 }
 
-pub fn freeze_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+pub fn freeze_track(
+    client: &mut AbletonClient,
+    track: i64,
+    headless: bool,
+) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let names = track_names(client)?;
-    select_track(client, track, &names, None)?;
+    select_track(client, track, &names, None, headless)?;
     click_menu("Edit", "Freeze Track")?;
     if wait_frozen(client, track, true, 120.0)? {
         Ok(output::object(json!({ "track": track, "frozen": true })))
@@ -543,9 +611,13 @@ pub fn freeze_track(client: &mut AbletonClient, track: i64) -> Result<Map<String
     }
 }
 
-pub fn unfreeze_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+pub fn unfreeze_track(
+    client: &mut AbletonClient,
+    track: i64,
+    headless: bool,
+) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
-    select_frozen_track(client, track)?;
+    select_frozen_track(client, track, headless)?;
     click_menu("Edit", "Unfreeze Track")?;
     if wait_frozen(client, track, false, 30.0)? {
         Ok(output::object(json!({ "track": track, "frozen": false })))
@@ -558,9 +630,13 @@ pub fn unfreeze_track(client: &mut AbletonClient, track: i64) -> Result<Map<Stri
     }
 }
 
-pub fn flatten_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+pub fn flatten_track(
+    client: &mut AbletonClient,
+    track: i64,
+    headless: bool,
+) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
-    select_frozen_track(client, track)?;
+    select_frozen_track(client, track, headless)?;
     let exists_script = format!(
         "tell application \"System Events\" to exists {}",
         menu_item_expr("Edit", "Flatten")
@@ -597,10 +673,14 @@ pub fn flatten_track(client: &mut AbletonClient, track: i64) -> Result<Map<Strin
     }
 }
 
-pub fn bounce_track(client: &mut AbletonClient, track: i64) -> Result<Map<String, Value>, Stop> {
+pub fn bounce_track(
+    client: &mut AbletonClient,
+    track: i64,
+    headless: bool,
+) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let names = track_names(client)?;
-    select_track(client, track, &names, None)?;
+    select_track(client, track, &names, None, headless)?;
     click_menu("Edit", "Bounce Track in Place")?;
     thread::sleep(Duration::from_secs(1));
     raise_if_refused()?;
@@ -619,6 +699,7 @@ pub fn clip_to_midi(
     kind: &str,
     track: i64,
     clip: i64,
+    headless: bool,
 ) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let Some(menu_item) = to_midi_item(kind) else {
@@ -631,7 +712,7 @@ pub fn clip_to_midi(
     };
     let names = track_names(client)?;
     let before = names.len();
-    select_track(client, track, &names, Some(clip))?;
+    select_track(client, track, &names, Some(clip), headless)?;
     click_menu("Create", menu_item)?;
     thread::sleep(Duration::from_secs(2));
     raise_if_refused()?;
@@ -670,6 +751,7 @@ pub fn run_menu_item(
     item: &str,
     track: Option<i64>,
     yes: bool,
+    headless: bool,
 ) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     check_quoted(menu, "menu")?;
@@ -685,7 +767,7 @@ pub fn run_menu_item(
     }
     if let Some(track_idx) = track {
         let names = track_names(client)?;
-        select_track(client, track_idx, &names, None)?;
+        select_track(client, track_idx, &names, None, headless)?;
     }
     click_menu(menu, item)?;
     thread::sleep(Duration::from_secs(1));
@@ -815,6 +897,21 @@ R|Offscreen|100|950|100|60
         assert_eq!(
             items[1],
             json!({"menu": "Edit", "item": "Group Tracks", "enabled": false})
+        );
+    }
+
+    #[test]
+    fn validate_headless_group_allows_single_and_rejects_range() {
+        assert!(validate_headless_group(0, 0).is_ok());
+        let Err(Stop::Error(err)) = validate_headless_group(0, 2) else {
+            panic!("expected INVALID_ARGUMENT");
+        };
+        assert_eq!(err.code, "INVALID_ARGUMENT");
+        assert!(
+            err.hint
+                .as_deref()
+                .unwrap_or("")
+                .contains("set group create")
         );
     }
 }

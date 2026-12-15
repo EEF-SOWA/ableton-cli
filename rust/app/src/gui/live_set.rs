@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::gui::live_dialog::{PROCESS_NAME, answer_dialog, handle_dialogs};
-use crate::gui::live_restart::{DEFAULT_APP, DEFAULT_GRACE_SECONDS, restart_live};
+use crate::gui::live_restart::{
+    DEFAULT_APP, DEFAULT_GRACE_SECONDS, is_running, launch_args, restart_live,
+};
 use crate::gui::macos::{self, OsaError};
 use crate::gui::{expanduser, nfc_normalize, resolve_non_strict, unsupported_os_error};
 use crate::output;
@@ -34,6 +36,14 @@ end tell
 "#;
 
 const SAVE_SCRIPT: &str = "tell application \"System Events\" to tell process \"Live\" to click menu item \"Save Live Set\" of menu 1 of menu bar item \"File\" of menu bar 1";
+
+const HIDE_SCRIPT: &str = r#"
+tell application "System Events"
+  if not (exists process "Live") then return "not_running"
+  set visible of process "Live" to false
+  return "hidden"
+end tell
+"#;
 
 fn fail(code: &str, message: impl Into<String>, hint: &str) -> AppError {
     let exit_code = if code == "INVALID_ARGUMENT" {
@@ -173,6 +183,29 @@ fn is_open(target: &Path) -> Result<bool, Stop> {
     }
 }
 
+pub fn parse_hide_outcome(output: &str) -> Result<Map<String, Value>, Stop> {
+    if output.trim() == "not_running" {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            "Ableton Live is not running",
+            "Start Live first, e.g. 'ableton-cli --headless live-set start'.",
+        )
+        .into());
+    }
+    Ok(output::object(json!({ "hidden": true })))
+}
+
+pub fn hide_live() -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let out = macos::osascript(HIDE_SCRIPT, Duration::from_secs(15))
+        .map_err(|err| map_osa_error("Could not hide Ableton Live", &err))?;
+    parse_hide_outcome(&out)
+}
+
+pub fn hide_best_effort() -> bool {
+    macos::osascript(HIDE_SCRIPT, Duration::from_secs(15)).is_ok_and(|out| out.trim() == "hidden")
+}
+
 pub fn save_set() -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let Some(path) = document_path()? else {
@@ -200,6 +233,7 @@ pub fn open_set(
     unsaved: &str,
     recover: bool,
     app: &str,
+    headless: bool,
     wait_seconds: f64,
     handled: &mut Vec<Map<String, Value>>,
 ) -> Result<Map<String, Value>, Stop> {
@@ -216,8 +250,13 @@ pub fn open_set(
         .into());
     }
     let target_str = target.to_string_lossy().into_owned();
-    macos::run_checked_fallback("open", &["-a", app, &target_str])?;
+    let open_args = launch_args(app, Some(&target_str), headless);
+    let open_refs: Vec<&str> = open_args.iter().map(String::as_str).collect();
+    macos::run_checked_fallback("open", &open_refs)?;
     let opened = handle_dialogs(|| is_open(&target), wait_seconds, recover, unsaved, handled)?;
+    if headless {
+        hide_best_effort();
+    }
     Ok(output::object(json!({
         "opened": opened,
         "path": target_str,
@@ -225,6 +264,116 @@ pub fn open_set(
     })))
 }
 
+pub fn start_set(
+    mut ping: impl FnMut() -> bool,
+    path: Option<&str>,
+    unsaved: &str,
+    recover: bool,
+    app: &str,
+    headless: bool,
+    wait_seconds: f64,
+) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    if let Some(p) = path {
+        let expanded = expanduser(p)?;
+        if !is_set_file(&expanded) {
+            return Err(fail(
+                "INVALID_ARGUMENT",
+                format!("Not a Live Set file: {p}"),
+                "Pass an existing .als file to --path.",
+            )
+            .into());
+        }
+    }
+    let already_running = is_running(app)?;
+    if !already_running {
+        let open_args = launch_args(app, None, headless);
+        let open_refs: Vec<&str> = open_args.iter().map(String::as_str).collect();
+        macos::run_checked_fallback("open", &open_refs)?;
+    }
+    let mut handled: Vec<Map<String, Value>> = Vec::new();
+    let wait_ready = |ping_fn: &mut dyn FnMut() -> bool,
+                      handled_buf: &mut Vec<Map<String, Value>>|
+     -> Result<(), Stop> {
+        let ready = handle_dialogs(
+            || Ok(ping_fn()),
+            wait_seconds,
+            recover,
+            unsaved,
+            handled_buf,
+        )?;
+        if !ready {
+            let details = output::object(json!({
+                "handled": Value::Array(handled_buf.iter().cloned().map(Value::Object).collect()),
+            }));
+            return Err(AppError::with_code(
+                "TIMEOUT",
+                format!("Live did not answer ping within {wait_seconds:.0}s after start"),
+                Some(
+                    "Check Live's window for a dialog, then run 'ableton-cli wait-ready'."
+                        .to_string(),
+                ),
+                ExitCode::Timeout,
+                Some(details),
+            )
+            .into());
+        }
+        Ok(())
+    };
+
+    wait_ready(&mut ping, &mut handled)?;
+    let mut hidden = if headless { hide_best_effort() } else { false };
+    let mut opened_val = Value::Null;
+    if let Some(target_path) = path {
+        let open_res = open_set(
+            target_path,
+            unsaved,
+            recover,
+            app,
+            headless,
+            wait_seconds,
+            &mut handled,
+        )?;
+        let opened = open_res
+            .get("opened")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !opened {
+            let details = output::object(json!({
+                "handled": Value::Array(handled.iter().cloned().map(Value::Object).collect()),
+            }));
+            return Err(AppError::with_code(
+                "TIMEOUT",
+                format!("Live did not finish opening {target_path} within {wait_seconds:.0}s"),
+                Some(
+                    "Check Live's window for a dialog, then run 'ableton-cli wait-ready'."
+                        .to_string(),
+                ),
+                ExitCode::Timeout,
+                Some(details),
+            )
+            .into());
+        }
+        opened_val = Value::Bool(true);
+        wait_ready(&mut ping, &mut handled)?;
+        if headless {
+            hidden = hide_best_effort() || hidden;
+        }
+    }
+
+    Ok(output::object(json!({
+        "app": app,
+        "already_running": already_running,
+        "headless": headless,
+        "hidden": hidden,
+        "path": path,
+        "opened": opened_val,
+        "ready": true,
+        "dialogs": Value::Array(handled.into_iter().map(Value::Object).collect()),
+    })))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn restart_set(
     mut ping: impl FnMut() -> bool,
     save: bool,
@@ -232,6 +381,7 @@ pub fn restart_set(
     unsaved: &str,
     recover: bool,
     app: &str,
+    headless: bool,
     wait_seconds: f64,
 ) -> Result<Map<String, Value>, Stop> {
     require_macos()?;
@@ -277,7 +427,13 @@ pub fn restart_set(
         let _ = answer_dialog(&mut quit_handled, recover, unsaved)?;
         Ok(())
     };
-    let restarted = restart_live(app, DEFAULT_GRACE_SECONDS, Some(&mut quit_dialogs), None)?;
+    let restarted = restart_live(
+        app,
+        DEFAULT_GRACE_SECONDS,
+        Some(&mut quit_dialogs),
+        None,
+        headless,
+    )?;
     handled = quit_handled;
 
     let wait_ready = |ping_fn: &mut dyn FnMut() -> bool,
@@ -310,6 +466,9 @@ pub fn restart_set(
     };
 
     wait_ready(&mut ping, &mut handled)?;
+    if headless {
+        hide_best_effort();
+    }
 
     let mut opened_val = Value::Null;
     if let Some(ref target_path) = target {
@@ -318,6 +477,7 @@ pub fn restart_set(
             unsaved,
             recover,
             app,
+            headless,
             wait_seconds,
             &mut handled,
         )?;
@@ -343,6 +503,9 @@ pub fn restart_set(
         }
         opened_val = Value::Bool(true);
         wait_ready(&mut ping, &mut handled)?;
+        if headless {
+            hide_best_effort();
+        }
     }
 
     let force_killed = restarted
@@ -400,5 +563,16 @@ mod tests {
             }
             Stop::Fallback => panic!("expected Stop::Error"),
         }
+    }
+
+    #[test]
+    fn parse_hide_outcome_handles_hidden_and_not_running() {
+        let ok = parse_hide_outcome("hidden\n").ok().unwrap();
+        assert_eq!(ok.get("hidden"), Some(&Value::Bool(true)));
+        let Err(Stop::Error(err)) = parse_hide_outcome("not_running\n") else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert!(err.message.contains("not running"));
     }
 }

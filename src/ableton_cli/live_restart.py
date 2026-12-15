@@ -71,6 +71,22 @@ def app_pids(app: str, ps_output: str) -> list[int]:
     return pids
 
 
+def default_pgrep(app: str) -> list[int]:
+    # Not `pgrep -f`: that regex matches any command line mentioning the name,
+    # and every match is force-killed.
+    result = subprocess.run(
+        ["ps", "-axo", "pid=,comm="],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return app_pids(app, result.stdout)
+
+
+def is_app_running(app: str = DEFAULT_APP) -> bool:
+    return bool(default_pgrep(app))
+
+
 def restart_live(
     *,
     app: str = DEFAULT_APP,
@@ -81,25 +97,17 @@ def restart_live(
     launch: Callable[[str], None] | None = None,
     recover_dialog: Callable[[], bool] | None = None,
     quit_dialogs: Callable[[], object] | None = None,
+    headless: bool = False,
 ) -> dict[str, Any]:
     """Quit Live, wait up to the grace period, force-kill stragglers, and relaunch."""
     if pgrep is None:
-
-        def pgrep(name: str) -> list[int]:
-            # Not `pgrep -f`: that regex matches any command line mentioning the name,
-            # and every match is force-killed.
-            result = subprocess.run(
-                ["ps", "-axo", "pid=,comm="],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            return app_pids(name, result.stdout)
+        pgrep = default_pgrep
 
     if launch is None:
 
         def launch(name: str) -> None:
-            run(["open", "-a", name])
+            cmd = ["open", "-g", "-j", "-a", name] if headless else ["open", "-a", name]
+            run(cmd)
 
     _quit(app, pgrep, run)
     deadline = time.monotonic() + grace_seconds

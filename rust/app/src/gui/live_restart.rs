@@ -34,6 +34,31 @@ pub fn app_pids(app: &str, ps_output: &str) -> Vec<i64> {
     pids
 }
 
+pub fn is_running(app: &str) -> Result<bool, Stop> {
+    Ok(!pgrep(app)?.is_empty())
+}
+
+pub fn launch_args(app: &str, path: Option<&str>, headless: bool) -> Vec<String> {
+    let mut args = if headless {
+        vec!["-g", "-j", "-a", app]
+    } else {
+        vec!["-a", app]
+    }
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+    if let Some(p) = path {
+        args.push(p.to_string());
+    }
+    args
+}
+
+pub fn launch_live(app: &str, path: Option<&str>, headless: bool) -> Result<(), AppError> {
+    let args = launch_args(app, path, headless);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_checked_app_error("open", &refs)
+}
+
 fn pgrep(app: &str) -> Result<Vec<i64>, Stop> {
     let out = macos::run_command_timeout("ps", &["-axo", "pid=,comm="], Duration::from_secs(10))
         .map_err(|_| Stop::Fallback)?;
@@ -89,6 +114,7 @@ pub fn restart_live(
     grace_seconds: f64,
     mut quit_dialogs: Option<&mut dyn FnMut() -> Result<(), Stop>>,
     recover_dialog: Option<&mut dyn FnMut() -> Result<bool, Stop>>,
+    headless: bool,
 ) -> Result<Map<String, Value>, Stop> {
     quit_app(app)?;
 
@@ -110,7 +136,7 @@ pub fn restart_live(
         thread::sleep(Duration::from_secs(1));
     }
 
-    run_checked_app_error("open", &["-a", app])?;
+    launch_live(app, None, headless)?;
 
     let mut result = output::object(json!({
         "app": app,
@@ -147,5 +173,18 @@ mod tests {
 ";
         assert_eq!(app_pids("Ableton Live 12 Suite", ps_output), vec![101]);
         assert!(app_pids(".", ps_output).is_empty());
+    }
+
+    #[test]
+    fn launch_args_adds_background_flags_when_headless() {
+        assert_eq!(launch_args("Live", None, false), vec!["-a", "Live"]);
+        assert_eq!(
+            launch_args("Live", None, true),
+            vec!["-g", "-j", "-a", "Live"]
+        );
+        assert_eq!(
+            launch_args("Live", Some("/tmp/a.als"), true),
+            vec!["-g", "-j", "-a", "Live", "/tmp/a.als"]
+        );
     }
 }

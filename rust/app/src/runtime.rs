@@ -32,6 +32,7 @@ pub struct Runtime {
     pub plan: bool,
     pub dry_run: bool,
     pub compact: bool,
+    pub headless: bool,
     pub record_path: Option<String>,
     pub replay_path: Option<String>,
     pub plugins_enabled: bool,
@@ -62,6 +63,7 @@ struct Root {
     plan: bool,
     dry_run: bool,
     compact: bool,
+    headless: bool,
     version: bool,
     help: bool,
     install_completion: bool,
@@ -199,6 +201,7 @@ fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
         plan: false,
         dry_run: false,
         compact: false,
+        headless: false,
         version: false,
         help: false,
         install_completion: false,
@@ -226,6 +229,7 @@ fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
             ("--plan", None) => root.plan = true,
             ("--dry-run", None) => root.dry_run = true,
             ("--compact", None) => root.compact = true,
+            ("--headless", None) => root.headless = true,
             ("--version", None) => root.version = true,
             ("--help", None) => root.help = true,
             ("--install-completion", None) => root.install_completion = true,
@@ -253,8 +257,28 @@ fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
     Ok((root, &args[index..]))
 }
 
+fn parse_headless_env_value(raw: Option<&str>) -> Result<bool, Stop> {
+    let Some(raw) = raw else {
+        return Ok(false);
+    };
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() || matches!(normalized.as_str(), "0" | "false" | "no" | "off") {
+        return Ok(false);
+    }
+    if matches!(normalized.as_str(), "1" | "true" | "yes" | "on") {
+        return Ok(true);
+    }
+    Err(AppError::config_invalid(
+        format!("Invalid boolean for 'ABLETON_CLI_HEADLESS': {raw}"),
+        "Use true/false or 1/0.",
+    )
+    .into())
+}
+
 fn bootstrap(root: Root) -> Result<Runtime, Stop> {
     let plugins_enabled = plugins::plugins_enabled()?;
+    let env_headless =
+        parse_headless_env_value(std::env::var("ABLETON_CLI_HEADLESS").ok().as_deref())?;
     let settings = config::resolve_settings(root.overrides, root.config.as_deref())?;
     let platform_paths = PlatformPaths::for_current_os()?;
 
@@ -277,6 +301,7 @@ fn bootstrap(root: Root) -> Result<Runtime, Stop> {
         plan: root.plan,
         dry_run: root.dry_run,
         compact: root.compact,
+        headless: root.headless || env_headless,
         record_path: root.record_path,
         replay_path: root.replay_path,
         plugins_enabled,
@@ -507,5 +532,22 @@ mod tests {
         ] {
             assert!(parse_root(&words(line)).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn headless_flag_and_env_parsing() {
+        let args = words("--headless live-set hide");
+        let (root, rest) = parse_root(&args).unwrap();
+        assert!(root.headless);
+        assert_eq!(rest, ["live-set", "hide"]);
+
+        assert!(!parse_headless_env_value(None).ok().unwrap());
+        assert!(!parse_headless_env_value(Some("")).ok().unwrap());
+        assert!(!parse_headless_env_value(Some("false")).ok().unwrap());
+        assert!(!parse_headless_env_value(Some("0")).ok().unwrap());
+        assert!(parse_headless_env_value(Some("1")).ok().unwrap());
+        assert!(parse_headless_env_value(Some("TRUE")).ok().unwrap());
+        assert!(parse_headless_env_value(Some("yes")).ok().unwrap());
+        assert!(parse_headless_env_value(Some("maybe")).is_err());
     }
 }

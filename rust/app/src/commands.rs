@@ -542,7 +542,11 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
                         *grace_seconds,
                         None,
                         Some(&mut recover_fn),
+                        runtime.headless,
                     )?;
+                    if runtime.headless {
+                        crate::gui::live_set::hide_best_effort();
+                    }
                     result.insert("restart".to_string(), Value::Object(restart_result));
                 }
                 if *verify {

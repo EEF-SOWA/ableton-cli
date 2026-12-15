@@ -161,3 +161,31 @@ def test_open_is_macos_only() -> None:
         open_plugin_window(_ViewClient(), 0, 0, platform="linux")
 
     assert excinfo.value.error_code == "UNSUPPORTED_OS"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--headless", "--output", "json", "plugin-window", "toggle", "--device", "Serum"],
+        [
+            "--headless",
+            "--output",
+            "json",
+            "plugin-window",
+            "open",
+            "--track-index",
+            "0",
+            "--device-index",
+            "0",
+        ],
+    ],
+)
+def test_plugin_window_rejects_headless_mode(runner, cli_app, argv: list[str]) -> None:
+    import json
+
+    result = runner.invoke(cli_app, argv)
+    assert result.exit_code == 2, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "INVALID_ARGUMENT"
+    assert "--headless" in payload["error"]["message"]

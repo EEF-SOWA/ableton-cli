@@ -164,3 +164,18 @@ def test_restart_live_answers_quit_dialogs_during_the_grace_period() -> None:
 
     assert calls == ["dialog", "launch"]
     assert result["force_killed"] is False
+
+
+def test_restart_live_headless_launches_in_background() -> None:
+    cmds: list[list[str]] = []
+
+    result = restart_live(
+        app="Live",
+        pgrep=lambda _name: [],
+        run=cmds.append,
+        sleep=lambda _s: None,
+        headless=True,
+    )
+
+    assert cmds == [["open", "-g", "-j", "-a", "Live"]]
+    assert result["force_killed"] is False

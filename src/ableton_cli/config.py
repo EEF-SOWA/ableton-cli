@@ -295,3 +295,24 @@ def update_config_value(path: Path, *, key: str, value: Any) -> dict[str, Any]:
         "value": settings.to_public_dict()[key],
         "settings": settings.to_public_dict(),
     }
+
+
+_HEADLESS_TRUE = frozenset({"1", "true", "yes", "on"})
+_HEADLESS_FALSE = frozenset({"0", "false", "no", "off"})
+
+
+def parse_headless_env() -> bool:
+    raw = os.getenv(f"{ENV_PREFIX}HEADLESS")
+    if raw is None:
+        return False
+    normalized = raw.strip().lower()
+    if not normalized or normalized in _HEADLESS_FALSE:
+        return False
+    if normalized in _HEADLESS_TRUE:
+        return True
+    raise AppError(
+        error_code=ErrorCode.CONFIG_INVALID,
+        message=f"Invalid boolean for 'ABLETON_CLI_HEADLESS': {raw}",
+        hint="Use true/false or 1/0.",
+        exit_code=ExitCode.CONFIG_INVALID,
+    )

@@ -33,6 +33,10 @@ live_menu_app = typer.Typer(
 )
 
 
+def _headless_kw(ctx: typer.Context) -> dict[str, bool]:
+    return {"headless": True} if get_runtime(ctx).headless else {}
+
+
 @live_menu_app.command("group")
 def live_menu_group(
     ctx: typer.Context,
@@ -43,7 +47,7 @@ def live_menu_group(
 
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu group")
-        return group_tracks(get_client(ctx), first, last)
+        return group_tracks(get_client(ctx), first, last, **_headless_kw(ctx))
 
     execute_command(
         ctx,
@@ -62,7 +66,7 @@ def live_menu_ungroup(
 
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu ungroup")
-        return ungroup_track(get_client(ctx), track)
+        return ungroup_track(get_client(ctx), track, **_headless_kw(ctx))
 
     execute_command(
         ctx,
@@ -81,7 +85,7 @@ def live_menu_freeze(
 
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu freeze")
-        return freeze_track(get_client(ctx), track)
+        return freeze_track(get_client(ctx), track, **_headless_kw(ctx))
 
     execute_command(
         ctx,
@@ -100,7 +104,7 @@ def live_menu_unfreeze(
 
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu unfreeze")
-        return unfreeze_track(get_client(ctx), track)
+        return unfreeze_track(get_client(ctx), track, **_headless_kw(ctx))
 
     execute_command(
         ctx,
@@ -129,7 +133,7 @@ def live_menu_flatten(
                 hint="Add --yes to confirm.",
             )
         require_writable(ctx, "live-menu flatten")
-        return flatten_track(get_client(ctx), track)
+        return flatten_track(get_client(ctx), track, **_headless_kw(ctx))
 
     execute_command(
         ctx, command="live-menu flatten", args={"track": track, "yes": yes}, action=_run
@@ -155,7 +159,7 @@ def live_menu_bounce(
                 hint="Add --yes to confirm.",
             )
         require_writable(ctx, "live-menu bounce")
-        return bounce_track(get_client(ctx), track)
+        return bounce_track(get_client(ctx), track, **_headless_kw(ctx))
 
     execute_command(ctx, command="live-menu bounce", args={"track": track, "yes": yes}, action=_run)
 
@@ -171,7 +175,7 @@ def live_menu_to_midi(
 
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu to-midi")
-        return clip_to_midi(get_client(ctx), kind, track, clip)
+        return clip_to_midi(get_client(ctx), kind, track, clip, **_headless_kw(ctx))
 
     execute_command(
         ctx,
@@ -214,7 +218,7 @@ def live_menu_run(
     def _run() -> dict[str, object]:
         require_writable(ctx, "live-menu run")
         confirmed = yes or get_runtime(ctx).confirm_destructive
-        return run_menu_item(get_client(ctx), menu, item, track, confirmed)
+        return run_menu_item(get_client(ctx), menu, item, track, confirmed, **_headless_kw(ctx))
 
     execute_command(
         ctx,

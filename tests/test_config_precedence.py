@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from ableton_cli.config import Settings, resolve_settings
+import pytest
+
+from ableton_cli.config import Settings, parse_headless_env, resolve_settings
+from ableton_cli.errors import AppError
 
 
 def test_config_priority_cli_over_env_over_file_over_default(monkeypatch, tmp_path: Path) -> None:
@@ -77,3 +81,25 @@ def test_settings_public_dict_reports_none_when_auth_token_unset() -> None:
     settings = Settings(auth_token=None)
 
     assert settings.to_public_dict()["auth_token"] is None
+
+
+def test_parse_headless_env_and_cli_flag(monkeypatch, runner, cli_app) -> None:
+    monkeypatch.delenv("ABLETON_CLI_HEADLESS", raising=False)
+    assert parse_headless_env() is False
+
+    for raw, expected in [("1", True), ("true", True), ("YES", True), ("0", False), ("off", False)]:
+        monkeypatch.setenv("ABLETON_CLI_HEADLESS", raw)
+        assert parse_headless_env() is expected
+
+    monkeypatch.setenv("ABLETON_CLI_HEADLESS", "maybe")
+    with pytest.raises(AppError) as exc:
+        parse_headless_env()
+    assert exc.value.error_code == "CONFIG_INVALID"
+
+    # Env var triggers headless guard on plugin-window without passing --headless flag
+    monkeypatch.setenv("ABLETON_CLI_HEADLESS", "1")
+    result = runner.invoke(
+        cli_app, ["--output", "json", "plugin-window", "toggle", "--device", "Serum"]
+    )
+    assert result.exit_code == 2, result.stdout
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"

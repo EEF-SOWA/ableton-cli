@@ -31445,6 +31445,8 @@
         "\u2502 open     Open an .als file in Live, answering its dialogs; lists every dialog it clicked.        \u2502",
         "\u2502 restart  Quit and relaunch Live, answer its dialogs, reopen the Set and wait for ping. Needs     \u2502",
         "\u2502          --yes.                                                                                  \u2502",
+        "\u2502 start    Start Ableton Live if needed, answer startup dialogs, and wait for Remote Script ping.  \u2502",
+        "\u2502 hide     Hide Ableton Live's windows in the background without quitting.                         \u2502",
         "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
       ],
       "hidden": false,
@@ -31458,8 +31460,33 @@
       "subcommands": [
         "save",
         "open",
-        "restart"
+        "restart",
+        "start",
+        "hide"
       ]
+    },
+    "live-set hide": {
+      "deprecated": false,
+      "help": "Hide Ableton Live's windows in the background without quitting.",
+      "help_text": [
+        "",
+        " Usage: hide [OPTIONS]",
+        "",
+        " Hide Ableton Live's windows in the background without quitting.",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 --help          Show this message and exit.                                                      \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [],
+      "path": [
+        "live-set",
+        "hide"
+      ],
+      "short_help": null
     },
     "live-set open": {
       "deprecated": false,
@@ -31772,6 +31799,194 @@
       "path": [
         "live-set",
         "save"
+      ],
+      "short_help": null
+    },
+    "live-set start": {
+      "deprecated": false,
+      "help": "Start Ableton Live if needed, answer startup dialogs, and wait for Remote Script ping.",
+      "help_text": [
+        "",
+        " Usage: start [OPTIONS]",
+        "",
+        " Start Ableton Live if needed, answer startup dialogs, and wait for Remote Script ping.",
+        "",
+        "\u256d\u2500 Options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+        "\u2502 --headless              Launch and keep Live hidden in the background without stealing focus.    \u2502",
+        "\u2502 --path            TEXT  Optional .als file to open once Live is ready.                           \u2502",
+        "\u2502 --unsaved         TEXT  Answer Live's 'save changes?' dialog: save, discard (needs --yes), or    \u2502",
+        "\u2502                         fail (default: leave it and exit with an error).                         \u2502",
+        "\u2502                         [default: fail]                                                          \u2502",
+        "\u2502 --recover               Answer Yes to Live's crash-recovery dialog (default No).                 \u2502",
+        "\u2502 --live-app        TEXT  Ableton Live application name. [default: Ableton Live 12 Suite]          \u2502",
+        "\u2502 --yes                   Confirm --unsaved discard.                                               \u2502",
+        "\u2502 --help                  Show this message and exit.                                              \u2502",
+        "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+      ],
+      "hidden": false,
+      "kind": "command",
+      "no_args_is_help": false,
+      "params": [
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Launch and keep Live hidden in the background without stealing focus.",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "headless",
+          "nargs": 1,
+          "opts": [
+            "--headless"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": null,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Optional .als file to open once Live is ready.",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "path",
+          "nargs": 1,
+          "opts": [
+            "--path"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": "fail",
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Answer Live's 'save changes?' dialog: save, discard (needs --yes), or fail (default: leave it and exit with an error).",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "unsaved",
+          "nargs": 1,
+          "opts": [
+            "--unsaved"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Answer Yes to Live's crash-recovery dialog (default No).",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "recover",
+          "nargs": 1,
+          "opts": [
+            "--recover"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        },
+        {
+          "count": false,
+          "default": "Ableton Live 12 Suite",
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": null,
+          "help": "Ableton Live application name.",
+          "hidden": false,
+          "is_flag": false,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "app",
+          "nargs": 1,
+          "opts": [
+            "--live-app"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "StringParamType",
+            "name": "text"
+          }
+        },
+        {
+          "count": false,
+          "default": false,
+          "envvar": null,
+          "expose_value": true,
+          "flag_value": true,
+          "help": "Confirm --unsaved discard.",
+          "hidden": false,
+          "is_flag": true,
+          "kind": "option",
+          "metavar": null,
+          "multiple": false,
+          "name": "yes",
+          "nargs": 1,
+          "opts": [
+            "--yes"
+          ],
+          "prompt": null,
+          "required": false,
+          "secondary_opts": [],
+          "show_default": true,
+          "type": {
+            "class": "BoolParamType",
+            "name": "boolean"
+          }
+        }
+      ],
+      "path": [
+        "live-set",
+        "start"
       ],
       "short_help": null
     },
@@ -55575,6 +55790,8 @@
       "\u2502                                             dispatching                                          \u2502",
       "\u2502 --dry-run                                   Emit the planned command payload without dispatching \u2502",
       "\u2502 --compact                                   Compact large JSON arrays into summaries             \u2502",
+      "\u2502 --headless                                  Run Live commands in background without stealing     \u2502",
+      "\u2502                                             focus or moving the pointer                          \u2502",
       "\u2502 --version                                   Show version and exit                                \u2502",
       "\u2502 --install-completion                        Install completion for the current shell.            \u2502",
       "\u2502 --show-completion                           Show completion for the current shell, to copy it or \u2502",
@@ -56118,6 +56335,32 @@
         "nargs": 1,
         "opts": [
           "--compact"
+        ],
+        "prompt": null,
+        "required": false,
+        "secondary_opts": [],
+        "show_default": true,
+        "type": {
+          "class": "BoolParamType",
+          "name": "boolean"
+        }
+      },
+      {
+        "count": false,
+        "default": false,
+        "envvar": null,
+        "expose_value": true,
+        "flag_value": true,
+        "help": "Run Live commands in background without stealing focus or moving the pointer",
+        "hidden": false,
+        "is_flag": true,
+        "kind": "option",
+        "metavar": null,
+        "multiple": false,
+        "name": "headless",
+        "nargs": 1,
+        "opts": [
+          "--headless"
         ],
         "prompt": null,
         "required": false,
