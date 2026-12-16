@@ -46,7 +46,8 @@
 
 ### 2. Plug-in Configure, presets and LFO mapping (ported 2026-12-15)
 - `set plugins params|configure|preset`, `set modulator map` and `set automation write --target device.<i>.param.<id>` are in Rust: `rust/app/src/liveset/{plugin_scan.rs,ops/plugin_params.rs,ops/modulators.rs}`, `plugins_db::vst3_module_path`. Plug-ins load in-process through CoreFoundation/AudioToolbox FFI and the VST3/VST2 ABIs (macOS only; other OSes return `UNSUPPORTED_OS`).
-- Differential check vs `.venv/bin/ableton-cli` on synthetic sets: stdout and written `.als` byte-identical for real loads of AUDynamicsProcessor, Apogee Clearmountain Domain (`.aupreset` load), FabFilter Pro-Q 3 (VST3) and Serum (VST2), plus error paths. Not yet covered: `.vstpreset`/`.fxp` loads against a real plug-in, and opening the written sets in Live.
+- Differential check vs `.venv/bin/ableton-cli` on synthetic sets: stdout and written `.als` byte-identical for real loads of AUDynamicsProcessor, Apogee Clearmountain Domain (`.aupreset` load), FabFilter Pro-Q 3 (VST3), Serum (VST2), Apogee Clearmountain Phases (`.vstpreset` load) and a Serum `.fxp` into both bank-chunk and parameter-value VST2 state, plus error paths. Not yet covered: opening the written sets in Live.
+- Plug-in DB reads (`plugins_db::sqlite3`) use a `file:` URI with `mode=ro&immutable=1` when no `-wal` file exists: macOS `/usr/bin/sqlite3 -readonly` (and `mode=ro`) fail with `unable to open database file (14)` on Live's WAL DB after Live quits and removes `-wal`/`-shm`. This also fixed `set plugins list` with Live closed.
 - Known message difference: a non-plist `.aupreset` reports `not an Audio Unit preset: the file is not a property list` instead of Python's plistlib exception text.
 
 ---

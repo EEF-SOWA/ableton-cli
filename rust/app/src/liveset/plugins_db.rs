@@ -251,10 +251,22 @@ pub fn plugin_module_known(db_raw: Option<&str>, paths: &[&str]) -> Result<bool,
     Ok(!query_rows(&resolved, &sql)?.is_empty())
 }
 
-/// Runs `sql` read-only; `--` keeps a DB name such as `-init.db` from parsing as an option.
+/// Runs `sql` read-only through a `file:` URI, which also keeps `-init.db` from parsing as an
+/// option. macOS sqlite3 cannot read a WAL DB read-only once Live has quit and removed its
+/// `-wal`/`-shm` files; with no `-wal` file every row is in the DB itself, so `immutable=1` reads it.
 fn sqlite3(resolved: &str, sql: &str) -> Result<std::process::Output, Stop> {
+    let escaped = resolved
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23");
+    let wal = Path::new(&format!("{resolved}-wal")).exists();
+    let mode = if wal {
+        "mode=ro"
+    } else {
+        "mode=ro&immutable=1"
+    };
     Command::new(SQLITE3_BIN)
-        .args(["-readonly", "-json", "--", resolved, sql])
+        .args(["-json", &format!("file:{escaped}?{mode}"), sql])
         .output()
         .map_err(|_| Stop::Fallback)
 }
@@ -350,7 +362,7 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        // pystr::path_str turns "./-init.db" into "-init.db"; -readonly never creates it.
+        // pystr::path_str turns "./-init.db" into "-init.db"; read-only mode never creates it.
         let output = sqlite3("-ableton-cli-missing.db", "SELECT 1").ok().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!stderr.contains("unknown option"), "{stderr}");
@@ -371,5 +383,14 @@ mod tests {
             "/Library/Audio/Plug-Ins/VST/O'Synth.vst"
         ]));
         assert!(!known(&["/x.vst"]));
+    }
+
+    #[test]
+    fn opens_a_wal_database_without_its_shm_file() {
+        let dir = temp_dir("wal 50%?#");
+        let db = test_db(&dir, "Live-plugins-1.db", "PRAGMA journal_mode=WAL;");
+        // A clean close removes -wal and -shm, as when Live quits.
+        assert!(!Path::new(&format!("{db}-shm")).exists());
+        assert!(plugin_module_known(Some(&db), &["/x.vst"]).is_ok());
     }
 }
