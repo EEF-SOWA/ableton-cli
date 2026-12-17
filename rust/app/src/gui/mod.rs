@@ -1,6 +1,7 @@
 //! macOS GUI automation modules (Wave 6), mirroring `live_dialog.py`, `live_menu.py`,
 //! `live_set.py`, `live_restart.py`, `plugin_window.py`, and `screenshot.py`.
 
+pub mod live_ax;
 pub mod live_dialog;
 pub mod live_menu;
 pub mod live_restart;

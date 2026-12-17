@@ -1021,12 +1021,28 @@ pub fn execute(command: &Clip, runtime: &Runtime) -> Option<ExitCode> {
                 )?)
             },
         ),
-        Clip::GrooveClear { track, clip } => run_track_clip(
+        Clip::GrooveClear { track, clip } => execute_command(
             runtime,
             "clip groove clear",
-            "clip_groove_clear",
-            *track,
-            *clip,
+            json!({ "track": track, "clip": clip }),
+            || {
+                let (valid_track, valid_clip) = validate_track_and_clip(*track, *clip)?;
+                let mut client = runtime.client()?;
+                let args = json!({ "track": valid_track, "clip": valid_clip });
+                match call(&mut client, "clip_groove_clear", args) {
+                    // Live 12.4's API rejects clip.groove = None: pick None in Live's clip view.
+                    Err(Stop::Error(error))
+                        if crate::gui::live_ax::gui_fallback_allowed(&error, runtime.headless) =>
+                    {
+                        executed(crate::gui::live_ax::clear_groove(
+                            &mut client,
+                            valid_track,
+                            valid_clip,
+                        )?)
+                    }
+                    result => executed(result?),
+                }
+            },
         ),
         Clip::Props(cmd) => props::execute(cmd, runtime),
         Clip::Notes(cmd) => notes::execute(cmd, runtime),

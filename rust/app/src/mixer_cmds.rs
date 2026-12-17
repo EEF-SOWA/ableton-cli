@@ -5,6 +5,8 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 
 use crate::commands::Executed;
+use crate::errors::Stop;
+use crate::gui::live_ax;
 use crate::mix_audit::{self, DEFAULT_TOLERANCE, UNITY_VOLUME};
 use crate::pystr;
 use crate::remote::{call, executed, parse_float_arg, parse_signed_float_arg};
@@ -143,7 +145,21 @@ pub fn execute(command: &Mixer, runtime: &Runtime) -> Option<ExitCode> {
         }
         _ => {
             let mut client = runtime.client()?;
-            executed(call(&mut client, command.remote(), command.args())?)
+            match call(&mut client, command.remote(), command.args()) {
+                // Live 12.4 has no song.cue_routing: use the Cue Out chooser in Live's window.
+                Err(Stop::Error(error))
+                    if live_ax::gui_fallback_allowed(&error, runtime.headless) =>
+                {
+                    executed(match command {
+                        Mixer::CueRoutingGet => live_ax::cue_routing_get(&mut client)?,
+                        Mixer::CueRoutingSet(routing) => {
+                            live_ax::cue_routing_set(&mut client, routing)?
+                        }
+                        _ => return Err(Stop::Error(error)),
+                    })
+                }
+                result => executed(result?),
+            }
         }
     })
 }

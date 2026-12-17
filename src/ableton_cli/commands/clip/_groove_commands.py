@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
+from ...errors import AppError
+from ...live_ax import clear_groove, gui_fallback_allowed
+from ...runtime import get_runtime
 from .._params import ClipArgument, TrackArgument
 from ._shared import (
     execute_clip_command,
@@ -96,8 +99,17 @@ def clip_groove_clear(
         command="clip groove clear",
         args={"track": track, "clip": clip},
         track_clip=(track, clip),
-        action=lambda client, valid_track, valid_clip: client.clip_groove_clear(
-            valid_track,
-            valid_clip,
+        action=lambda client, valid_track, valid_clip: _clear_groove(
+            ctx, client, valid_track, valid_clip
         ),
     )
+
+
+def _clear_groove(ctx: typer.Context, client: Any, track: int, clip: int) -> dict[str, Any]:
+    try:
+        return client.clip_groove_clear(track, clip)
+    except AppError as error:
+        # Live 12.4's API rejects clip.groove = None: pick None in Live's clip view instead.
+        if not gui_fallback_allowed(error, headless=get_runtime(ctx).headless):
+            raise
+        return clear_groove(client, track, clip)

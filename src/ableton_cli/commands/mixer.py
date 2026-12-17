@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from typing import Annotated
+from collections.abc import Callable
+from typing import Annotated, Any
 
 import typer
 
+from ..errors import AppError
+from ..live_ax import cue_routing_get, cue_routing_set, gui_fallback_allowed
 from ..mix_audit import (
     DEFAULT_TOLERANCE,
     UNITY_VOLUME,
@@ -11,7 +14,7 @@ from ..mix_audit import (
     audit_mix,
     validate_reference,
 )
-from ..runtime import execute_command, get_client
+from ..runtime import execute_command, get_client, get_runtime
 from ._track_shared import PanningValueArgument, VolumeValueArgument
 from ._validation import invalid_argument, require_non_empty_string
 
@@ -83,9 +86,36 @@ def mixer_cue_volume_set(
     )
 
 
+def _run_cue_routing_command(
+    ctx: typer.Context,
+    *,
+    command_name: str,
+    args: dict[str, object],
+    remote: Callable[[Any], dict[str, Any]],
+    gui: Callable[[Any], dict[str, Any]],
+) -> None:
+    def _run() -> dict[str, Any]:
+        client = get_client(ctx)
+        try:
+            return remote(client)
+        except AppError as error:
+            # Live 12.4 has no song.cue_routing: use the Cue Out chooser in Live's window.
+            if not gui_fallback_allowed(error, headless=get_runtime(ctx).headless):
+                raise
+            return gui(client)
+
+    execute_command(ctx, command=command_name, args=args, action=_run)
+
+
 @cue_routing_app.command("get")
 def mixer_cue_routing_get(ctx: typer.Context) -> None:
-    _run_read_command(ctx, command_name="mixer cue-routing get", fn_name="mixer_cue_routing_get")
+    _run_cue_routing_command(
+        ctx,
+        command_name="mixer cue-routing get",
+        args={},
+        remote=lambda client: client.mixer_cue_routing_get(),
+        gui=cue_routing_get,
+    )
 
 
 @cue_routing_app.command("set")
@@ -94,11 +124,12 @@ def mixer_cue_routing_set(
     routing: Annotated[str, typer.Argument(help="Cue routing name")],
 ) -> None:
     valid_routing = require_non_empty_string("routing", routing, hint=MIXER_ROUTING_HINT)
-    _run_value_command(
+    _run_cue_routing_command(
         ctx,
         command_name="mixer cue-routing set",
         args={"routing": valid_routing},
-        fn=lambda client: client.mixer_cue_routing_set(valid_routing),
+        remote=lambda client: client.mixer_cue_routing_set(valid_routing),
+        gui=lambda client: cue_routing_set(client, valid_routing),
     )
 
 

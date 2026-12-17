@@ -539,7 +539,9 @@ def flatten_track(
     wait_seconds: float = 30.0,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    """Edit > Flatten on a frozen track; waits until Live reports the track no longer frozen."""
+    """Edit > Flatten on a frozen track; waits until Live reports the track no longer frozen.
+
+    Without Edit > Flatten (Live 12.4), Edit > Bounce Track in Place flattens it instead."""
     _require_macos()
     _select_frozen_track(
         client, track, headless=headless, osascript=osascript, click=click, sleep=sleep
@@ -554,12 +556,13 @@ def flatten_track(
         # shortcut: the menu is unreadable without the grant; click_menu's fallback reports it
         flatten_exists = "true"
     if flatten_exists.strip() == "false":
-        # Live 12.4.6 has no Edit > Flatten; Bounce Track in Place renders a frozen track instead.
-        raise _fail(
-            "This Live version has no Edit > Flatten",
-            f"Bounce the frozen track instead: ableton-cli live-menu bounce {track} --yes",
-            ErrorCode.INVALID_ARGUMENT,
-        )
+        # Live 12.4 replaced Edit > Flatten with Bounce Track in Place, which renders it too.
+        return {
+            "track": track,
+            "flattened": True,
+            "dialog": _bounce_in_place(osascript, sleep),
+            "via": "Bounce Track in Place",
+        }
     click_menu("Edit", "Flatten", osascript)
     if _wait_frozen(
         client,
@@ -599,11 +602,18 @@ def bounce_track(
         click=click,
         sleep=sleep,
     )
+    return {"track": track, "bounced": True, "dialog": _bounce_in_place(osascript, sleep)}
+
+
+def _bounce_in_place(
+    osascript: Callable[[str], str], sleep: Callable[[float], None]
+) -> dict[str, Any] | None:
+    """Edit > Bounce Track in Place on the selected track; returns Live's dialog, if any."""
     click_menu("Edit", "Bounce Track in Place", osascript)
     sleep(1.0)
     _raise_if_refused(osascript)
     dialog = read_live_dialog(osascript)
-    return {"track": track, "bounced": True, "dialog": dialog.to_dict() if dialog else None}
+    return dialog.to_dict() if dialog else None
 
 
 def clip_to_midi(

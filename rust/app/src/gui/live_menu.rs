@@ -35,7 +35,7 @@ fn to_midi_item(kind: &str) -> Option<&'static str> {
     }
 }
 
-fn fail(code: &str, message: impl Into<String>, hint: &str) -> AppError {
+pub(crate) fn fail(code: &str, message: impl Into<String>, hint: &str) -> AppError {
     let exit_code = if code == "INVALID_ARGUMENT" {
         ExitCode::InvalidArgument
     } else {
@@ -267,7 +267,7 @@ fn track_flag(client: &mut AbletonClient, track: i64, key: &str) -> Result<bool,
 
 /// Select the clip and give the clip view keyboard focus: with focus elsewhere (a track
 /// header click, another view) Live greys out the Convert items for a selected clip.
-fn select_clip(client: &mut AbletonClient, track: i64, clip: i64) -> Result<(), Stop> {
+pub(crate) fn select_clip(client: &mut AbletonClient, track: i64, clip: i64) -> Result<(), Stop> {
     call(
         client,
         "view_select",
@@ -654,12 +654,13 @@ pub fn flatten_track(
         Err(_) => return Err(Stop::Fallback),
     };
     if flatten_exists.trim() == "false" {
-        return Err(fail(
-            "INVALID_ARGUMENT",
-            "This Live version has no Edit > Flatten",
-            &format!("Bounce the frozen track instead: ableton-cli live-menu bounce {track} --yes"),
-        )
-        .into());
+        // Live 12.4 replaced Edit > Flatten with Bounce Track in Place, which renders it too.
+        return Ok(output::object(json!({
+            "track": track,
+            "flattened": true,
+            "dialog": bounce_in_place()?,
+            "via": "Bounce Track in Place",
+        })));
     }
     click_menu("Edit", "Flatten")?;
     if wait_frozen(client, track, false, 30.0)? {
@@ -688,17 +689,21 @@ pub fn bounce_track(
     require_macos()?;
     let names = track_names(client)?;
     select_track(client, track, &names, None, headless)?;
-    click_menu("Edit", "Bounce Track in Place")?;
-    thread::sleep(Duration::from_secs(1));
-    raise_if_refused()?;
-    let dialog = read_live_dialog()
-        .map(|d| d.to_value())
-        .unwrap_or(Value::Null);
     Ok(output::object(json!({
         "track": track,
         "bounced": true,
-        "dialog": dialog,
+        "dialog": bounce_in_place()?,
     })))
+}
+
+/// Edit > Bounce Track in Place on the selected track; returns Live's dialog, if any.
+fn bounce_in_place() -> Result<Value, Stop> {
+    click_menu("Edit", "Bounce Track in Place")?;
+    thread::sleep(Duration::from_secs(1));
+    raise_if_refused()?;
+    Ok(read_live_dialog()
+        .map(|d| d.to_value())
+        .unwrap_or(Value::Null))
 }
 
 pub fn clip_to_midi(
