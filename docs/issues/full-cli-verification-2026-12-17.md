@@ -135,7 +135,9 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 - `tests/test_mcp_server.py::test_run_interrupts_a_timed_out_child_so_its_cleanup_runs`가 cargo 빌드와 동시에 돈 전체 실행에서 한 번 실패했다. 혼자 3번 돌리면 통과하고, 마지막 전체 실행(2072 passed)에서도 통과했다. 부하에 따른 시간 문제로 보이며 원인은 확인하지 않았다.
 
 ### 실행하지 않은 것
-- `live-set restart`, `install-remote-script --restart-live`: 사용자 규칙상 Live 재시작 명령은 돌리지 않았다. 4차의 Live 재시작은 `kill -9`와 `open -a`로 했다. 이 두 명령은 dry-run, plan, `--yes` 없을 때 막히는 것만 확인했다.
+- 없음. 4차 마지막에 사용자 허락을 받아 스크래치 세트에서 Live 재시작 명령 두 개를 실제로 돌렸다:
+  - `--yes live-set restart --unsaved discard`: exit 0. Live가 정상 종료(`force_killed: false`)하고 새 pid로 떴다. 같은 세트가 다시 열렸고(트랙 4개 같음), 대화상자 없음, doctor 11/11.
+  - `install-remote-script --yes --restart-live --verify --no-recover`: exit 0, action `update`, 백업 `AbletonCliRemote.backup-20261217132718`. Live가 정상 종료 뒤 새 pid로 떴고, `verification` 11/11. `remote_config.json`은 설치 전 사본과 같고, 설치본은 저장소와 같다. 이 명령은 전역 `--yes`가 아니라 자기 `--yes`를 요구한다(두 빌드 같음, `--plan`과 `--dry-run`은 전역 `--yes`로도 통과).
 - 1차에서 빠졌던 `remix apply --yes`, `remix mastering apply --yes`는 2차에서 Live로 실행했다(위 결함 9와 아래 집계 참조).
 
 ## 전체 집계 (364개)
@@ -145,14 +147,13 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | --- | --- |
 | pass: 읽기 명령, ok 응답 확인 | 106 |
 | pass: 쓰기 뒤 같은 그룹의 읽기 명령으로 되읽음(1차) | 96 |
-| pass: 2·3·4차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 87 |
+| pass: 2·3·4차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 88 |
 | pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 57 |
 | expected-unsupported (`not_supported_by_live_api`, exit 2) | 10 |
 | expected-not-implemented (exit 20) | 7 |
-| dry-run only | 1 |
 
 - 3차까지의 partial 8개(결함 1~6, 8, 9)와 fail 4개(결함 7, 10)는 4차에서 고치고 다시 확인해서 pass로 옮겼다. `live-dialog recover`는 4차에서 실제 복구를 확인했다. `plugins install/update/uninstall`은 Python으로 실제 저장소를 설치했고, Rust는 ADR-003대로 검사와 plan을 한 뒤 `NOT_IMPLEMENTED`로 끝난다.
-- dry-run only 1개: `live-set restart`. `install-remote-script`는 3차에서 실제로 설치했다.
+- `live-set restart`는 4차 마지막에 사용자 허락을 받아 실제로 돌렸다(아래 참조). dry-run only는 0개다.
 - 2차 되읽기 기록은 명령 75개 + `record capture-midi`, `remix apply`, `remix mastering apply`, `plugin-window toggle`이다. 단언 실패는 `clip envelope set`과 `remix mastering apply` 재실행뿐이다.
 - `device preset set`: AU 플러그인은 프리셋이 "Default" 하나뿐이라 효과를 볼 수 없었다. VST2 Sylenth1(프리셋 512개)에서 0 → 1("ARP 303 Pulse")로 바뀌는 것을 `device preset list`로 확인했다.
 
@@ -496,7 +497,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `live-menu run` | pass-live-readback |
 | `live-set save` | pass-write-readback |
 | `live-set open` | pass-write-readback |
-| `live-set restart` | dry-run only |
+| `live-set restart` | pass-live-readback |
 | `live-set start` | pass-write-readback |
 | `live-set hide` | pass-write-readback |
 | `lom get` | pass-read |
