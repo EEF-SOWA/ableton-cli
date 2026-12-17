@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,10 +10,13 @@ import pytest
 from ableton_cli.errors import AppError, ExitCode
 from ableton_cli.live_set import (
     document_path,
+    export_audio,
     hide_live,
+    new_set,
     open_set,
     restart_set,
     save_set,
+    save_set_as,
     start_set,
 )
 
@@ -394,3 +398,132 @@ def test_start_set_launches_headless_answers_dialog_and_opens_set(tmp_path: Path
     assert cmds == []
     assert already["already_running"] is True
     assert already["hidden"] is True
+
+
+class _FakeLive:
+    """Answers the System Events scripts of the File-menu GUI paths."""
+
+    def __init__(self) -> None:
+        self.windows: set[str] = set()
+        self.doc = ""
+        self.dialog = ""
+        self.scripts: list[str] = []
+        self.on_menu: dict[str, Callable[[], None]] = {}
+        self.on_save: Callable[[str, str], None] = lambda _folder, _name: None
+
+    def __call__(self, script: str) -> str:
+        self.scripts.append(script)
+        if "get enabled of menu item" in script:
+            return "true\n"
+        if "click menu item" in script:
+            item = script.split('menu item "')[1].split('"')[0]
+            self.on_menu.get(item, lambda: None)()
+            return ""
+        if "exists window" in script:
+            name = script.split('exists window "')[1].split('"')[0]
+            return "true\n" if name in self.windows else "false\n"
+        if "Base.FinalButtonsBox.ExportButton" in script:
+            self.windows.add("Save")
+            return "pressed\n"
+        if "PathTextField" in script:
+            folder = script.split('set value of f to "')[1].split('"')[0]
+            name = script.split('window "Save" to "')[1].split('"')[0]
+            self.windows.clear()
+            self.on_save(folder, name)
+            return "saved\n"
+        if "AXDocument" in script:
+            return self.doc
+        if "static text" in script:
+            return self.dialog
+        return ""
+
+
+@_posix_tmp_path
+def test_export_audio_presses_export_fills_the_save_panel_and_lists_new_files(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path.resolve()
+    (folder / "demo.old").write_bytes(b"old")
+    live = _FakeLive()
+    live.on_menu["Export Audio/Video..."] = lambda: live.windows.add("Export Audio/Video")
+
+    def save(saved_folder: str, name: str) -> None:
+        (Path(saved_folder) / name).write_bytes(b"wav")
+        (Path(saved_folder) / "demo.mp3").write_bytes(b"mp3")
+
+    live.on_save = save
+    result = export_audio(
+        str(tmp_path / "demo.wav"), ping=lambda: True, osascript=live, sleep=lambda _s: None
+    )
+    assert result == {
+        "exported": True,
+        "path": str(tmp_path / "demo.wav"),
+        "files": [str(folder / "demo.mp3"), str(folder / "demo.wav")],
+        "via": "gui",
+    }
+    assert any(f'set value of f to "{folder}"' in s for s in live.scripts)
+
+
+@_posix_tmp_path
+def test_export_audio_refuses_existing_or_relative_destinations_before_any_gui(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "taken.wav").write_bytes(b"x")
+    live = _FakeLive()
+    for bad in (str(tmp_path / "taken.wav"), "demo.wav", str(tmp_path / "missing" / "a.wav")):
+        with pytest.raises(AppError) as exc:
+            export_audio(bad, ping=lambda: True, osascript=live, sleep=lambda _s: None)
+        assert exc.value.error_code == "INVALID_ARGUMENT"
+        assert exc.value.exit_code == ExitCode.INVALID_ARGUMENT
+    assert live.scripts == []
+
+
+@_posix_tmp_path
+def test_save_set_as_saves_through_the_panel_and_checks_the_open_set(tmp_path: Path) -> None:
+    live = _FakeLive()
+    live.on_menu["Save Live Set As..."] = lambda: live.windows.add("Save")
+
+    def save(saved_folder: str, name: str) -> None:
+        live.doc = f"file://{saved_folder}/{name}\n"
+
+    live.on_save = save
+    target = str(tmp_path / "Idea.als")
+    assert save_set_as(target, osascript=live, sleep=lambda _s: None) == {
+        "saved": True,
+        "path": target,
+        "via": "gui",
+    }
+
+    def save_in_project(saved_folder: str, name: str) -> None:
+        live.doc = f"file://{saved_folder}/Idea Project/{name}\n"
+
+    live.on_save = save_in_project
+    with pytest.raises(AppError) as exc:
+        save_set_as(str(tmp_path / "Idea2.als"), osascript=live, sleep=lambda _s: None)
+    assert "Idea Project" in exc.value.message
+    with pytest.raises(AppError) as exc:
+        save_set_as(str(tmp_path / "Idea.wav"), osascript=live, sleep=lambda _s: None)
+    assert exc.value.error_code == "INVALID_ARGUMENT"
+
+
+def test_new_set_cancels_the_save_changes_dialog_and_fails() -> None:
+    live = _FakeLive()
+    live.doc = "file:///tmp/a.als\n"
+    live.on_menu["New Live Set"] = lambda: setattr(live, "dialog", _SAVE_CHANGES)
+    with pytest.raises(AppError) as exc:
+        new_set(ping=lambda: True, osascript=live, sleep=lambda _s: None)
+    assert exc.value.error_code == "CONFIRMATION_REQUIRED"
+    assert "live-set save" in (exc.value.hint or "")
+    assert exc.value.details["clicked"] == "Cancel"
+    assert any('description is "Cancel"' in s for s in live.scripts)
+
+
+def test_new_set_waits_for_an_untitled_set_and_ping() -> None:
+    live = _FakeLive()
+    live.doc = "file:///tmp/a.als\n"
+    live.on_menu["New Live Set"] = lambda: setattr(live, "doc", "")
+    pings = iter([False, True])
+    assert new_set(ping=lambda: next(pings), osascript=live, sleep=lambda _s: None) == {
+        "created": True,
+        "via": "gui",
+    }

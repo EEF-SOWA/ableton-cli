@@ -19,17 +19,61 @@ from .errors import AppError, ErrorCode, ExitCode
 from .live_dialog import (
     PROCESS_NAME,
     _agent_desktop,
+    _escape_applescript_string,
     _is_assistive_denied,
     _osascript,
     answer_dialog,
     click_button,
+    dialog_kind,
     handle_dialogs,
     read_live_dialog,
 )
+from .live_menu import click_menu
 from .live_restart import DEFAULT_APP, default_pgrep, restart_live
 
 SAVE_WAIT_SECONDS = 10.0
 RESTART_WAIT_SECONDS = 120.0
+WINDOW_WAIT_SECONDS = 10.0
+NEW_WAIT_SECONDS = 60.0
+EXPORT_WAIT_SECONDS = 600.0
+
+_EXPORT_WINDOW = "Export Audio/Video"
+_SAVE_WINDOW = "Save"
+_CANCEL_LABELS = ("cancel", "취소")
+
+# `entire contents` must be stored first: iterating it inline silently finds nothing.
+_EXPORT_PRESS_SCRIPT = f"""
+tell application "System Events" to tell process "{PROCESS_NAME}"
+  set els to entire contents of window "{_EXPORT_WINDOW}"
+  repeat with e in els
+    try
+      if (value of attribute "AXIdentifier" of e) is "Base.FinalButtonsBox.ExportButton" then
+        perform action "AXPress" of e
+        return "pressed"
+      end if
+    end try
+  end repeat
+  return ""
+end tell
+"""
+
+# Go To (cmd+shift+G) takes the folder; its value is set through AX because keystroke drops
+# characters. keystroke goes to the frontmost app, so Live is brought forward first.
+_SAVE_PANEL_SCRIPT = """
+tell application "System Events" to tell process "{process}"
+  set frontmost to true
+  keystroke "g" using {{command down, shift down}}
+  delay 0.5
+  set f to value of attribute "AXFocusedUIElement"
+  if (value of attribute "AXIdentifier" of f) is not "PathTextField" then return "no_path_field"
+  set value of f to "{folder}"
+  key code 36
+  delay 0.8
+  set value of text field 1 of window "{window}" to "{name}"
+  click button "Save" of window "{window}"
+  return "saved"
+end tell
+"""
 
 _DOCUMENTS_SCRIPT = f"""
 tell application "System Events"
@@ -176,6 +220,229 @@ def _matches_target_path(doc: str | None, target: Path) -> bool:
         return Path(doc).resolve() == target
     except OSError:
         return False
+
+
+def _run_script(osascript: Callable[[str], str], script: str, action: str) -> str:
+    try:
+        return osascript(script)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise _fail(action, f"{error}. Is Live running?") from error
+
+
+def _document(osascript: Callable[[str], str]) -> str | None:
+    try:
+        return document_path(osascript)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
+
+
+def _window_exists(name: str, osascript: Callable[[str], str]) -> bool:
+    script = (
+        f'tell application "System Events" to tell process "{PROCESS_NAME}" to return '
+        f'exists window "{_escape_applescript_string(name)}"'
+    )
+    return _run_script(osascript, script, f"Could not read Live's {name} window").strip() == "true"
+
+
+def _wait_for(
+    check: Callable[[], bool], *, timeout: float, sleep: Callable[[float], None], interval: float
+) -> bool:
+    waited = 0.0
+    while True:
+        if check():
+            return True
+        if waited >= timeout:
+            return False
+        sleep(interval)
+        waited += interval
+
+
+def _wait_window(
+    name: str, osascript: Callable[[str], str], sleep: Callable[[float], None]
+) -> None:
+    if not _wait_for(
+        lambda: _window_exists(name, osascript),
+        timeout=WINDOW_WAIT_SECONDS,
+        sleep=sleep,
+        interval=0.5,
+    ):
+        raise _fail(
+            f"Live's {name} window did not open",
+            "Check Live's window for a dialog, then retry.",
+        )
+
+
+def new_destination(path: str, suffix: str | None = None) -> Path:
+    """The resolved target of a GUI save or export; it must be new, in an existing folder."""
+    target = Path(path)
+    invalid = ErrorCode.INVALID_ARGUMENT
+    if not target.is_absolute():
+        raise _fail(
+            f"Destination must be an absolute path: {path}",
+            "Pass an absolute --path such as /Users/me/Music/demo.als.",
+            invalid,
+        )
+    if suffix is not None and target.suffix.lower() != suffix:
+        raise _fail(f"Destination must end in {suffix}: {path}", f"Pass a {suffix} file.", invalid)
+    if not target.parent.is_dir():
+        raise _fail(
+            f"The folder of {path} does not exist",
+            "Create the folder first, or pass a path in an existing one.",
+            invalid,
+        )
+    if target.exists():
+        raise _fail(
+            f"Destination already exists: {path}",
+            "Pass a new file name; Live's save panel would ask to replace it.",
+            invalid,
+        )
+    return target.parent.resolve() / target.name
+
+
+def _fill_save_panel(target: Path, osascript: Callable[[str], str]) -> None:
+    script = _SAVE_PANEL_SCRIPT.format(
+        process=PROCESS_NAME,
+        window=_SAVE_WINDOW,
+        folder=_escape_applescript_string(str(target.parent)),
+        name=_escape_applescript_string(target.name),
+    )
+    outcome = _run_script(osascript, script, "Could not fill Live's Save panel").strip()
+    if outcome != "saved":
+        raise _fail(
+            "Live's Save panel did not open its Go To field",
+            "Close the Save window in Live, then retry.",
+        )
+
+
+def new_set(
+    *,
+    ping: Callable[[], bool],
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+    sleep: Callable[[float], None] = time.sleep,
+    wait_seconds: float = NEW_WAIT_SECONDS,
+) -> dict[str, Any]:
+    """File > New Live Set. Live's "save changes?" dialog is cancelled and reported, never
+    answered; done once the open Set is untitled and the Remote Script answers ping."""
+    _require_macos()
+    click_menu("File", "New Live Set", osascript, desktop)
+    sleep(1.0)
+
+    def ready() -> bool:
+        dialog = read_live_dialog(osascript)
+        if dialog is None:
+            return _document(osascript) is None and ping()
+        if dialog_kind(dialog) != "unsaved":
+            return False
+        cancel = next((b for b in dialog.buttons if b.lower() in _CANCEL_LABELS), None)
+        if cancel is not None:
+            click_button(cancel, osascript)
+        raise AppError(
+            error_code=ErrorCode.CONFIRMATION_REQUIRED,
+            message=f"Live asks to save changes before a new Set: {dialog.message!r}",
+            hint=(
+                "Save the open Set first (ableton-cli live-set save, or song save --path for an "
+                "untitled Set) or discard its changes in Live, then retry."
+            ),
+            exit_code=ExitCode.EXECUTION_FAILED,
+            details={
+                "dialog": {"text": dialog.message, "buttons": list(dialog.buttons)},
+                "clicked": cancel,
+            },
+        )
+
+    if not _wait_for(ready, timeout=wait_seconds, sleep=sleep, interval=0.5):
+        raise AppError(
+            error_code=ErrorCode.TIMEOUT,
+            message=f"Live did not open a new Set within {wait_seconds:.0f}s",
+            hint="Check Live's window for a dialog, then run 'ableton-cli wait-ready'.",
+            exit_code=ExitCode.TIMEOUT,
+        )
+    return {"created": True, "via": "gui"}
+
+
+def save_set_as(
+    path: str,
+    *,
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """File > Save Live Set As... to a new .als; the open Set must then be that file."""
+    _require_macos()
+    target = new_destination(path, ".als")
+    click_menu("File", "Save Live Set As...", osascript, desktop)
+    _wait_window(_SAVE_WINDOW, osascript, sleep)
+    _fill_save_panel(target, osascript)
+    if not _wait_for(
+        lambda: _matches_target_path(_document(osascript), target),
+        timeout=SAVE_WAIT_SECONDS,
+        sleep=sleep,
+        interval=0.5,
+    ):
+        raise _fail(
+            f"Live's open Set is {_document(osascript)}, not {target}, after Save Live Set As",
+            "Check Live's window for a dialog and where the Set was saved.",
+        )
+    return {"saved": True, "path": path, "via": "gui"}
+
+
+def created_files(target: Path, before: set[str]) -> list[str]:
+    """Files named like target (same stem, any extensions) that were not in before."""
+    return sorted(
+        str(entry)
+        for entry in target.parent.iterdir()
+        if (entry.name == target.name or entry.name.startswith(f"{target.stem}."))
+        and str(entry) not in before
+    )
+
+
+def export_audio(
+    path: str,
+    *,
+    ping: Callable[[], bool],
+    osascript: Callable[[str], str] = _osascript,
+    desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+    sleep: Callable[[float], None] = time.sleep,
+    wait_seconds: float = EXPORT_WAIT_SECONDS,
+) -> dict[str, Any]:
+    """File > Export Audio/Video... with the dialog's current settings, saved as path.
+    Reports every new file with path's stem (Encode MP3 adds a sibling .mp3)."""
+    _require_macos()
+    target = new_destination(path)
+    before = set(created_files(target, set()))
+    click_menu("File", "Export Audio/Video...", osascript, desktop)
+    _wait_window(_EXPORT_WINDOW, osascript, sleep)
+    pressed = _run_script(osascript, _EXPORT_PRESS_SCRIPT, "Could not press Live's Export button")
+    if pressed.strip() != "pressed":
+        raise _fail(
+            "Live's Export button was not found in the Export Audio/Video window",
+            "Close the Export Audio/Video window in Live, then retry.",
+        )
+    _wait_window(_SAVE_WINDOW, osascript, sleep)
+    _fill_save_panel(target, osascript)
+    files: list[str] = []
+    sizes: list[list[tuple[str, int]]] = [[]]
+
+    def rendered() -> bool:
+        if _window_exists(_EXPORT_WINDOW, osascript) or _window_exists(_SAVE_WINDOW, osascript):
+            return False
+        files[:] = created_files(target, before)
+        now = [(name, Path(name).stat().st_size) for name in files]
+        # A size unchanged over one poll, and a Remote Script that answers, mean Live is done.
+        stable = bool(now) and now == sizes[0]
+        sizes[0] = now
+        return stable and ping()
+
+    if not _wait_for(rendered, timeout=wait_seconds, sleep=sleep, interval=1.0):
+        raise AppError(
+            error_code=ErrorCode.TIMEOUT,
+            message=f"Live did not finish exporting {path} within {wait_seconds:.0f}s",
+            hint="Check Live's window for the export progress or a dialog.",
+            exit_code=ExitCode.TIMEOUT,
+            details={"files": files},
+        )
+    return {"exported": True, "path": path, "files": files, "via": "gui"}
 
 
 def open_set(

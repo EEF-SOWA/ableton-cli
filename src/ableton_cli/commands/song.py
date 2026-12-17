@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
+from ..errors import AppError, ErrorDetailReason
+from ..live_set import export_audio, new_set, save_set_as
 from ..music_theory import root_pitch_class
-from ..runtime import execute_command, get_client
+from ..runtime import execute_command, get_client, get_runtime
 from ..song_build import SongBuildError, compile_song_build_plan, load_song_spec
 from ._client_command_runner import CommandSpec
 from ._client_command_runner import run_client_command as run_client_command_shared
 from ._client_command_runner import run_client_command_spec as run_client_command_spec_shared
 from ._validation import invalid_argument, require_non_empty_string
+from .live_set import _make_ping
 
 song_app = typer.Typer(help="Song and session information", no_args_is_help=True)
 song_export_app = typer.Typer(help="Song export commands", no_args_is_help=True)
@@ -107,12 +111,42 @@ def song_info(ctx: typer.Context) -> None:
     )
 
 
+def _with_gui_fallback(
+    ctx: typer.Context,
+    remote: Callable[[Any], dict[str, object]],
+    gui: Callable[[], dict[str, object]],
+) -> Callable[[Any], dict[str, object]]:
+    """Call the Remote Script; only when Live's API lacks the method, use Live's own menus."""
+
+    def _run(client: Any) -> dict[str, object]:
+        try:
+            return remote(client)
+        except AppError as error:
+            reason = error.details.get("reason")
+            if (
+                reason != ErrorDetailReason.NOT_SUPPORTED_BY_LIVE_API.value
+                or get_runtime(ctx).headless
+                or sys.platform != "darwin"
+            ):
+                raise
+        # An open connection deadlocks Live while it loads or saves a Set.
+        client.transport.close()
+        return gui()
+
+    return _run
+
+
 @song_app.command("new")
 def song_new(ctx: typer.Context) -> None:
-    run_client_command_spec(
+    run_client_command(
         ctx,
-        spec=SONG_NEW_SPEC,
+        command_name=SONG_NEW_SPEC.command_name,
         args={},
+        fn=_with_gui_fallback(
+            ctx,
+            lambda client: client.song_new(),
+            lambda: new_set(ping=_make_ping(ctx)),
+        ),
     )
 
 
@@ -153,19 +187,23 @@ def song_save(
     ctx: typer.Context,
     path: Annotated[str, typer.Option("--path", help="Destination .als path")],
 ) -> None:
-    def _method_kwargs() -> dict[str, object]:
+    def _run(client: Any) -> dict[str, object]:
         valid_path = require_non_empty_string(
             "path",
             path,
             hint="Pass a non-empty --path for the destination .als file.",
         )
-        return {"path": valid_path}
+        return _with_gui_fallback(
+            ctx,
+            lambda remote: remote.song_save(path=valid_path),
+            lambda: save_set_as(valid_path),
+        )(client)
 
-    run_client_command_spec(
+    run_client_command(
         ctx,
-        spec=SONG_SAVE_SPEC,
+        command_name=SONG_SAVE_SPEC.command_name,
         args={"path": path},
-        method_kwargs=_method_kwargs,
+        fn=_run,
     )
 
 
@@ -174,19 +212,23 @@ def song_export_audio(
     ctx: typer.Context,
     path: Annotated[str, typer.Option("--path", help="Destination audio path (for example .wav)")],
 ) -> None:
-    def _method_kwargs() -> dict[str, object]:
+    def _run(client: Any) -> dict[str, object]:
         valid_path = require_non_empty_string(
             "path",
             path,
             hint="Pass a non-empty --path for exported audio.",
         )
-        return {"path": valid_path}
+        return _with_gui_fallback(
+            ctx,
+            lambda remote: remote.song_export_audio(path=valid_path),
+            lambda: export_audio(valid_path, ping=_make_ping(ctx)),
+        )(client)
 
-    run_client_command_spec(
+    run_client_command(
         ctx,
-        spec=SONG_EXPORT_AUDIO_SPEC,
+        command_name=SONG_EXPORT_AUDIO_SPEC.command_name,
         args={"path": path},
-        method_kwargs=_method_kwargs,
+        fn=_run,
     )
 
 

@@ -1,23 +1,53 @@
 //! Save, open, and restart Live Sets via System Events and `open` (macOS only),
 //! mirroring `src/ableton_cli/live_set.py`.
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, ExitCode, Stop};
-use crate::gui::live_dialog::{PROCESS_NAME, answer_dialog, handle_dialogs};
+use crate::gui::live_dialog::{
+    PROCESS_NAME, answer_dialog, click_button, dialog_kind, escape_applescript_string,
+    handle_dialogs, read_live_dialog,
+};
+use crate::gui::live_menu::click_menu;
 use crate::gui::live_restart::{
     DEFAULT_APP, DEFAULT_GRACE_SECONDS, is_running, launch_args, restart_live,
 };
 use crate::gui::macos::{self, OsaError};
 use crate::gui::{expanduser, nfc_normalize, resolve_non_strict, unsupported_os_error};
 use crate::output;
+use crate::pystr;
 
 pub const SAVE_WAIT_SECONDS: f64 = 10.0;
 pub const RESTART_WAIT_SECONDS: f64 = 120.0;
+pub const WINDOW_WAIT_SECONDS: f64 = 10.0;
+pub const NEW_WAIT_SECONDS: f64 = 60.0;
+pub const EXPORT_WAIT_SECONDS: f64 = 600.0;
+
+const EXPORT_WINDOW: &str = "Export Audio/Video";
+const SAVE_WINDOW: &str = "Save";
+const CANCEL_LABELS: [&str; 2] = ["cancel", "취소"];
+
+// `entire contents` must be stored first: iterating it inline silently finds nothing.
+const EXPORT_PRESS_SCRIPT: &str = r#"
+tell application "System Events" to tell process "Live"
+  set els to entire contents of window "Export Audio/Video"
+  repeat with e in els
+    try
+      if (value of attribute "AXIdentifier" of e) is "Base.FinalButtonsBox.ExportButton" then
+        perform action "AXPress" of e
+        return "pressed"
+      end if
+    end try
+  end repeat
+  return ""
+end tell
+"#;
 
 const DOCUMENTS_SCRIPT: &str = r#"
 tell application "System Events"
@@ -225,6 +255,322 @@ pub fn save_set() -> Result<Map<String, Value>, Stop> {
         "saved": true,
         "path": path,
         "dialogs": Value::Array(dialogs.into_iter().map(Value::Object).collect()),
+    })))
+}
+
+fn run_script(script: &str, action: &str) -> Result<String, Stop> {
+    macos::osascript(script, Duration::from_secs(15)).map_err(|err| map_osa_error(action, &err))
+}
+
+fn window_exists(name: &str) -> Result<bool, Stop> {
+    let script = format!(
+        "tell application \"System Events\" to tell process \"{PROCESS_NAME}\" to return \
+         exists window \"{}\"",
+        escape_applescript_string(name)
+    );
+    let out = run_script(&script, &format!("Could not read Live's {name} window"))?;
+    Ok(out.trim() == "true")
+}
+
+fn wait_for(
+    mut check: impl FnMut() -> Result<bool, Stop>,
+    timeout: f64,
+    interval: f64,
+) -> Result<bool, Stop> {
+    let mut waited = 0.0;
+    loop {
+        if check()? {
+            return Ok(true);
+        }
+        if waited >= timeout {
+            return Ok(false);
+        }
+        thread::sleep(Duration::from_secs_f64(interval));
+        waited += interval;
+    }
+}
+
+fn wait_window(name: &str) -> Result<(), Stop> {
+    if !wait_for(|| window_exists(name), WINDOW_WAIT_SECONDS, 0.5)? {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            format!("Live's {name} window did not open"),
+            "Check Live's window for a dialog, then retry.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// `PurePath.suffix`: the last `.part` of a name that neither starts nor ends with it.
+fn py_suffix(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(i) if i > 0 && i < name.len() - 1 => &name[i..],
+        _ => "",
+    }
+}
+
+/// The resolved target of a GUI save or export; it must be new, in an existing folder.
+pub fn new_destination(path: &str, suffix: Option<&str>) -> Result<PathBuf, Stop> {
+    let target = Path::new(path);
+    if !target.is_absolute() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Destination must be an absolute path: {path}"),
+            "Pass an absolute --path such as /Users/me/Music/demo.als.",
+        )
+        .into());
+    }
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(suffix) = suffix
+        && py_suffix(&name).to_lowercase() != suffix
+    {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Destination must end in {suffix}: {path}"),
+            &format!("Pass a {suffix} file."),
+        )
+        .into());
+    }
+    let parent = target.parent().unwrap_or(Path::new("/"));
+    if !parent.is_dir() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("The folder of {path} does not exist"),
+            "Create the folder first, or pass a path in an existing one.",
+        )
+        .into());
+    }
+    if target.exists() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Destination already exists: {path}"),
+            "Pass a new file name; Live's save panel would ask to replace it.",
+        )
+        .into());
+    }
+    let parent = fs::canonicalize(parent).map_err(|_| Stop::Fallback)?;
+    Ok(parent.join(name))
+}
+
+/// Go To (cmd+shift+G) takes the folder; its value is set through AX because keystroke drops
+/// characters. keystroke goes to the frontmost app, so Live is brought forward first.
+pub fn save_panel_script(folder: &str, name: &str) -> String {
+    format!(
+        r#"
+tell application "System Events" to tell process "{PROCESS_NAME}"
+  set frontmost to true
+  keystroke "g" using {{command down, shift down}}
+  delay 0.5
+  set f to value of attribute "AXFocusedUIElement"
+  if (value of attribute "AXIdentifier" of f) is not "PathTextField" then return "no_path_field"
+  set value of f to "{}"
+  key code 36
+  delay 0.8
+  set value of text field 1 of window "{SAVE_WINDOW}" to "{}"
+  click button "Save" of window "{SAVE_WINDOW}"
+  return "saved"
+end tell
+"#,
+        escape_applescript_string(folder),
+        escape_applescript_string(name)
+    )
+}
+
+fn fill_save_panel(target: &Path) -> Result<(), Stop> {
+    let folder = target.parent().unwrap_or(Path::new("/")).to_string_lossy();
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let script = save_panel_script(&folder, &name);
+    let outcome = run_script(&script, "Could not fill Live's Save panel")?;
+    if outcome.trim() != "saved" {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            "Live's Save panel did not open its Go To field",
+            "Close the Save window in Live, then retry.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// File > New Live Set. Live's "save changes?" dialog is cancelled and reported, never
+/// answered; done once the open Set is untitled and the Remote Script answers ping.
+pub fn new_set(mut ping: impl FnMut() -> bool) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    click_menu("File", "New Live Set")?;
+    thread::sleep(Duration::from_secs(1));
+    let ready = wait_for(
+        || {
+            let Some(dialog) = read_live_dialog() else {
+                return Ok(document_path()?.is_none() && ping());
+            };
+            if dialog_kind(&dialog) != Some("unsaved") {
+                return Ok(false);
+            }
+            let cancel = dialog
+                .buttons
+                .iter()
+                .find(|b| CANCEL_LABELS.contains(&b.to_lowercase().as_str()))
+                .cloned();
+            if let Some(label) = &cancel {
+                click_button(label)?;
+            }
+            let details = output::object(json!({
+                "dialog": {"text": dialog.message, "buttons": dialog.buttons},
+                "clicked": cancel,
+            }));
+            Err(AppError::with_code(
+                "CONFIRMATION_REQUIRED",
+                format!(
+                    "Live asks to save changes before a new Set: {}",
+                    pystr::repr_str(&dialog.message)
+                ),
+                Some(
+                    "Save the open Set first (ableton-cli live-set save, or song save --path for \
+                     an untitled Set) or discard its changes in Live, then retry."
+                        .to_string(),
+                ),
+                ExitCode::ExecutionFailed,
+                Some(details),
+            )
+            .into())
+        },
+        NEW_WAIT_SECONDS,
+        0.5,
+    )?;
+    if !ready {
+        return Err(AppError::with_code(
+            "TIMEOUT",
+            format!("Live did not open a new Set within {NEW_WAIT_SECONDS:.0}s"),
+            Some(
+                "Check Live's window for a dialog, then run 'ableton-cli wait-ready'.".to_string(),
+            ),
+            ExitCode::Timeout,
+            None,
+        )
+        .into());
+    }
+    Ok(output::object(json!({ "created": true, "via": "gui" })))
+}
+
+/// File > Save Live Set As... to a new .als; the open Set must then be that file.
+pub fn save_set_as(path: &str) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let target = new_destination(path, Some(".als"))?;
+    click_menu("File", "Save Live Set As...")?;
+    wait_window(SAVE_WINDOW)?;
+    fill_save_panel(&target)?;
+    let saved = wait_for(
+        || Ok(matches_target_path(document_path()?.as_deref(), &target)),
+        SAVE_WAIT_SECONDS,
+        0.5,
+    )?;
+    if !saved {
+        let doc = document_path()?.unwrap_or_else(|| "None".to_string());
+        return Err(fail(
+            "INTERNAL_ERROR",
+            format!(
+                "Live's open Set is {doc}, not {}, after Save Live Set As",
+                target.display()
+            ),
+            "Check Live's window for a dialog and where the Set was saved.",
+        )
+        .into());
+    }
+    Ok(output::object(
+        json!({ "saved": true, "path": path, "via": "gui" }),
+    ))
+}
+
+/// Files named like target (same stem, any extensions) that were not in before.
+pub fn created_files(target: &Path, before: &BTreeSet<String>) -> Vec<String> {
+    let parent = target.parent().unwrap_or(Path::new("/"));
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem_dot = format!("{}.", &name[..name.len() - py_suffix(&name).len()]);
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut files: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            let full = parent.join(&entry_name).to_string_lossy().into_owned();
+            ((entry_name == name || entry_name.starts_with(&stem_dot)) && !before.contains(&full))
+                .then_some(full)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// File > Export Audio/Video... with the dialog's current settings, saved as path.
+/// Reports every new file with path's stem (Encode MP3 adds a sibling .mp3).
+pub fn export_audio(
+    path: &str,
+    mut ping: impl FnMut() -> bool,
+) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let target = new_destination(path, None)?;
+    let before: BTreeSet<String> = created_files(&target, &BTreeSet::new())
+        .into_iter()
+        .collect();
+    click_menu("File", "Export Audio/Video...")?;
+    wait_window(EXPORT_WINDOW)?;
+    let pressed = run_script(EXPORT_PRESS_SCRIPT, "Could not press Live's Export button")?;
+    if pressed.trim() != "pressed" {
+        return Err(fail(
+            "INTERNAL_ERROR",
+            "Live's Export button was not found in the Export Audio/Video window",
+            "Close the Export Audio/Video window in Live, then retry.",
+        )
+        .into());
+    }
+    wait_window(SAVE_WINDOW)?;
+    fill_save_panel(&target)?;
+    let mut files: Vec<String> = Vec::new();
+    let mut sizes: Vec<(String, u64)> = Vec::new();
+    let rendered = wait_for(
+        || {
+            if window_exists(EXPORT_WINDOW)? || window_exists(SAVE_WINDOW)? {
+                return Ok(false);
+            }
+            files = created_files(&target, &before);
+            let now: Vec<(String, u64)> = files
+                .iter()
+                .map(|f| (f.clone(), fs::metadata(f).map_or(0, |m| m.len())))
+                .collect();
+            // A size unchanged over one poll, and a Remote Script that answers, mean Live is done.
+            let stable = !now.is_empty() && now == sizes;
+            sizes = now;
+            Ok(stable && ping())
+        },
+        EXPORT_WAIT_SECONDS,
+        1.0,
+    )?;
+    if !rendered {
+        return Err(AppError::with_code(
+            "TIMEOUT",
+            format!("Live did not finish exporting {path} within {EXPORT_WAIT_SECONDS:.0}s"),
+            Some("Check Live's window for the export progress or a dialog.".to_string()),
+            ExitCode::Timeout,
+            Some(output::object(json!({ "files": files }))),
+        )
+        .into());
+    }
+    Ok(output::object(json!({
+        "exported": true,
+        "path": path,
+        "files": files,
+        "via": "gui",
     })))
 }
 
@@ -563,6 +909,85 @@ mod tests {
             }
             Stop::Fallback => panic!("expected Stop::Error"),
         }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ableton-cli-live-set-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(&dir).unwrap()
+    }
+
+    fn invalid(result: Result<PathBuf, Stop>) -> String {
+        match result {
+            Err(Stop::Error(err)) => {
+                assert_eq!(err.code, "INVALID_ARGUMENT");
+                assert_eq!(err.exit_code, ExitCode::InvalidArgument);
+                err.message
+            }
+            _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
+
+    #[test]
+    fn new_destination_needs_a_new_absolute_path_in_an_existing_folder() {
+        let dir = temp_dir("dest");
+        fs::write(dir.join("taken.wav"), b"x").unwrap();
+        let taken = dir.join("taken.wav").to_string_lossy().into_owned();
+        assert_eq!(
+            invalid(new_destination(&taken, None)),
+            format!("Destination already exists: {taken}")
+        );
+        assert_eq!(
+            invalid(new_destination("demo.wav", None)),
+            "Destination must be an absolute path: demo.wav"
+        );
+        let missing = dir.join("missing/a.wav").to_string_lossy().into_owned();
+        assert_eq!(
+            invalid(new_destination(&missing, None)),
+            format!("The folder of {missing} does not exist")
+        );
+        let wav = dir.join("Idea.wav").to_string_lossy().into_owned();
+        assert_eq!(
+            invalid(new_destination(&wav, Some(".als"))),
+            format!("Destination must end in .als: {wav}")
+        );
+        let als = dir.join("Idea.ALS").to_string_lossy().into_owned();
+        assert_eq!(
+            new_destination(&als, Some(".als")).ok(),
+            Some(dir.join("Idea.ALS"))
+        );
+    }
+
+    #[test]
+    fn created_files_lists_new_files_with_the_target_stem() {
+        let dir = temp_dir("created");
+        fs::write(dir.join("demo.old"), b"x").unwrap();
+        let target = dir.join("demo.wav");
+        let before: BTreeSet<String> = created_files(&target, &BTreeSet::new())
+            .into_iter()
+            .collect();
+        for name in ["demo.wav", "demo.mp3", "demox.wav", "other.wav"] {
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        assert_eq!(
+            created_files(&target, &before),
+            vec![path("demo.mp3"), path("demo.wav")]
+        );
+        assert_eq!(py_suffix(".als"), "");
+        assert_eq!(py_suffix("a.b.als"), ".als");
+    }
+
+    #[test]
+    fn save_panel_script_escapes_the_folder_and_name() {
+        let script = save_panel_script("/Users/me/My \"Mix\"", "a\\b.wav");
+        assert!(script.contains("set value of f to \"/Users/me/My \\\"Mix\\\"\""));
+        assert!(script.contains("window \"Save\" to \"a\\\\b.wav\""));
+        assert!(script.contains("using {command down, shift down}"));
     }
 
     #[test]

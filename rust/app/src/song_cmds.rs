@@ -4,8 +4,10 @@ use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 
+use crate::client::AbletonClient;
 use crate::commands::Executed;
-use crate::errors::AppError;
+use crate::errors::{AppError, Stop};
+use crate::gui::{live_set, macos};
 use crate::pystr;
 use crate::remote::{call, executed, is_plain_text, parse_int_arg, parse_value_options, py_strip};
 use crate::runtime::{Runtime, execute_command};
@@ -155,6 +157,34 @@ impl Song {
             }
             _ => json!({}),
         }
+    }
+}
+
+/// Whether Live's own menus should replace a failed Remote Script call: only when Live's API
+/// lacks the method, outside headless mode, on macOS.
+fn gui_replaces(headless: bool, error: &AppError) -> bool {
+    let reason = error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("reason"))
+        .and_then(Value::as_str);
+    !headless && macos::is_macos() && reason == Some("not_supported_by_live_api")
+}
+
+fn with_gui_fallback(
+    headless: bool,
+    mut client: AbletonClient,
+    name: &str,
+    args: Value,
+    gui: impl FnOnce() -> Result<Map<String, Value>, Stop>,
+) -> Result<Map<String, Value>, Stop> {
+    match call(&mut client, name, args) {
+        Err(Stop::Error(error)) if gui_replaces(headless, &error) => {
+            // An open connection deadlocks Live while it loads or saves a Set.
+            drop(client);
+            gui()
+        }
+        other => other,
     }
 }
 
@@ -347,27 +377,51 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
         }
 
         let mut client = runtime.client()?;
-        let client = &mut client;
-        let result = match command {
-            Song::Info => call(client, "song_info", json!({}))?,
-            Song::New => call(client, "song_new", json!({}))?,
-            Song::Undo => call(client, "song_undo", json!({}))?,
-            Song::UndoStep(action) => call(client, "song_undo_step", json!({ "action": action }))?,
-            Song::Redo => call(client, "song_redo", json!({}))?,
-            Song::Capture => call(client, "capture_and_insert_scene", json!({}))?,
-            Song::ScaleGet => call(client, "song_scale_get", json!({}))?,
+        let ping = || runtime.client().is_ok_and(|mut fresh| fresh.ping().is_ok());
+        match command {
+            Song::New => {
+                return executed(with_gui_fallback(
+                    runtime.headless,
+                    client,
+                    "song_new",
+                    json!({}),
+                    || live_set::new_set(ping),
+                )?);
+            }
             Song::Save(path) => {
                 let path = non_empty(
                     "path",
                     path,
                     "Pass a non-empty --path for the destination .als file.",
                 )?;
-                call(client, "song_save", json!({ "path": path }))?
+                return executed(with_gui_fallback(
+                    runtime.headless,
+                    client,
+                    "song_save",
+                    json!({ "path": path }),
+                    || live_set::save_set_as(&path),
+                )?);
             }
             Song::ExportAudio(path) => {
                 let path = non_empty("path", path, "Pass a non-empty --path for exported audio.")?;
-                call(client, "song_export_audio", json!({ "path": path }))?
+                return executed(with_gui_fallback(
+                    runtime.headless,
+                    client,
+                    "song_export_audio",
+                    json!({ "path": path }),
+                    || live_set::export_audio(&path, ping),
+                )?);
             }
+            _ => {}
+        }
+        let client = &mut client;
+        let result = match command {
+            Song::Info => call(client, "song_info", json!({}))?,
+            Song::Undo => call(client, "song_undo", json!({}))?,
+            Song::UndoStep(action) => call(client, "song_undo_step", json!({ "action": action }))?,
+            Song::Redo => call(client, "song_redo", json!({}))?,
+            Song::Capture => call(client, "capture_and_insert_scene", json!({}))?,
+            Song::ScaleGet => call(client, "song_scale_get", json!({}))?,
             Song::ScaleSet { root, name, mode } => {
                 if root.is_none() && name.is_none() && mode.is_none() {
                     return Err(AppError::invalid_argument(
@@ -390,7 +444,9 @@ pub fn execute(command: &Song, runtime: &Runtime) -> Option<ExitCode> {
                     json!({ "root_note": root_note, "scale_name": scale_name, "scale_mode": mode }),
                 )?
             }
-            Song::Build { .. } => unreachable!("handled above"),
+            Song::Build { .. } | Song::New | Song::Save(_) | Song::ExportAudio(_) => {
+                unreachable!("handled above")
+            }
         };
         executed(result)
     })
@@ -402,6 +458,21 @@ mod tests {
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn gui_replaces_only_live_api_gaps_outside_headless() {
+        let remote = |reason: &str| {
+            AppError::remote_error(&crate::output::object(json!({
+                "code": "INVALID_ARGUMENT",
+                "message": "Song save API is not available in Live API",
+                "details": {"reason": reason},
+            })))
+        };
+        let missing = remote("not_supported_by_live_api");
+        assert_eq!(gui_replaces(false, &missing), macos::is_macos());
+        assert!(!gui_replaces(true, &missing));
+        assert!(!gui_replaces(false, &remote("other")));
     }
 
     #[test]

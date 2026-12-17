@@ -109,7 +109,7 @@ fn click_menu_accessibility(menu: &str, item: &str) -> Result<(), Stop> {
     Ok(())
 }
 
-fn click_menu(menu: &str, item: &str) -> Result<(), Stop> {
+pub(crate) fn click_menu(menu: &str, item: &str) -> Result<(), Stop> {
     match menu_enabled(menu, item) {
         Ok(true) => {}
         Ok(false) => {
