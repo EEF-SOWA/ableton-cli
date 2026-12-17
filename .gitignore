@@ -26,3 +26,4 @@ quality-harness-action-log.json
 
 # Another agent's local memory; keep it out of the repository.
 .workbuddy-ai/
+rust/app-cases/replay-report.md

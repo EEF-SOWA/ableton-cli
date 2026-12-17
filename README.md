@@ -151,7 +151,7 @@ ableton-cli --timeout-ms 15000 --output json browser load 1 <synth-uri-or-path-f
 Some operations have no Live API method. These commands use a different path:
 
 - On macOS, `song new`, `song save --path`, `song export audio`, `mixer cue-routing`,
-  `clip groove clear` and `live-menu` operate Live's own menus and dialogs. Pass global
+  and `clip groove clear` operate Live's own menus and dialogs. Pass global
   `--headless` to stop this. The command then fails with `not_supported_by_live_api`.
 - `scenes move` and `clip file replace` rebuild the scene or clip in the Remote Script, in
   one undo step.
@@ -265,7 +265,7 @@ cargo build --release --bins
 
 The binaries are `rust/app/target/release/ableton-cli` and
 `rust/app/target/release/ableton-cli-mcp`. In the Rust build, `plugins install`, `update`,
-`uninstall` and `sync` fail with `NOT_IMPLEMENTED`. Use the Python CLI for them. Port
+`uninstall`, and `sync` with recorded plugins, fail with `NOT_IMPLEMENTED`. Use the Python CLI for them. Port
 status is in [rust/HANDOFF.md](rust/HANDOFF.md).
 
 ## Documentation

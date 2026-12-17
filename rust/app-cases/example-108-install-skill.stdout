@@ -3,7 +3,7 @@ OK: install-skill
   "action": "update",
   "dry_run": false,
   "target_type": "cursor",
-  "source": "/Users/me/dev/ableton-cli/skills/ableton-cli/SKILL.md",
+  "source": "[..]/skills/ableton-cli/SKILL.md",
   "target": "/tmp/ableton-cli-isolated-home/.cursor/skills/ableton-cli/SKILL.md",
   "home": "/tmp/ableton-cli-isolated-home/.cursor",
   "plugin_skills": []

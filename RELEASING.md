@@ -50,6 +50,6 @@ On every push to `main`:
 ## Verifying a release
 
 ```bash
-uv tool install git+https://github.com/6uclz1/ableton-cli@vX.Y.Z
+uv tool install "git+<repo-url>@vX.Y.Z"
 ableton-cli --version
 ```

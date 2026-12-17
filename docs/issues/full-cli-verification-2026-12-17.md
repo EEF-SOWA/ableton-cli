@@ -53,7 +53,7 @@
 - `device learn --name VerifyLearn`은 2차에서 `~/Library/Application Support/ableton-cli/device_profiles.json`을 새로 만들었다(별칭 1개). 원래 없던 파일이므로 스크래치패드로 옮겨 원래 상태로 되돌렸다.
 - `record capture-midi` 시험을 위해 Live의 Options > Computer MIDI Keyboard를 두 번 눌렀다. 체크 표시는 AX로 읽히지 않았다. 잡힌 노트가 8개(두 번째 연주분 없음)이므로 두 번째 누름 뒤에 꺼졌고, 처음 상태(꺼짐)로 돌아간 것으로 본다.
 - 2차 녹음 파일은 `~/Music/Ableton/Live Recordings/2026-12-17 200233 Temp Project`에 남았다(지우지 않음).
-- 4차: GitHub private 저장소 `<owner>/ableton-cli-plugin-smoke`와 로컬 `ableton-cli-plugin-smoke`를 남겼다. Remote Script를 여러 번 다시 설치했다(백업은 `~/Music/Ableton/User Library/Remote Script Backups/`, `remote_config.json`은 그대로). Live를 `kill -9`로 다섯 번 끝내고 다시 열었다(복구 시험 1번, 수정본 적재 4번). 모두 스크래치 세트나 빈 세트가 열려 있을 때였다. PATH의 `ableton-cli`, `ableton-cli-mcp`를 새 Rust 빌드로 바꿨다(이전 바이너리는 스크래치패드에 사본).
+- 4차: 시험용 private 플러그인 저장소와 그 로컬 사본을 남겼다. Remote Script를 여러 번 다시 설치했다(백업은 `~/Music/Ableton/User Library/Remote Script Backups/`, `remote_config.json`은 그대로). Live를 `kill -9`로 다섯 번 끝내고 다시 열었다(복구 시험 1번, 수정본 적재 4번). 모두 스크래치 세트나 빈 세트가 열려 있을 때였다. PATH의 `ableton-cli`, `ableton-cli-mcp`를 새 Rust 빌드로 바꿨다(이전 바이너리는 스크래치패드에 사본).
 - 사용자 세트: `live-set save` 뒤 파일 크기가 3.9M에서 3.8M로 줄었다. `set lint`는 오류 0, 경고 0이고, 저장 전 백업과의 `set diff`는 비어 있다.
 
 ## 오프라인 명령 67개
@@ -118,7 +118,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | 14 `clip create`(4차 발견) | 오디오 트랙에 MIDI 클립을 만들면 exit 99였음. 먼저 INVALID_ARGUMENT로 막음 | exit 2 |
 
 함께 확인한 것:
-- `plugins sync`(비어 있지 않은 manifest): 사용자 허락을 받아 private 저장소 `<owner>/ableton-cli-plugin-smoke`를 만들었다. 스크래치 venv와 manifest에서 Python으로 시험했다. `install` 뒤 `smoke tempo`가 120.0을 반환했다. 패키지를 지운 뒤 `plugins list`는 `not_installed`를 보였다. `--require-confirmation`만 준 `sync`는 `CONFIRMATION_REQUIRED`(exit 20)였다. `--yes sync`는 다시 설치했고, 다음 `sync`는 `unchanged`였다. 새 커밋 뒤 `update`는 0.1.0 → 0.1.1이었다. `uninstall` 뒤 manifest는 비었다. Rust `sync`는 `NOT_IMPLEMENTED`(exit 20)다.
+- `plugins sync`(비어 있지 않은 manifest): 사용자 허락을 받아 시험용 private 플러그인 저장소를 만들었다. 스크래치 venv와 manifest에서 Python으로 시험했다. `install` 뒤 `smoke tempo`가 120.0을 반환했다. 패키지를 지운 뒤 `plugins list`는 `not_installed`를 보였다. `--require-confirmation`만 준 `sync`는 `CONFIRMATION_REQUIRED`(exit 20)였다. `--yes sync`는 다시 설치했고, 다음 `sync`는 `unchanged`였다. 새 커밋 뒤 `update`는 0.1.0 → 0.1.1이었다. `uninstall` 뒤 manifest는 비었다. Rust `sync`는 `NOT_IMPLEMENTED`(exit 20)다.
 - `live-dialog recover`(실제 복구): 사용자 허락을 받아 Live를 `kill -9`로 끝내고 다시 열었다. `live-dialog status`가 복구 대화상자를 읽었고, `recover`는 `recovered: true`였다. 저장하지 않은 "Drums to MIDI" 트랙들이 돌아왔다(강제 종료 직전의 마지막 변경 하나는 복구본에 없었다).
 - `plugin-window toggle`: 앞서 실패한 것은 다른 트랙의 장치가 선택돼 있었기 때문이다. 대상 장치를 선택하면 두 빌드 모두 열고 닫는다.
 
@@ -156,7 +156,7 @@ Live 12.4.6 API에는 아래 기능의 메서드가 없다(`lom describe`의 dir
 
 원래 세트: 다시 열고 `set diff`(백업과 비교)가 비어 있다. 파일 바이트는 백업과 다르다(플러그인 상태 블롭). 파일 수정 시각은 18:53이고, 이번 5차에서는 쓰지 않았다.
 
-환경 문제: 검증 중 다른 앱가 "Keychain Not Found" 시스템 알림을 반복해서 띄워 Live의 키 입력을 막았다. 사용자 허락을 받아 알림의 Cancel만 눌렀다.
+환경 문제: 검증 중 다른 앱이 "Keychain Not Found" 시스템 알림을 반복해서 띄워 Live의 키 입력을 막았다. 사용자 허락을 받아 알림의 Cancel만 눌렀다.
 
 ### 실행하지 않은 것
 - 없음. 4차 마지막에 사용자 허락을 받아 스크래치 세트에서 Live 재시작 명령 두 개를 실제로 돌렸다:
