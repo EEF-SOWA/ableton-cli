@@ -3885,6 +3885,28 @@ def test_live_backend_clip_file_replace_create_failure_closes_undo_step(tmp_path
     assert song.undo_steps_begun == song.undo_steps_ended == 2
 
 
+def test_live_backend_arrangement_clip_file_replace_reports_unkept_stretched_span(
+    tmp_path: Path,
+) -> None:
+    class _StretchedLoopClip(_ArrangementAudioClip):
+        # A looped clip dragged out over several loop lengths: the span is not the loop.
+        end_time = 20.0
+
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    track = surface.song().tracks[1]
+    old = _StretchedLoopClip("old", 4.0, "/old/old.wav")
+    old.loop_end = 4.0
+    track.arrangement_clips.append(old)
+
+    result = backend.arrangement_clip_file_replace(1, 0, _audio_file(tmp_path))
+
+    assert result["not_restored"] == ["end_time"]
+    assert "loop_end" in result["restored"]
+    new = track.arrangement_clips[0]
+    assert (new.loop_start, new.loop_end, new.end_time) == (0.0, 4.0, 8.0)
+
+
 def test_live_backend_arrangement_clip_file_replace_keeps_span(tmp_path: Path) -> None:
     surface = _SurfaceStub()
     song = surface.song()
@@ -3915,7 +3937,7 @@ def test_live_backend_arrangement_clip_file_replace_keeps_span(tmp_path: Path) -
         "index": 0,
         "audio_path": new_file,
         "replaced": True,
-        "restored": restored,
+        "restored": [*restored, "end_time"],
         "not_restored": [],
         "lost": [],
     }
@@ -3938,7 +3960,7 @@ def test_live_backend_arrangement_clip_file_replace_reports_ignored_writes(
 
     result = backend.arrangement_clip_file_replace(1, 0, new_file)
 
-    assert result["not_restored"] == ["loop_end"]
+    assert result["not_restored"] == ["loop_end", "end_time"]
     assert result["lost"] == ["warp_markers"]
     assert track.arrangement_clips[0].end_time == 8.0
 

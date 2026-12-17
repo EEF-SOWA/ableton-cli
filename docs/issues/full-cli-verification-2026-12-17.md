@@ -144,15 +144,17 @@ Live 12.4.6 API에는 아래 기능의 메서드가 없다(`lom describe`의 dir
 | `live-menu flatten` | Live 12에 Flatten 메뉴가 없어 Bounce Track in Place | 얼린 트랙이 `(Bounce)` 오디오 트랙이 되고 `is_frozen: false` |
 | `scenes move` | Remote Script: 씬 삽입, 트랙마다 `duplicate_clip_to`, 씬 속성 복사, 옛 씬 삭제(undo 한 단계) | 0→2, 2→0, 3→1, 1→3 그리드 되읽기. 왕복 뒤 저장 세트 `set diff` 비어 있음(한 번만 옮긴 세트는 씬 3개 차이로 잡힘) |
 | `clip file replace` | Remote Script: 삭제 뒤 `create_audio_clip`, 속성 복원 | `file_path`가 바뀌고 이름, 색 유지. `restored` 18개, `lost: [warp_markers]` |
-| `arrangement clip file replace` | 같은 방법, 같은 시작 위치 | `file_path` 바뀜, 시작 8, 길이 8 유지, 옆 클립 그대로 |
+| `arrangement clip file replace` | 같은 방법, 같은 시작 위치 | `file_path` 바뀜, 시작 위치와 이름 유지, 옆 클립 그대로. 길이는 새 파일을 따라간다: 저장한 `.als`의 `CurrentEnd`로 쟀더니 8~16이 8~24, 24~32가 24~40이 됐다. 이때 `not_restored: [end_time]`을 낸다 |
 | `song save --path` | File > Save Live Set As..., 저장 패널 Go To | 두 빌드 저장 성공. 프로젝트 폴더 밖이면 Live가 `<이름> Project/`를 만들어 그 경로를 돌려준다 |
 | `song export audio --path` | Export Audio/Video 대화상자 | WAV(24-bit 48 kHz, 12초)와 MP3 생성, `files`에 둘 다 |
-| `song new` | File > New Live Set | 저장 안 한 변경이 있으면 대화상자를 Cancel하고 `CONFIRMATION_REQUIRED`. 저장 뒤에는 Untitled 세트 |
+| `song new` | File > New Live Set | 저장 안 한 변경이 있으면 대화상자를 Cancel하고 `CONFIRMATION_REQUIRED`. 저장한 세트에서는 Untitled 세트. 두 빌드 모두 저장된 스크래치 세트에서 두 경우를 확인 |
 
 검증하면서 고친 것:
 - 저장 패널 Go To: 한글 입력 소스에서 `keystroke "g"`가 단축키로 가지 않아 `key code 5`로 바꿨다. `AXFocusedUIElement` 읽기가 Go To 시트에서 24초 걸려 15초 제한을 넘었다. 시트의 `text field 1`을 바로 읽는다(0.2초).
 - `song save`는 Live가 만든 `<이름> Project/<이름>.als`도 성공으로 받고 실제 경로를 돌려준다.
-- `arrangement clip file replace`: 복원 직후 같은 틱에 읽은 `end_time`이 옛 값이라 실제로 길이가 같아도 `not_restored: [end_time]`을 냈다. 이 판정을 뺐다.
+- `arrangement clip file replace`의 `end_time` 판정을 한때 오탐으로 보고 뺐다가, `.als`의 `CurrentEnd`로 길이가 실제로 바뀌는 것을 재고 되돌렸다. `end_time`은 CLI 읽기 명령으로 나오지 않는다(`lom get`, `props get` 모두 null). `length`는 루프 길이라 span이 아니다.
+
+원래 세트: 다시 열고 `set diff`(백업과 비교)가 비어 있다. 파일 바이트는 백업과 다르다(플러그인 상태 블롭). 파일 수정 시각은 18:53이고, 이번 5차에서는 쓰지 않았다.
 
 환경 문제: 검증 중 다른 앱가 "Keychain Not Found" 시스템 알림을 반복해서 띄워 Live의 키 입력을 막았다. 사용자 허락을 받아 알림의 Cancel만 눌렀다.
 
