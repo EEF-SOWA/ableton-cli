@@ -885,7 +885,8 @@ _DETAILED_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
             "required": ["routing", "available_routings"],
             "properties": {
                 "routing": {"type": "string"},
-                "available_routings": {"type": "array"},
+                # Null when read from Live's window: the list is not readable there.
+                "available_routings": {"type": ["array", "null"]},
             },
             "additional_properties": False,
         },
@@ -902,7 +903,8 @@ _DETAILED_CONTRACTS: dict[str, dict[str, dict[str, Any]]] = {
             "required": ["routing", "available_routings"],
             "properties": {
                 "routing": {"type": "string"},
-                "available_routings": {"type": "array"},
+                # Null when read from Live's window: the list is not readable there.
+                "available_routings": {"type": ["array", "null"]},
             },
             "additional_properties": False,
         },

@@ -44,8 +44,8 @@ pub const INTENT_ROUTES: &[IntentRoute] = &[
         guidance: concat!(
             "Live API has no freeze/flatten method. Use live_menu_freeze(track), ",
             "live_menu_unfreeze(track), and live_menu_flatten(track, confirm=True). ",
-            "Live 12.4.6 has no Edit > Flatten: live_menu_bounce(track, confirm=True) on the ",
-            "frozen track renders it to audio instead.",
+            "Live 12.4.6 has no Edit > Flatten, so live_menu_flatten bounces the frozen track ",
+            "(Bounce Track in Place) and returns via='Bounce Track in Place'.",
         ),
     },
     IntentRoute {
@@ -105,8 +105,9 @@ pub const INTENT_ROUTES: &[IntentRoute] = &[
             "live_dialog_status",
         ],
         guidance: concat!(
-            "Live API cannot save or open Sets (song_save fails with not_supported_by_live_api). ",
-            "Use live_set_save, live_set_open, and live_set_restart instead.",
+            "Live API cannot save or open Sets. On macOS without --headless, song_save saves ",
+            "to a new .als through File > Save Live Set As. Use live_set_save to save in ",
+            "place, and live_set_open and live_set_restart.",
         ),
     },
     IntentRoute {
@@ -234,7 +235,10 @@ pub const INTENT_ROUTES: &[IntentRoute] = &[
         ],
         tools: &["set_clip_replace_audio", "live_set_save", "live_set_open"],
         guidance: concat!(
-            "Live 12.4 has no Clip.replace_file API. Save with live_set_save, swap the ",
+            "Live 12.4 has no Clip.replace_file API. clip_file_replace and ",
+            "arrangement_clip_file_replace delete the clip, create one from the new file, and ",
+            "restore its properties. The result's lost field lists what is dropped, such as ",
+            "warp_markers and envelopes. To keep them, save with live_set_save, swap the ",
             "clip's audio file offline with set_clip_replace_audio (preserves warp markers, ",
             "gain, and envelopes; needs --groups set or --all-groups), then live_set_open.",
         ),

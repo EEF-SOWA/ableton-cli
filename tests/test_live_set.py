@@ -498,6 +498,10 @@ def test_save_set_as_saves_through_the_panel_and_checks_the_open_set(tmp_path: P
         live.doc = f"file://{saved_folder}/Idea Project/{name}\n"
 
     live.on_save = save_in_project
+    # Outside a project folder Live makes "<name> Project"; the real path is returned.
+    assert save_set_as(str(tmp_path / "Idea.als"), osascript=live, sleep=lambda _s: None)[
+        "path"
+    ] == str(tmp_path.resolve() / "Idea Project" / "Idea.als")
     with pytest.raises(AppError) as exc:
         save_set_as(str(tmp_path / "Idea2.als"), osascript=live, sleep=lambda _s: None)
     assert "Idea Project" in exc.value.message

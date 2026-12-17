@@ -12,7 +12,7 @@ This matrix defines the remix workflow boundary. `ableton-cli` keeps Ableton Liv
 | Warp markers | N/A | Added | N/A | Deferred | Session add/move/remove use Live warp marker write APIs. |
 | Transpose | Added | Added | Added | Added | Uses clip `pitch_coarse` when available. |
 | Gain | N/A | Added | N/A | Added | Converts dB to clip `gain` when available. |
-| File replace | N/A | Added | N/A | Added | Destructive; requires a Live file replacement API. |
+| File replace | N/A | Added | N/A | Added | Destructive. Emulated: delete the clip, create one from the new file, restore its properties. |
 | Consolidate/join | Unknown | Unknown | Unknown | Unknown | Not implemented; fail explicitly if requested later. |
 
 Unsupported Live API surfaces must return an error with details reason `not_supported_by_live_api`. The CLI must not silently degrade to manual behavior or add compatibility shims.

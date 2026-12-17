@@ -10,17 +10,17 @@
 ## 게이트
 | 게이트 | 결과 |
 | --- | --- |
-| `uv run python -m ableton_cli.dev_checks` (ruff check, ruff format --check, pytest) | 1~3차 2052 passed. 4차 수정 뒤 2073 passed, EXIT 0 |
-| `cargo test --release` (`rust/app`) | 1~3차 226 + 17 + 2 passed. 4차 수정 뒤 236 + 17 + 2 + 2 passed, `cargo fmt --check`와 `cargo clippy --all-targets -D warnings` 통과 |
+| `uv run python -m ableton_cli.dev_checks` (ruff check, ruff format --check, pytest) | 1~3차 2052 passed. 4차 수정 뒤 2073 passed, 5차 뒤 2098 passed, EXIT 0 |
+| `cargo test --release` (`rust/app`) | 1~3차 226 + 17 + 2 passed. 4차 수정 뒤 236 + 17 + 2 + 2 passed, 5차 뒤 246 + 17 + 2 + 2 passed, `cargo fmt --check`와 `cargo clippy --all-targets -D warnings` 통과 |
 | 364개 전 명령 `--dry-run` / `--plan` | 350/350 통과. 나머지 14개(install-*, config init/set, plugins install/update/uninstall/sync, live-set *, completion)는 아래에서 따로 검증 |
 | `doctor` | 11/11 PASS, 원격 명령 214/214 지원(4차 설치본으로 두 빌드 모두 다시 확인) |
 | `ableton-cli-mcp` stdio | initialize, tools/list(298개), tools/call `song_info`, `tracks_list` 정상(1차, 4차 새 바이너리로 다시 확인) |
-| `./rust/safe-env.sh rust-anything app replay . --build rust/app/target/release/ableton-cli` | 4차 수정 뒤 809/809 passed |
+| `./rust/safe-env.sh rust-anything app replay . --build rust/app/target/release/ableton-cli` | 4차 수정 뒤, 5차 뒤 모두 809/809 passed |
 
 ## Live 명령
 상태별 개수는 아래 "전체 집계"에 있다. `live-set restart`는 사용자 규칙상 실제 재시작을 하지 않았다. `--yes` 없이 exit 2로 막히는 것과 dry-run, plan만 확인했다.
 
-expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `song save`, `song export audio`, `clip file replace`, `arrangement clip file replace`, `clip groove clear`, `live-menu flatten`(이 Live 버전에 Edit > Flatten 없음).
+1~4차의 expected-unsupported 10개(`mixer cue-routing get/set`, `scenes move`, `song new`, `song save`, `song export audio`, `clip file replace`, `arrangement clip file replace`, `clip groove clear`, `live-menu flatten`)는 5차에서 우회 경로를 만들고 Live로 되읽어 확인했다. 아래 "5차" 참조.
 
 전역 옵션은 README대로 동작했다.
 - `--read-only`: 쓰기 명령을 exit 20으로 막는다.
@@ -134,6 +134,28 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 - 계약 변경: `track|return-track|master meter get`의 `left`, `right`가 null을 허용한다(`tests/snapshots/public_contract_snapshot.json`).
 - `tests/test_mcp_server.py::test_run_interrupts_a_timed_out_child_so_its_cleanup_runs`가 cargo 빌드와 동시에 돈 전체 실행에서 한 번 실패했다. 혼자 3번 돌리면 통과하고, 마지막 전체 실행(2072 passed)에서도 통과했다. 부하에 따른 시간 문제로 보이며 원인은 확인하지 않았다.
 
+### 5차: Live API가 막던 명령 10개
+Live 12.4.6 API에는 아래 기능의 메서드가 없다(`lom describe`의 dir 목록으로 확인). Remote Script는 같은 결과를 다른 API로 만들고, CLI는 Remote Script가 `not_supported_by_live_api`를 낼 때만 macOS에서 Live 창을 조작한다. `--headless`면 두 빌드 모두 원래 `not_supported_by_live_api`를 그대로 낸다(7개 GUI 명령을 두 빌드로 확인).
+
+| 명령 | 방법 | Live 확인(두 빌드) |
+| --- | --- | --- |
+| `mixer cue-routing get/set` | Cue Out 선택기(AX). `available_routings`는 null | `1/2` → `2` → `1/2`. 없는 이름 `9/10`은 실패하고 값이 그대로 |
+| `clip groove clear` | 클립 Groove 선택기를 None으로 | 그루브 지정 뒤 clear, `has_groove: false`, 선택기 None |
+| `live-menu flatten` | Live 12에 Flatten 메뉴가 없어 Bounce Track in Place | 얼린 트랙이 `(Bounce)` 오디오 트랙이 되고 `is_frozen: false` |
+| `scenes move` | Remote Script: 씬 삽입, 트랙마다 `duplicate_clip_to`, 씬 속성 복사, 옛 씬 삭제(undo 한 단계) | 0→2, 2→0, 3→1, 1→3 그리드 되읽기. 왕복 뒤 저장 세트 `set diff` 비어 있음(한 번만 옮긴 세트는 씬 3개 차이로 잡힘) |
+| `clip file replace` | Remote Script: 삭제 뒤 `create_audio_clip`, 속성 복원 | `file_path`가 바뀌고 이름, 색 유지. `restored` 18개, `lost: [warp_markers]` |
+| `arrangement clip file replace` | 같은 방법, 같은 시작 위치 | `file_path` 바뀜, 시작 8, 길이 8 유지, 옆 클립 그대로 |
+| `song save --path` | File > Save Live Set As..., 저장 패널 Go To | 두 빌드 저장 성공. 프로젝트 폴더 밖이면 Live가 `<이름> Project/`를 만들어 그 경로를 돌려준다 |
+| `song export audio --path` | Export Audio/Video 대화상자 | WAV(24-bit 48 kHz, 12초)와 MP3 생성, `files`에 둘 다 |
+| `song new` | File > New Live Set | 저장 안 한 변경이 있으면 대화상자를 Cancel하고 `CONFIRMATION_REQUIRED`. 저장 뒤에는 Untitled 세트 |
+
+검증하면서 고친 것:
+- 저장 패널 Go To: 한글 입력 소스에서 `keystroke "g"`가 단축키로 가지 않아 `key code 5`로 바꿨다. `AXFocusedUIElement` 읽기가 Go To 시트에서 24초 걸려 15초 제한을 넘었다. 시트의 `text field 1`을 바로 읽는다(0.2초).
+- `song save`는 Live가 만든 `<이름> Project/<이름>.als`도 성공으로 받고 실제 경로를 돌려준다.
+- `arrangement clip file replace`: 복원 직후 같은 틱에 읽은 `end_time`이 옛 값이라 실제로 길이가 같아도 `not_restored: [end_time]`을 냈다. 이 판정을 뺐다.
+
+환경 문제: 검증 중 다른 앱가 "Keychain Not Found" 시스템 알림을 반복해서 띄워 Live의 키 입력을 막았다. 사용자 허락을 받아 알림의 Cancel만 눌렀다.
+
 ### 실행하지 않은 것
 - 없음. 4차 마지막에 사용자 허락을 받아 스크래치 세트에서 Live 재시작 명령 두 개를 실제로 돌렸다:
   - `--yes live-set restart --unsaved discard`: exit 0. Live가 정상 종료(`force_killed: false`)하고 새 pid로 떴다. 같은 세트가 다시 열렸고(트랙 4개 같음), 대화상자 없음, doctor 11/11.
@@ -147,9 +169,9 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | --- | --- |
 | pass: 읽기 명령, ok 응답 확인 | 106 |
 | pass: 쓰기 뒤 같은 그룹의 읽기 명령으로 되읽음(1차) | 96 |
-| pass: 2·3·4차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 88 |
+| pass: 2~5차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 98 |
 | pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 57 |
-| expected-unsupported (`not_supported_by_live_api`, exit 2) | 10 |
+| expected-unsupported (`not_supported_by_live_api`, exit 2) | 0 |
 | expected-not-implemented (exit 20) | 7 |
 
 - 3차까지의 partial 8개(결함 1~6, 8, 9)와 fail 4개(결함 7, 10)는 4차에서 고치고 다시 확인해서 pass로 옮겼다. `live-dialog recover`는 4차에서 실제 복구를 확인했다. `plugins install/update/uninstall`은 Python으로 실제 저장소를 설치했고, Rust는 ADR-003대로 검사와 plan을 한 뒤 `NOT_IMPLEMENTED`로 끝난다.
@@ -228,14 +250,14 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `batch run` | pass-live-readback |
 | `batch stream` | pass-write-readback |
 | `song info` | pass-read |
-| `song new` | expected-unsupported |
+| `song new` | pass-live-readback |
 | `song undo` | pass-live-readback |
 | `song undo-step` | pass-live-readback |
 | `song redo` | pass-live-readback |
-| `song save` | expected-unsupported |
+| `song save` | pass-live-readback |
 | `song capture` | pass-live-readback |
 | `song build` | pass-live-readback |
-| `song export audio` | expected-unsupported |
+| `song export audio` | pass-live-readback |
 | `song scale get` | pass-read |
 | `song scale set` | pass-write-readback |
 | `arrangement from-session` | pass-live-readback |
@@ -259,7 +281,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `arrangement clip warp set` | pass-write-readback |
 | `arrangement clip gain set` | pass-write-readback |
 | `arrangement clip transpose set` | pass-write-readback |
-| `arrangement clip file replace` | expected-unsupported |
+| `arrangement clip file replace` | pass-live-readback |
 | `session info` | pass-read |
 | `session snapshot` | pass-read |
 | `session diff` | pass-read |
@@ -274,7 +296,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `scenes create` | pass-write-readback |
 | `scenes fire` | pass-write-readback |
 | `scenes delete` | pass-write-readback |
-| `scenes move` | expected-unsupported |
+| `scenes move` | pass-live-readback |
 | `scenes name set` | pass-write-readback |
 | `master info` | pass-read |
 | `master volume get` | pass-read |
@@ -300,8 +322,8 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `mixer crossfader set` | pass-write-readback |
 | `mixer cue-volume get` | pass-read |
 | `mixer cue-volume set` | pass-write-readback |
-| `mixer cue-routing get` | expected-unsupported |
-| `mixer cue-routing set` | expected-unsupported |
+| `mixer cue-routing get` | pass-live-readback |
+| `mixer cue-routing set` | pass-live-readback |
 | `return-tracks list` | pass-read |
 | `return-tracks create` | pass-write-readback |
 | `return-tracks rename` | pass-live-readback |
@@ -399,11 +421,11 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `clip warp-marker remove` | pass-live-readback |
 | `clip gain set` | pass-write-readback |
 | `clip transpose set` | pass-write-readback |
-| `clip file replace` | expected-unsupported |
+| `clip file replace` | pass-live-readback |
 | `clip file path get` | pass-read |
 | `clip groove get` | pass-read |
 | `clip groove set` | pass-write-readback |
-| `clip groove clear` | expected-unsupported |
+| `clip groove clear` | pass-live-readback |
 | `clip groove amount set` | pass-live-readback |
 | `browser tree` | pass-read |
 | `browser items-at-path` | pass-read |
@@ -490,7 +512,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `live-menu ungroup` | pass-live-readback |
 | `live-menu freeze` | pass-live-readback |
 | `live-menu unfreeze` | pass-live-readback |
-| `live-menu flatten` | expected-unsupported |
+| `live-menu flatten` | pass-live-readback |
 | `live-menu bounce` | pass-live-readback |
 | `live-menu to-midi` | pass-live-readback |
 | `live-menu list` | pass-read |

@@ -16909,7 +16909,10 @@
         "additional_properties": false,
         "properties": {
           "available_routings": {
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "routing": {
             "type": "string"
@@ -16978,7 +16981,10 @@
         "additional_properties": false,
         "properties": {
           "available_routings": {
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "routing": {
             "type": "string"

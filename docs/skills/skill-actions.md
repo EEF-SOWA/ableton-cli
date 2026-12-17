@@ -77,7 +77,7 @@ Stable action names and CLI mappings for automation wrappers.
 | `create_scene` | `ableton-cli --output json scenes create [--index <index>]` | Create a scene at an index or append. |
 | `set_scene_name` | `ableton-cli --output json scenes name set <scene> <name>` | Rename a scene. |
 | `fire_scene` | `ableton-cli --output json scenes fire <scene>` | Launch all clip slots on a scene row. |
-| `scenes_move` | `ableton-cli --output json scenes move <from> <to>` | Move a scene from one index to another when supported by Live API. |
+| `scenes_move` | `ableton-cli --output json scenes move <from> <to>` | Move a scene from one index to another. |
 | `stop_all_clips` | `ableton-cli --output json session stop-all-clips` | Stop all currently playing clips in Session View. |
 | `get_browser_tree` | `ableton-cli --output json browser tree [category_type]` | Read browser tree by category filter. |
 | `get_browser_items_at_path` | `ableton-cli --output json browser items-at-path <path>` | List browser items at a specific path. |

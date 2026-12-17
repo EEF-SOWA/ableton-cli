@@ -564,7 +564,40 @@ If a command is exposed by CLI/Remote but Live API cannot perform it, the comman
 - `error.code=INVALID_ARGUMENT`
 - `error.details.reason=not_supported_by_live_api`
 
-This currently applies to API-limited operations such as `song new/undo/redo/save/export`, `arrangement record start|stop`, `scenes move`, and `tracks delete` when the running Live API lacks the required primitive.
+This currently applies to API-limited operations such as `song undo/redo`, `arrangement record start|stop`, and `tracks delete` when the running Live API lacks the required primitive.
+
+When the Remote Script reports this reason, some commands fall back to Live's own window. The
+fallback runs only on macOS without `--headless`. With `--headless`, or on another OS, the
+command keeps the `not_supported_by_live_api` error.
+
+- `song new` clicks File > New Live Set. If Live asks to save changes, the CLI cancels that
+  dialog and fails with `CONFIRMATION_REQUIRED`.
+- `song save --path` uses File > Save Live Set As. The path must be absolute, end in `.als`,
+  be in an existing folder, and not exist yet. The open Set becomes that file. Outside a
+  Live project folder, Live saves it in a new `<name> Project` folder, and `result.path`
+  gives the real path. Use `live-set save` to save the open Set in place.
+- `song export audio --path` uses File > Export Audio/Video with the dialog's current
+  settings. The path rules are the same, without the `.als` suffix. `result.files` lists
+  every new file with the path's name stem.
+- The three `song` results carry `"via": "gui"`.
+- `mixer cue-routing get|set` read and set Live's Cue Out chooser. `available_routings` is
+  `null` on this path. An unknown routing name fails with `INVALID_ARGUMENT`, lists the
+  names seen, and leaves the routing as it was.
+- `clip groove clear` sets the clip's Groove chooser to None.
+
+Live 12 has no Edit > Flatten. There, `live-menu flatten N --yes` uses Edit > Bounce Track in
+Place on the frozen track and returns `"via": "Bounce Track in Place"`.
+
+`scenes move FROM TO` has no Live API method. The Remote Script inserts a scene, duplicates
+each clip into it, copies the scene properties, and deletes the old scene, all in one undo
+step. If it stops partway, the error says that one undo in Live reverts it.
+
+`clip file replace` and `arrangement clip file replace` have no `Clip.replace_file` in Live 12.
+The Remote Script deletes the clip, creates an audio clip from the new file, and restores the
+clip's properties in one undo step. The result lists `restored`, `not_restored`, and `lost`.
+`lost` names what does not carry over, such as `warp_markers` and `envelopes`. In an
+arrangement replace, a longer file can overwrite the clips next to it. `lost` then also lists
+`neighbour_clips`.
 
 `clip cut-to-drum-rack` builds each pad from Live 12.3+ primitives (`Track.insert_device`,
 `RackDevice.insert_chain`, `Chain.insert_device("Simpler")`, `SimplerDevice.replace_sample`) and
@@ -642,9 +675,8 @@ the Remote Script and file access on its own.
     `clip envelope set|shape`. Live 12 refuses clip envelopes on arrangement clips
     ("Not a session clip"), and `arrangement from-session` copies notes into new
     clips without their envelopes. Track-wide arrangement automation needs the Set
-    saved by hand in Live and then `set automation write`: `song save` and
-    `song export audio` fail with `not_supported_by_live_api`, because Live exposes
-    no save or export to scripts.
+    saved first (`live-set save`, or `song save --path` on macOS) and then
+    `set automation write`.
   - Selector: exactly one of `--track-index`, `--track-name`, `--return-track-index`,
     `--main`.
   - Target: `mixer.volume`, `mixer.pan`, `mixer.tempo` (`--main` only),

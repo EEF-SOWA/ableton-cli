@@ -62,9 +62,14 @@ end tell
 _SAVE_PANEL_SCRIPT = """
 tell application "System Events" to tell process "{process}"
   set frontmost to true
-  keystroke "g" using {{command down, shift down}}
-  delay 0.5
-  set f to value of attribute "AXFocusedUIElement"
+  key code 5 using {{command down, shift down}} -- G key: keystroke fails under a Korean input
+  -- Reading AXFocusedUIElement here takes ~24s; the Go To sheet's field answers at once.
+  repeat 20 times
+    if exists sheet 1 of window "{window}" then exit repeat
+    delay 0.1
+  end repeat
+  if not (exists sheet 1 of window "{window}") then return "no_path_field"
+  set f to text field 1 of sheet 1 of window "{window}"
   if (value of attribute "AXIdentifier" of f) is not "PathTextField" then return "no_path_field"
   set value of f to "{folder}"
   key code 36
@@ -375,17 +380,21 @@ def save_set_as(
     click_menu("File", "Save Live Set As...", osascript, desktop)
     _wait_window(_SAVE_WINDOW, osascript, sleep)
     _fill_save_panel(target, osascript)
-    if not _wait_for(
-        lambda: _matches_target_path(_document(osascript), target),
-        timeout=SAVE_WAIT_SECONDS,
-        sleep=sleep,
-        interval=0.5,
-    ):
+    # Outside a Live project folder, Live saves into a new "<name> Project" folder.
+    in_project = target.parent / f"{target.stem} Project" / target.name
+    saved: list[Path] = []
+
+    def _saved() -> bool:
+        doc = _document(osascript)
+        saved[:] = [t for t in (target, in_project) if _matches_target_path(doc, t)]
+        return bool(saved)
+
+    if not _wait_for(_saved, timeout=SAVE_WAIT_SECONDS, sleep=sleep, interval=0.5):
         raise _fail(
             f"Live's open Set is {_document(osascript)}, not {target}, after Save Live Set As",
             "Check Live's window for a dialog and where the Set was saved.",
         )
-    return {"saved": True, "path": path, "via": "gui"}
+    return {"saved": True, "path": str(saved[0]), "via": "gui"}
 
 
 def created_files(target: Path, before: set[str]) -> list[str]:

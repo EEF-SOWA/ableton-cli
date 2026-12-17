@@ -431,7 +431,7 @@ STABLE_ACTION_MAPPINGS: tuple[StableActionMapping, ...] = (
     StableActionMapping(
         action="scenes_move",
         command="ableton-cli --output json scenes move <from> <to>",
-        capability="Move a scene from one index to another when supported by Live API.",
+        capability="Move a scene from one index to another.",
     ),
     StableActionMapping(
         action="stop_all_clips",

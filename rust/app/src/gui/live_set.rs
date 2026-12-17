@@ -369,9 +369,14 @@ pub fn save_panel_script(folder: &str, name: &str) -> String {
         r#"
 tell application "System Events" to tell process "{PROCESS_NAME}"
   set frontmost to true
-  keystroke "g" using {{command down, shift down}}
-  delay 0.5
-  set f to value of attribute "AXFocusedUIElement"
+  key code 5 using {{command down, shift down}} -- G key: keystroke fails under a Korean input
+  -- Reading AXFocusedUIElement here takes ~24s; the Go To sheet's field answers at once.
+  repeat 20 times
+    if exists sheet 1 of window "{SAVE_WINDOW}" then exit repeat
+    delay 0.1
+  end repeat
+  if not (exists sheet 1 of window "{SAVE_WINDOW}") then return "no_path_field"
+  set f to text field 1 of sheet 1 of window "{SAVE_WINDOW}"
   if (value of attribute "AXIdentifier" of f) is not "PathTextField" then return "no_path_field"
   set value of f to "{}"
   key code 36
@@ -472,8 +477,26 @@ pub fn save_set_as(path: &str) -> Result<Map<String, Value>, Stop> {
     click_menu("File", "Save Live Set As...")?;
     wait_window(SAVE_WINDOW)?;
     fill_save_panel(&target)?;
+    // Outside a Live project folder, Live saves into a new "<name> Project" folder.
+    let stem = target
+        .file_stem()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    let in_project = target
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .join(format!("{stem} Project"))
+        .join(target.file_name().unwrap_or_default());
+    let mut saved_path = None;
     let saved = wait_for(
-        || Ok(matches_target_path(document_path()?.as_deref(), &target)),
+        || {
+            let doc = document_path()?;
+            saved_path = [&target, &in_project]
+                .into_iter()
+                .find(|t| matches_target_path(doc.as_deref(), t))
+                .cloned();
+            Ok(saved_path.is_some())
+        },
         SAVE_WAIT_SECONDS,
         0.5,
     )?;
@@ -490,7 +513,7 @@ pub fn save_set_as(path: &str) -> Result<Map<String, Value>, Stop> {
         .into());
     }
     Ok(output::object(
-        json!({ "saved": true, "path": path, "via": "gui" }),
+        json!({ "saved": true, "path": saved_path.unwrap_or(target).to_string_lossy(), "via": "gui" }),
     ))
 }
 

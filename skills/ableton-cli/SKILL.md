@@ -53,7 +53,7 @@ ableton-cli live-menu group 0 2     # macOS: Edit > Group Tracks. Brings Live fo
 ableton-cli live-menu ungroup 3     # macOS: Edit > Ungroup Tracks. Moves the pointer.
 ableton-cli live-menu freeze 1      # macOS: Edit > Freeze Track. Waits until frozen.
 ableton-cli live-menu unfreeze 1    # macOS: Edit > Unfreeze Track. Waits until unfrozen.
-ableton-cli live-menu flatten 1 --yes  # macOS: Edit > Flatten on a frozen track. Needs --yes. Live 12.4.6 has no Flatten: bounce the frozen track.
+ableton-cli live-menu flatten 1 --yes  # macOS: Edit > Flatten on a frozen track. Needs --yes. Live 12 has no Flatten: it bounces the frozen track and returns "via": "Bounce Track in Place".
 ableton-cli live-menu bounce 1 --yes   # macOS: Edit > Bounce Track in Place. Needs --yes.
 ableton-cli live-menu to-midi slice 1 0   # macOS: Create > Slice to New MIDI Track. Kinds: slice, melody, harmony, drums.
 ableton-cli live-menu list [Edit]   # macOS: every Live menu item with its enabled state (read-only). Names change with state (Freeze/Unfreeze).
@@ -155,8 +155,16 @@ ableton-cli song save --path /tmp/demo.als
 ableton-cli song export audio --path /tmp/demo.wav
 ```
 
-`song save` and `song export audio` fail with `not_supported_by_live_api` on current Live
-versions (Live exposes no save/export to scripts); save and export from Live itself.
+Live's API has no new, save or export. On macOS without `--headless`, `song new`,
+`song save --path` and `song export audio --path` use Live's File menu instead and return
+`"via": "gui"`. With `--headless`, or on another OS, they fail with `not_supported_by_live_api`.
+`song new` cancels Live's "save changes?" dialog and fails with `CONFIRMATION_REQUIRED`.
+`song save --path` is Save As: the path must be absolute, end in `.als`, be in an existing
+folder and not exist yet. The open Set becomes that file. Outside a Live project folder, Live
+saves it in a new `<name> Project` folder, and `result.path` gives the real path.
+`live-set save` saves in place.
+`song export audio --path` uses the Export dialog's current settings, with the same path
+rules minus the suffix. `result.files` lists every new file with the path's name stem.
 
 ```bash
 ableton-cli song scale get
@@ -353,9 +361,8 @@ Automation in a composition workflow:
   (`create_automation_envelope` raises "Not a session clip"), and
   `arrangement from-session` copies notes into new clips, so session envelopes do not
   carry over to the arrangement.
-- Arrangement automation: save the Set in Live by hand, then `set automation write`.
-  `song save` and `song export audio` always fail with `not_supported_by_live_api`,
-  because Live exposes no save or export to scripts.
+- Arrangement automation: save the Set first (`live-set save`, or `song save --path` on
+  macOS), then `set automation write`.
 
 `set automation write` writes a new set (`--out` must not exist and its
 directory must exist; save the open set in Live first, then open the output in Live).
@@ -458,6 +465,11 @@ ableton-cli mixer cue-routing get
 ableton-cli mixer cue-routing set Ext.\ Out
 ```
 
+On macOS without `--headless`, `mixer cue-routing get|set` read and set Live's Cue Out
+chooser, and `available_routings` is null. An unknown name fails, lists the names seen, and
+leaves the routing as it was. With `--headless`, or on another OS, they fail with
+`not_supported_by_live_api`.
+
 ### Clip
 
 ```bash
@@ -529,6 +541,13 @@ ableton-cli clip file path get 0 0
 ableton-cli clip delete 0 0
 ```
 
+`clip file replace` and `arrangement clip file replace` delete the clip, create an audio clip
+from the new file, and restore the clip's properties in one undo step. The result lists
+`restored`, `not_restored` and `lost` (for example `warp_markers`, `envelopes`, and for an
+arrangement clip `neighbour_clips`). On macOS without `--headless`, `clip groove clear` sets
+the clip's Groove chooser to None. With `--headless`, or on another OS, it fails with
+`not_supported_by_live_api`.
+
 ### Scenes
 
 ```bash
@@ -540,6 +559,9 @@ ableton-cli scenes fire 1
 ableton-cli scenes move 1 2
 ableton-cli scenes delete 1
 ```
+
+`scenes move` inserts a scene, duplicates each clip into it, copies the scene properties and
+deletes the old scene, all in one undo step. If it stops partway, one undo in Live reverts it.
 
 ### Browser
 

@@ -933,7 +933,6 @@ class LiveBackendScenesArrangementMixin:
         tracks_clips = self._ctx.services.tracks_clips
         snapshot, lost = tracks_clips._audio_clip_snapshot(clip)
         start_time = float(clip.start_time)
-        end_time = float(clip.end_time)
         neighbours = self._arrangement_spans(track, exclude_index=index)
 
         def recreate() -> int:
@@ -945,11 +944,8 @@ class LiveBackendScenesArrangementMixin:
             new_index = create_replacement_audio_clip(recreate, audio_path)
             new_clip = self._arrangement_clips(track)[new_index]
             restored, not_restored = tracks_clips._restore_audio_clip_props(new_clip, snapshot)
-        # The span follows the restored loop; a looped clip stretched over several
-        # loop lengths has no settable span, so it is reported, not forced.
-        new_end_time = self._ctx._safe_float(getattr(new_clip, "end_time", None))
-        kept = new_end_time is not None and math.isclose(new_end_time, end_time, abs_tol=1e-6)
-        (restored if kept else not_restored).append("end_time")
+        # end_time is not checked: Live updates it a tick after the loop restore, so a
+        # same-tick read reports a span Live does keep (seen in Live 12.4.6).
         # A longer new file can overwrite neighbouring clips before its end is restored.
         if self._arrangement_spans(track, exclude_index=new_index) != neighbours:
             lost.append("neighbour_clips")
