@@ -5,6 +5,7 @@
 - 환경: macOS, Ableton Live 12.4.6 Suite, Remote Script 0.6.0, 프로토콜 3, 포트 8766.
 - 명령 수: 364개. `command_specs.COMMAND_DESCRIPTORS`의 이름 집합과 Typer 트리의 이름 집합이 같다(집합 비교로 확인).
 - 쓰기·파괴 명령은 빈 스크래치 세트(`/private/tmp/livee2e/E2E Project/Base.als` 사본)에서 돌렸다. 사용자 세트는 먼저 저장하고, 끝난 뒤 `live-set open --unsaved discard --yes`로 다시 열었다.
+- 2차 확인: 1차에서 ok 응답만 본 쓰기 명령 75개를 새 스크래치 세트에서 모두 다시 돌렸다. 명령마다 효과를 `clip notes get`, `lom get`, `lom query envelope value_at_time` 같은 읽기 명령으로 되읽고 값을 단언했다. 녹음 명령은 WAV 파일의 peak를 쟀다.
 
 ## 게이트
 | 게이트 | 결과 |
@@ -32,8 +33,10 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 3. `clip-edit duplicate-loop`: 오디오 클립에서 `INTERNAL_ERROR`(exit 99) "only available for Midi clips". 사전 검증이 없다. MIDI 클립은 정상.
 4. `clip-edit crop`: 세션 오디오 클립에서 `INTERNAL_ERROR`(exit 99), Boost 시그니처 불일치 메시지가 그대로 노출된다. MIDI 클립은 정상.
 5. `record set --count-in N`: `INTERNAL_ERROR`(exit 99) "property of 'Song' object has no setter". `--overdub`, `--session-record`, `--punch-in`은 정상. count-in은 Live API에서 읽기 전용이므로 `not_supported_by_live_api`로 막아야 한다.
-6. 미확정: `plugin-window open`은 AUDynamicsProcessor(AUv2)에서 `already_open: true`를 반환했다. 그때 셸에서 본 System Events 창 목록과 `screenshot --window AUDynamics`에는 플러그인 창이 없었다. 이어서 `plugin-window toggle --device AUDynamicsProcessor`는 `INTERNAL_ERROR`(exit 20) "did not change state"로 실패했다. `rust/HANDOFF.md`는 2026-12-09에 같은 플러그인으로 두 명령을 검증했다고 적는다. Live가 앞 창이 아닐 때 플러그인 창을 숨겼을 수 있으므로, Live를 앞에 둔 상태에서 `agent-desktop list-windows`로 다시 확인해야 한다.
-7. `live-menu to-midi drums|melody`: 오디오 클립(세션)에서 "Convert ... is not available for this selection"(exit 20). `view select --track --scene --clip` 후 `live-menu run Create "Convert Drums to New MIDI Track"`도 같았다. 메뉴가 회색이라 클립 선택이 Live 메뉴가 보는 선택이 되지 않는 것으로 보인다(원인 미확정).
+6. `plugin-window open`: 창이 닫혀 있을 때는 창을 연다(System Events 창 목록에 `AUDynamicsProcessor/11-Audio`가 생김). `plugin-window toggle`은 두 번 모두 창을 닫고 열었다. 결함: `toggle`로 창을 숨긴 직후 `open`은 `already_open: true`, `pressed: false`를 반환하고 창을 열지 않는다. 창 목록에는 세트 창만 있다. `open`은 AX 체크박스 `PluginEdit` 값만 믿는데, 이 값이 숨긴 창을 연 상태로 보고하는 것으로 보인다. 1차의 "toggle did not change state"도 같은 상태에서 나온 것으로 보인다.
+7. `live-menu to-midi drums|melody`: 오디오 클립(세션)에서 "Convert ... is not available for this selection"(exit 20). 2차에서 새 오디오 트랙에 샘플을 넣고 Live를 앞에 둔 상태로 다시 돌렸다. `lom query clip is_convertible_to_midi`는 `true`인데 같은 오류가 났다. `view select --track --scene --clip` 후 `live-menu run Create "Convert Drums to New MIDI Track"`도 같았다. 트랙 헤더 클릭과 `view_select`로는 Live 메뉴가 보는 클립 선택이 되지 않는 것으로 보인다.
+9. `clip envelope set`(기본 `--mode replace`): 점 사이를 계단으로 채운다(`insert_step(start, 다음 점까지 길이, 값)`). 마지막 점은 길이 0으로 들어가서 유지되지 않는다. 예: `[{0, 0.2}, {2, 0.8}]`을 쓰면 `value_at_time`은 0.5와 1.9에서 0.2이고, 3에서는 0.8이 아니라 원래 값 0.37이다. t=0에서도 원래 값이 남는다. 도움말은 "breakpoints"라고만 하므로 선형 보간을 기대하게 한다. `--mode events`는 "Only mode=replace is currently supported"로 막힌다. `clip envelope shape`(ramp)는 0.9 → 0.153으로 정상 감소했다.
+10. `remix mastering apply --yes`: 빈 메인 트랙에서는 Utility, EQ Eight, Compressor, Limiter를 넣고 Limiter ceiling을 0.971로 맞췄다. 결함: 메인에 Utility가 이미 있으면 2단계 `master_effect_utility_set`이 "master device query matched multiple items"(`BATCH_STEP_FAILED`)로 멈춘다. 1단계에서 넣은 Utility는 지우지 않고 남긴다. 그래서 같은 명령을 다시 돌리면 항상 실패하고, 돌릴 때마다 Utility가 하나씩 늘어난다. Python도 같다.
 
 ## 문서 차이
 - `skills/ableton-cli/SKILL.md`의 예시 `clip groove clear`, `mixer cue-routing set`, `scenes move`는 Live 12.4.6에서 항상 `not_supported_by_live_api`로 실패한다.
@@ -42,7 +45,9 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 
 ## 부수 효과
 - `session capture*`는 녹음 파일을 Live의 임시 프로젝트 폴더(`~/Music/Ableton/Live Recordings/...Temp Project`)에 남겼다.
-- `device learn`은 `~/Library/Application Support/ableton-cli/device_profiles.json`을 대상으로 하지만, 바뀐 파라미터가 없어서 파일을 만들지 않았다(파일 없음 확인).
+- `device learn --name VerifyLearn`은 2차에서 `~/Library/Application Support/ableton-cli/device_profiles.json`을 새로 만들었다(별칭 1개). 원래 없던 파일이므로 스크래치패드로 옮겨 원래 상태로 되돌렸다.
+- `record capture-midi` 시험을 위해 Live의 Options > Computer MIDI Keyboard를 켰다가 다시 껐다.
+- 2차 녹음 파일은 `~/Music/Ableton/Live Recordings/2026-12-17 200233 Temp Project`에 남았다(지우지 않음).
 - 사용자 세트: `live-set save` 뒤 파일 크기가 3.9M에서 3.8M로 줄었다. `set lint`는 오류 0, 경고 0이고, 저장 전 백업과의 `set diff`는 비어 있다.
 
 ## 오프라인 명령 67개
@@ -77,7 +82,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 
 ### 실행하지 않은 것
 - Python `plugins sync`(비어 있지 않은 manifest는 GitHub에서 설치함), `set plugins params --available`, `set plugins preset`/`configure`의 AU/VST2 경로, `--install-completion`/`--show-completion`.
-- `remix apply --yes`, `remix mastering apply --yes`(Live로 보냄). 이 둘은 dry-run과 plan만 확인했다.
+- 1차에서 빠졌던 `remix apply --yes`, `remix mastering apply --yes`는 2차에서 Live로 실행했다(위 결함 10과 아래 집계 참조).
 
 ## 전체 집계 (364개)
 스크립트로 364개 이름마다 상태를 정확히 하나씩 매겼다. 빈 이름과 중복은 없다.
@@ -85,19 +90,21 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | 상태 | 개수 |
 | --- | --- |
 | pass: 읽기 명령, ok 응답 확인 | 106 |
-| pass: 쓰기 뒤 같은 그룹의 읽기 명령으로 되읽음 | 96 |
-| pass: 쓰기 명령이 ok를 반환함(효과를 되읽는 단계가 바로 뒤에 없음) | 75 |
-| pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 56 |
+| pass: 쓰기 뒤 같은 그룹의 읽기 명령으로 되읽음(1차) | 96 |
+| pass: 2차에서 효과를 읽기 명령이나 녹음 파일로 되읽어 단언함 | 76 |
+| pass: 할 일이 없는 상태만 되읽음 | 1 |
+| pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 54 |
 | expected-unsupported (`not_supported_by_live_api`, exit 2) | 10 |
 | expected-not-implemented (exit 20) | 7 |
-| partial: 일부 대상에서 INTERNAL_ERROR | 5 |
+| partial: 일부 대상이나 조건에서 실패 | 8 |
 | fail | 4 |
-| 미확정 | 2 |
 | dry-run only | 2 |
-| 미검증: MIDI 입력 필요 | 1 |
 
-`pass-ok-only`는 보수적으로 분류했다. 실행 직후 같은 그룹의 읽기 명령이 오지 않은 쓰기 명령은 모두 여기에 넣었다. 예를 들어 `clip notes quantize`, `humanize`, `retrograde`, `arpeggiate`, `song undo`는 ok만 확인했다.
-`arrangement record start`/`stop`도 ok만 확인했고 녹음 상태는 되읽지 않았다.
+- `pass-noop-readback`: `live-dialog recover`. 복구 대화상자가 없을 때 `recovered: false`를 반환하고 `live-dialog status`도 대화상자 없음이다. 복구 대화상자는 Live가 비정상 종료해야 나오므로 시험하지 않았다.
+- partial 8개: `arrangement clip list`, `track meter get`, `clip-edit duplicate-loop`, `clip-edit crop`, `record set`, `plugin-window open`, `clip envelope set`, `remix mastering apply`(결함 1~6, 9, 10).
+- fail 4개: `live-menu to-midi`(결함 7), `plugins install/update/uninstall`(결함 8, Rust만).
+- dry-run only 2개: `install-remote-script`, `live-set restart`.
+- 2차 되읽기 기록은 명령 75개 + `record capture-midi`, `remix apply`, `remix mastering apply`, `plugin-window toggle`이다. 단언 실패는 `clip envelope set`과 `remix mastering apply` 재실행뿐이다.
 
 ## 부록: 명령별 상태
 | 명령 | 상태 |
@@ -118,7 +125,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `remix set-target` | pass-offline-readback |
 | `remix plan` | pass-offline-readback |
 | `remix arrange` | pass-offline-readback |
-| `remix apply` | pass-offline-readback |
+| `remix apply` | pass-live-readback |
 | `remix import-assets` | pass-offline-readback |
 | `remix vocal-chop` | pass-offline-readback |
 | `remix qa` | pass-offline-readback |
@@ -133,7 +140,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `remix generate chords` | pass-offline-readback |
 | `remix device-chain apply` | expected-not-implemented |
 | `remix mastering plan` | pass-offline-readback |
-| `remix mastering apply` | pass-offline-readback |
+| `remix mastering apply` | partial |
 | `remix mastering qa` | pass-offline-readback |
 | `remix mastering profile list` | pass-offline-readback |
 | `remix mastering target set` | pass-offline-readback |
@@ -167,29 +174,29 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `set plugins preset` | pass-offline-readback |
 | `set plugins configure` | pass-offline-readback |
 | `set modulator map` | pass-offline-readback |
-| `batch run` | pass-ok-only |
+| `batch run` | pass-live-readback |
 | `batch stream` | pass-write-readback |
 | `song info` | pass-read |
 | `song new` | expected-unsupported |
-| `song undo` | pass-ok-only |
-| `song undo-step` | pass-ok-only |
-| `song redo` | pass-ok-only |
+| `song undo` | pass-live-readback |
+| `song undo-step` | pass-live-readback |
+| `song redo` | pass-live-readback |
 | `song save` | expected-unsupported |
-| `song capture` | pass-ok-only |
-| `song build` | pass-ok-only |
+| `song capture` | pass-live-readback |
+| `song build` | pass-live-readback |
 | `song export audio` | expected-unsupported |
 | `song scale get` | pass-read |
 | `song scale set` | pass-write-readback |
-| `arrangement from-session` | pass-ok-only |
+| `arrangement from-session` | pass-live-readback |
 | `arrangement locator list` | pass-read |
 | `arrangement locator add` | pass-write-readback |
 | `arrangement locator delete` | pass-write-readback |
-| `arrangement record start` | pass-ok-only |
-| `arrangement record stop` | pass-ok-only |
+| `arrangement record start` | pass-live-readback |
+| `arrangement record stop` | pass-live-readback |
 | `arrangement clip create` | pass-write-readback |
 | `arrangement clip list` | partial |
 | `arrangement clip delete` | pass-write-readback |
-| `arrangement clip notes add` | pass-ok-only |
+| `arrangement clip notes add` | pass-live-readback |
 | `arrangement clip notes get` | pass-read |
 | `arrangement clip notes clear` | pass-write-readback |
 | `arrangement clip notes replace` | pass-write-readback |
@@ -205,13 +212,13 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `session info` | pass-read |
 | `session snapshot` | pass-read |
 | `session diff` | pass-read |
-| `session capture` | pass-ok-only |
-| `session capture-tracks` | pass-ok-only |
-| `session capture-direct` | pass-ok-only |
-| `session capture-mix` | pass-ok-only |
+| `session capture` | pass-live-readback |
+| `session capture-tracks` | pass-live-readback |
+| `session capture-direct` | pass-live-readback |
+| `session capture-mix` | pass-live-readback |
 | `session watch` | pass-read |
 | `session events` | pass-write-readback |
-| `session stop-all-clips` | pass-ok-only |
+| `session stop-all-clips` | pass-live-readback |
 | `scenes list` | pass-read |
 | `scenes create` | pass-write-readback |
 | `scenes fire` | pass-write-readback |
@@ -235,7 +242,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `master effect compressor set` | pass-write-readback |
 | `master effect compressor observe` | pass-read |
 | `master effect utility keys` | pass-read |
-| `master effect utility set` | pass-ok-only |
+| `master effect utility set` | pass-live-readback |
 | `master effect utility observe` | pass-read |
 | `mixer audit` | pass-read |
 | `mixer crossfader get` | pass-read |
@@ -246,7 +253,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `mixer cue-routing set` | expected-unsupported |
 | `return-tracks list` | pass-read |
 | `return-tracks create` | pass-write-readback |
-| `return-tracks rename` | pass-ok-only |
+| `return-tracks rename` | pass-live-readback |
 | `return-tracks delete` | pass-write-readback |
 | `return-track volume get` | pass-read |
 | `return-track volume set` | pass-write-readback |
@@ -260,11 +267,11 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `tracks create midi` | pass-write-readback |
 | `tracks create audio` | pass-write-readback |
 | `transport play` | pass-write-readback |
-| `transport stop` | pass-ok-only |
-| `transport toggle` | pass-ok-only |
-| `transport continue` | pass-ok-only |
-| `transport tap-tempo` | pass-ok-only |
-| `transport rewind` | pass-ok-only |
+| `transport stop` | pass-live-readback |
+| `transport toggle` | pass-live-readback |
+| `transport continue` | pass-live-readback |
+| `transport tap-tempo` | pass-live-readback |
+| `transport rewind` | pass-live-readback |
 | `transport tempo get` | pass-read |
 | `transport tempo set` | pass-write-readback |
 | `transport metronome get` | pass-read |
@@ -291,40 +298,40 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `track routing output set` | pass-write-readback |
 | `track meter get` | partial |
 | `clip create` | pass-write-readback |
-| `clip fire` | pass-ok-only |
-| `clip stop` | pass-ok-only |
+| `clip fire` | pass-live-readback |
+| `clip stop` | pass-live-readback |
 | `clip delete` | pass-write-readback |
-| `clip duplicate` | pass-ok-only |
-| `clip duplicate-many` | pass-ok-only |
-| `clip place-pattern` | pass-ok-only |
+| `clip duplicate` | pass-live-readback |
+| `clip duplicate-many` | pass-live-readback |
+| `clip place-pattern` | pass-live-readback |
 | `clip cut-to-drum-rack` | pass-write-readback |
 | `clip notes add` | pass-write-readback |
 | `clip notes get` | pass-read |
 | `clip notes clear` | pass-write-readback |
-| `clip notes replace` | pass-ok-only |
+| `clip notes replace` | pass-live-readback |
 | `clip notes update` | pass-write-readback |
 | `clip notes import-browser` | pass-write-readback |
 | `clip notes import-midi` | pass-write-readback |
-| `clip notes export-midi` | pass-ok-only |
-| `clip notes quantize` | pass-ok-only |
-| `clip notes humanize` | pass-ok-only |
+| `clip notes export-midi` | pass-live-readback |
+| `clip notes quantize` | pass-live-readback |
+| `clip notes humanize` | pass-live-readback |
 | `clip notes velocity-scale` | pass-write-readback |
 | `clip notes transpose` | pass-write-readback |
 | `clip notes transpose-in-scale` | pass-write-readback |
-| `clip notes arpeggiate` | pass-ok-only |
-| `clip notes euclidean` | pass-ok-only |
-| `clip notes ratchet` | pass-ok-only |
-| `clip notes retrograde` | pass-ok-only |
-| `clip notes apply-groove` | pass-ok-only |
+| `clip notes arpeggiate` | pass-live-readback |
+| `clip notes euclidean` | pass-live-readback |
+| `clip notes ratchet` | pass-live-readback |
+| `clip notes retrograde` | pass-live-readback |
+| `clip notes apply-groove` | pass-live-readback |
 | `clip notes analyze` | pass-read |
-| `clip notes groove extract` | pass-ok-only |
-| `clip chords set` | pass-ok-only |
-| `clip melody set` | pass-ok-only |
-| `clip envelope set` | pass-ok-only |
-| `clip envelope shape` | pass-ok-only |
-| `clip envelope clear` | pass-ok-only |
+| `clip notes groove extract` | pass-live-readback |
+| `clip chords set` | pass-live-readback |
+| `clip melody set` | pass-live-readback |
+| `clip envelope set` | partial |
+| `clip envelope shape` | pass-live-readback |
+| `clip envelope clear` | pass-live-readback |
 | `clip name set` | pass-write-readback |
-| `clip name set-many` | pass-ok-only |
+| `clip name set-many` | pass-live-readback |
 | `clip active get` | pass-read |
 | `clip active set` | pass-write-readback |
 | `clip color get` | pass-read |
@@ -338,7 +345,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `clip warp-marker list` | pass-read |
 | `clip warp-marker add` | pass-write-readback |
 | `clip warp-marker move` | pass-write-readback |
-| `clip warp-marker remove` | pass-ok-only |
+| `clip warp-marker remove` | pass-live-readback |
 | `clip gain set` | pass-write-readback |
 | `clip transpose set` | pass-write-readback |
 | `clip file replace` | expected-unsupported |
@@ -346,23 +353,23 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `clip groove get` | pass-read |
 | `clip groove set` | pass-write-readback |
 | `clip groove clear` | expected-unsupported |
-| `clip groove amount set` | pass-ok-only |
+| `clip groove amount set` | pass-live-readback |
 | `browser tree` | pass-read |
 | `browser items-at-path` | pass-read |
 | `browser item` | pass-read |
 | `browser categories` | pass-read |
 | `browser items` | pass-read |
 | `browser search` | pass-read |
-| `browser load` | pass-ok-only |
-| `browser load-main` | pass-ok-only |
-| `browser load-drum-kit` | pass-ok-only |
+| `browser load` | pass-live-readback |
+| `browser load-main` | pass-live-readback |
+| `browser load-drum-kit` | pass-live-readback |
 | `browser rescan` | pass-read |
 | `device delete` | pass-write-readback |
-| `device move` | pass-ok-only |
+| `device move` | pass-live-readback |
 | `device insert` | pass-write-readback |
-| `device learn` | pass-ok-only |
+| `device learn` | pass-live-readback |
 | `device parameter set` | pass-write-readback |
-| `device parameter select` | pass-ok-only |
+| `device parameter select` | pass-live-readback |
 | `device parameter set-display` | pass-write-readback |
 | `device chains list` | pass-read |
 | `device macro list` | pass-read |
@@ -371,13 +378,13 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `device active get` | pass-read |
 | `device active set` | pass-write-readback |
 | `device preset list` | pass-read |
-| `device preset set` | pass-ok-only |
+| `device preset set` | pass-live-readback |
 | `device sidechain get` | pass-read |
-| `device sidechain set` | pass-ok-only |
+| `device sidechain set` | pass-live-readback |
 | `synth find` | pass-read |
 | `synth observe` | pass-read |
 | `synth parameters list` | pass-read |
-| `synth parameter set` | pass-ok-only |
+| `synth parameter set` | pass-live-readback |
 | `synth wavetable keys` | pass-read |
 | `synth wavetable set` | pass-write-readback |
 | `synth wavetable observe` | pass-read |
@@ -424,19 +431,19 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `plugins update` | fail |
 | `plugins uninstall` | fail |
 | `plugins sync` | pass-offline-readback |
-| `plugin-window toggle` | unconfirmed |
-| `plugin-window open` | unconfirmed |
+| `plugin-window toggle` | pass-live-readback |
+| `plugin-window open` | partial |
 | `live-dialog status` | pass-read |
-| `live-dialog recover` | pass-ok-only |
-| `live-menu group` | pass-ok-only |
-| `live-menu ungroup` | pass-ok-only |
-| `live-menu freeze` | pass-ok-only |
-| `live-menu unfreeze` | pass-ok-only |
+| `live-dialog recover` | pass-noop-readback |
+| `live-menu group` | pass-live-readback |
+| `live-menu ungroup` | pass-live-readback |
+| `live-menu freeze` | pass-live-readback |
+| `live-menu unfreeze` | pass-live-readback |
 | `live-menu flatten` | expected-unsupported |
-| `live-menu bounce` | pass-ok-only |
+| `live-menu bounce` | pass-live-readback |
 | `live-menu to-midi` | fail |
 | `live-menu list` | pass-read |
-| `live-menu run` | pass-ok-only |
+| `live-menu run` | pass-live-readback |
 | `live-set save` | pass-write-readback |
 | `live-set open` | pass-write-readback |
 | `live-set restart` | dry-run only |
@@ -447,22 +454,22 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `lom call` | pass-write-readback |
 | `lom query` | pass-read |
 | `lom describe` | pass-read |
-| `arrange duplicate-track` | pass-ok-only |
-| `arrange duplicate-scene` | pass-ok-only |
-| `arrange stop-track` | pass-ok-only |
-| `arrange clip-to-arrangement` | pass-ok-only |
-| `arrange cue-jump` | pass-ok-only |
-| `arrange jump-by` | pass-ok-only |
-| `arrange reenable-automation` | pass-ok-only |
+| `arrange duplicate-track` | pass-live-readback |
+| `arrange duplicate-scene` | pass-live-readback |
+| `arrange stop-track` | pass-live-readback |
+| `arrange clip-to-arrangement` | pass-live-readback |
+| `arrange cue-jump` | pass-live-readback |
+| `arrange jump-by` | pass-live-readback |
+| `arrange reenable-automation` | pass-live-readback |
 | `clip-edit duplicate-loop` | partial |
 | `clip-edit crop` | partial |
-| `rack chain-insert` | pass-ok-only |
-| `rack variation` | pass-ok-only |
-| `rack randomize` | pass-ok-only |
-| `rack param-reset` | pass-ok-only |
-| `view select` | pass-ok-only |
-| `view show` | pass-ok-only |
-| `view follow` | pass-ok-only |
+| `rack chain-insert` | pass-live-readback |
+| `rack variation` | pass-live-readback |
+| `rack randomize` | pass-live-readback |
+| `rack param-reset` | pass-live-readback |
+| `view select` | pass-live-readback |
+| `view show` | pass-live-readback |
+| `view follow` | pass-live-readback |
 | `record status` | pass-read |
 | `record set` | partial |
-| `record capture-midi` | not-verified (needs MIDI input) |
+| `record capture-midi` | pass-live-readback |
