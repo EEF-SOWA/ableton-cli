@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -302,10 +303,33 @@ class _ArrangementAudioClip:
         self.end_marker = 8.0
         self.groove: str | None = None
         self.groove_amount = 0.5
+        self.color = 0
+        self.color_index = 0
+        self.gain = 0.4
+        self.pitch_coarse = 0
+        self.pitch_fine = 0.0
+        self.warp_mode = 0
+        self.launch_mode = 0
+        self.launch_quantization = 0
+        self.legato = False
+        self.muted = False
+        self.ram_mode = False
+        self.has_envelopes = False
 
     @property
     def length(self) -> float:
         return self.loop_end - self.loop_start
+
+    @property
+    def end_time(self) -> float:
+        return self.start_time + self.length
+
+
+class _SessionAudioClip(_ArrangementAudioClip):
+    """Session audio clip: same props, start_time is unused in a slot."""
+
+    def __init__(self, file_path: str) -> None:
+        super().__init__(Path(file_path).stem, 0.0, file_path)
 
 
 class _LoopEndIgnoringArrangementAudioClip(_ArrangementAudioClip):
@@ -361,7 +385,8 @@ class _Clip(_ExtendedNoteMixin):
 
 class _ClipSlot:
     def __init__(self) -> None:
-        self.clip: _Clip | None = None
+        self.clip: _Clip | _SessionAudioClip | None = None
+        self.has_stop_button = True
 
     @property
     def has_clip(self) -> bool:
@@ -374,6 +399,14 @@ class _ClipSlot:
 
     def delete_clip(self) -> None:
         self.clip = None
+
+    def create_audio_clip(self, path: str) -> None:
+        if self.has_clip:
+            raise RuntimeError("slot occupied")
+        self.clip = _SessionAudioClip(str(path))
+
+    def duplicate_clip_to(self, target: _ClipSlot) -> None:
+        target.clip = copy.deepcopy(self.clip)
 
     def fire(self) -> None:
         # Real Ableton Live allows firing an empty slot on an armed,
@@ -446,6 +479,9 @@ class _Track:
         self.arrangement_clips.insert(
             insert_at, self.arrangement_audio_clip_type(str(path), normalized_start, str(path))
         )
+
+    def delete_clip(self, clip: Any) -> None:
+        self.arrangement_clips.remove(clip)
 
 
 @dataclass(slots=True)
@@ -647,6 +683,8 @@ class _Song:
         self.metronome = False
         self.playback_calls: list[str] = []
         self.last_stop_time = 0.0
+        self.undo_steps_begun = 0
+        self.undo_steps_ended = 0
 
     def tap_tempo(self) -> None:
         self.tempo = 132.0
@@ -686,19 +724,26 @@ class _Song:
             return
         self.tracks.insert(index, target)
 
+    def begin_undo_step(self) -> None:
+        self.undo_steps_begun += 1
+
+    def end_undo_step(self) -> None:
+        self.undo_steps_ended += 1
+
     def create_scene(self, index: int) -> None:
+        # Live inserts a clip slot on every track along with the scene.
         target = _Scene("Scene")
         self.scenes.insert(index, target)
+        for track in self.tracks:
+            track.clip_slots.insert(index, _ClipSlot())
 
     def delete_track(self, index: int) -> None:
         del self.tracks[index]
 
     def delete_scene(self, index: int) -> None:
         del self.scenes[index]
-
-    def move_scene(self, from_index: int, to_index: int) -> None:
-        scene = self.scenes.pop(from_index)
-        self.scenes.insert(to_index, scene)
+        for track in self.tracks:
+            del track.clip_slots[index]
 
 
 class _TrackProxy:
@@ -934,6 +979,12 @@ class _EventuallyConsistentSong(_Song):
 class _Scene:
     name: str
     fired: bool = False
+    color_index: int = 0
+    tempo: float = 120.0
+    tempo_enabled: bool = False
+    time_signature_numerator: int = 4
+    time_signature_denominator: int = 4
+    time_signature_enabled: bool = False
 
     def fire(self) -> None:
         self.fired = True
@@ -3624,19 +3675,263 @@ def test_live_backend_tracks_delete_and_not_supported_error() -> None:
     assert unsupported_exc.value.details == {"reason": "not_supported_by_live_api"}
 
 
-def test_live_backend_scenes_move_and_not_supported_error() -> None:
-    backend = LiveBackend(_SurfaceStub())
-    moved = backend.scenes_move(from_index=0, to_index=1)
-    assert moved == {"from": 0, "to": 1, "moved": True}
-    assert backend.scenes_list()["scenes"][1]["name"] == "Scene 1"
+def _scene_move_surface() -> _SurfaceStub:
+    surface = _SurfaceStub()
+    song = surface.song()
+    song.create_scene(2)
+    song.create_scene(3)
+    for index, scene in enumerate(song.scenes):
+        scene.name = f"S{index}"
+        song.tracks[0].clip_slots[index].clip = _Clip(length=4.0, name=f"c{index}")
+    song.tracks[1].clip_slots[0].clip = _Clip(length=4.0, name="a0")
+    song.tracks[0].clip_slots[1].has_stop_button = False
+    song.scenes[1].tempo = 99.0
+    song.scenes[1].tempo_enabled = True
+    song.scenes[1].color_index = 7
+    return surface
 
-    unsupported_surface = _SurfaceStub()
-    unsupported_surface.song().move_scene = None
-    unsupported_backend = LiveBackend(unsupported_surface)
+
+def _slot_names(track: _Track) -> list[str | None]:
+    return [slot.clip.name if slot.clip is not None else None for slot in track.clip_slots]
+
+
+def test_live_backend_scenes_move_down_copies_clips_and_scene_props() -> None:
+    surface = _scene_move_surface()
+    song = surface.song()
+    backend = LiveBackend(surface)
+
+    assert backend.scenes_move(from_index=1, to_index=3) == {"from": 1, "to": 3, "moved": True}
+
+    assert [scene.name for scene in song.scenes] == ["S0", "S2", "S3", "S1"]
+    assert _slot_names(song.tracks[0]) == ["c0", "c2", "c3", "c1"]
+    assert _slot_names(song.tracks[1]) == ["a0", None, None, None]
+    assert [slot.has_stop_button for slot in song.tracks[0].clip_slots] == [
+        True,
+        True,
+        True,
+        False,
+    ]
+    moved = song.scenes[3]
+    assert (moved.tempo, moved.tempo_enabled, moved.color_index) == (99.0, True, 7)
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_live_backend_scenes_move_up_and_same_index() -> None:
+    surface = _scene_move_surface()
+    song = surface.song()
+    backend = LiveBackend(surface)
+
+    assert backend.scenes_move(from_index=3, to_index=0) == {"from": 3, "to": 0, "moved": True}
+    assert [scene.name for scene in song.scenes] == ["S3", "S0", "S1", "S2"]
+    assert _slot_names(song.tracks[0]) == ["c3", "c0", "c1", "c2"]
+    assert _slot_names(song.tracks[1]) == [None, "a0", None, None]
+    assert song.tracks[0].clip_slots[2].has_stop_button is False
+
+    assert backend.scenes_move(from_index=2, to_index=2) == {"from": 2, "to": 2, "moved": True}
+    assert [scene.name for scene in song.scenes] == ["S3", "S0", "S1", "S2"]
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_live_backend_scenes_move_errors_before_mutating() -> None:
+    surface = _scene_move_surface()
+    song = surface.song()
+    backend = LiveBackend(surface)
+
+    with pytest.raises(CommandError) as out_of_range:
+        backend.scenes_move(from_index=0, to_index=4)
+    assert out_of_range.value.code == "INVALID_ARGUMENT"
+
+    song.tracks[0].clip_slots[0].duplicate_clip_to = None  # type: ignore[method-assign]
     with pytest.raises(CommandError) as unsupported_exc:
-        unsupported_backend.scenes_move(from_index=0, to_index=1)
+        backend.scenes_move(from_index=0, to_index=1)
     assert unsupported_exc.value.code == "INVALID_ARGUMENT"
     assert unsupported_exc.value.details == {"reason": "not_supported_by_live_api"}
+    assert [scene.name for scene in song.scenes] == ["S0", "S1", "S2", "S3"]
+    assert song.undo_steps_begun == 0
+
+
+_REPLACE_RESTORED = [
+    "name",
+    "color",
+    "color_index",
+    "gain",
+    "pitch_coarse",
+    "pitch_fine",
+    "warping",
+    "warp_mode",
+    "looping",
+    "loop_end",
+    "loop_start",
+    "end_marker",
+    "start_marker",
+    "launch_mode",
+    "launch_quantization",
+    "legato",
+    "muted",
+    "ram_mode",
+]
+
+
+def _audio_file(tmp_path: Path) -> str:
+    new_file = tmp_path / "new.wav"
+    new_file.write_bytes(b"RIFF")
+    return str(new_file)
+
+
+def test_live_backend_clip_file_replace_recreates_clip_and_restores_props(tmp_path: Path) -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    new_file = _audio_file(tmp_path)
+    slot = song.tracks[1].clip_slots[0]
+    old = _SessionAudioClip("/old/old.wav")
+    old.name = "Old"
+    old.color_index = 5
+    old.gain = 0.7
+    old.pitch_coarse = 3
+    old.pitch_fine = 12.5
+    old.warp_mode = 4
+    # Past the new clip's loop end, so the ends are written first.
+    old.loop_start, old.loop_end = 10.0, 12.0
+    old.start_marker, old.end_marker = 9.0, 12.0
+    old.launch_mode = 2
+    old.legato = True
+    old.muted = True
+    old.has_envelopes = True
+    slot.clip = old
+
+    result = backend.clip_file_replace(1, 0, new_file)
+
+    assert result == {
+        "track": 1,
+        "clip": 0,
+        "audio_path": new_file,
+        "replaced": True,
+        "restored": _REPLACE_RESTORED,
+        "not_restored": [],
+        "lost": ["envelopes", "warp_markers"],
+    }
+    new = slot.clip
+    assert new is not old
+    assert new.file_path == new_file
+    assert (new.name, new.gain, new.pitch_fine, new.warp_mode) == ("Old", 0.7, 12.5, 4)
+    assert (new.loop_start, new.loop_end, new.start_marker, new.end_marker) == (
+        10.0,
+        12.0,
+        9.0,
+        12.0,
+    )
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_live_backend_clip_file_replace_rejects_bad_targets(tmp_path: Path) -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    new_file = _audio_file(tmp_path)
+    song.tracks[0].clip_slots[0].clip = _Clip(length=4.0)
+    old = _SessionAudioClip("/old/old.wav")
+    song.tracks[1].clip_slots[0].clip = old
+
+    for track, clip, path in (
+        (0, 0, new_file),  # MIDI clip
+        (1, 1, new_file),  # empty slot
+        (1, 0, str(tmp_path / "missing.wav")),
+    ):
+        with pytest.raises(CommandError) as exc:
+            backend.clip_file_replace(track, clip, path)
+        assert exc.value.code == "INVALID_ARGUMENT"
+    assert song.tracks[1].clip_slots[0].clip is old
+    assert song.undo_steps_begun == 0
+
+
+def test_live_backend_clip_file_replace_create_failure_closes_undo_step(tmp_path: Path) -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    new_file = _audio_file(tmp_path)
+    slot = song.tracks[1].clip_slots[0]
+    slot.clip = _SessionAudioClip("/old/old.wav")
+
+    def refuse(path: str) -> None:
+        raise RuntimeError("unsupported file")
+
+    slot.create_audio_clip = refuse  # type: ignore[method-assign]
+    with pytest.raises(CommandError) as exc:
+        backend.clip_file_replace(1, 0, new_file)
+
+    assert exc.value.code == "INTERNAL_ERROR"
+    assert "undo" in exc.value.hint.lower()
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_live_backend_arrangement_clip_file_replace_keeps_span(tmp_path: Path) -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    new_file = _audio_file(tmp_path)
+    track = song.tracks[1]
+    track.create_audio_clip("/old/old.wav", 4.0)
+    track.create_audio_clip("/old/next.wav", 16.0)
+    old = track.arrangement_clips[0]
+    old.warping = False
+    old.loop_end = 6.0
+    old.end_marker = 6.0
+    old.gain = 0.9
+
+    result = backend.arrangement_clip_file_replace(1, 0, new_file)
+
+    # Ranges inside the new clip's loop are written start first.
+    restored = [
+        *_REPLACE_RESTORED[:9],
+        "loop_start",
+        "loop_end",
+        "start_marker",
+        "end_marker",
+        *_REPLACE_RESTORED[13:],
+    ]
+    assert result == {
+        "track": 1,
+        "index": 0,
+        "audio_path": new_file,
+        "replaced": True,
+        "restored": [*restored, "end_time"],
+        "not_restored": [],
+        "lost": [],
+    }
+    new = track.arrangement_clips[0]
+    assert (new.file_path, new.start_time, new.end_time, new.gain) == (new_file, 4.0, 10.0, 0.9)
+    assert track.arrangement_clips[1].start_time == 16.0
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_live_backend_arrangement_clip_file_replace_reports_ignored_writes(
+    tmp_path: Path,
+) -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    new_file = _audio_file(tmp_path)
+    track = surface.song().tracks[1]
+    track.create_audio_clip("/old/old.wav", 0.0)
+    track.arrangement_clips[0].loop_end = 6.0
+    track.arrangement_audio_clip_type = _LoopEndIgnoringArrangementAudioClip
+
+    result = backend.arrangement_clip_file_replace(1, 0, new_file)
+
+    assert result["not_restored"] == ["loop_end", "end_time"]
+    assert result["lost"] == ["warp_markers"]
+    assert track.arrangement_clips[0].end_time == 8.0
+
+
+def test_live_backend_arrangement_clip_file_replace_rejects_midi_clip(tmp_path: Path) -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    surface.song().tracks[0].create_midi_clip(0.0, 4.0)
+
+    with pytest.raises(CommandError) as exc:
+        backend.arrangement_clip_file_replace(0, 0, _audio_file(tmp_path))
+    assert exc.value.code == "INVALID_ARGUMENT"
+    assert surface.song().undo_steps_begun == 0
 
 
 def test_live_backend_arrangement_clip_create_midi_focuses_arranger_view() -> None:

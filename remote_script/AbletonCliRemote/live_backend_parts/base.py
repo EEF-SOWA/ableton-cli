@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from ..command_backend import (
@@ -48,6 +49,16 @@ def _not_supported_by_live_api(message: str, hint: str) -> CommandError:
         hint=hint,
         details=details_with_reason(RemoteErrorReason.NOT_SUPPORTED_BY_LIVE_API),
     )
+
+
+@contextmanager
+def _undo_step(song: Any) -> Iterator[None]:
+    # Multi-write emulations revert with a single Undo in Live.
+    song.begin_undo_step()
+    try:
+        yield
+    finally:
+        song.end_undo_step()
 
 
 class LiveBackendContext:

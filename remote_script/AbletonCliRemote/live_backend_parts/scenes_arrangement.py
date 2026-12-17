@@ -6,11 +6,22 @@ from typing import Any
 
 from ..command_backend import CommandError, RemoteErrorCode
 from ..command_backend_validators import _is_absolute_filesystem_path
-from .base import _invalid_argument, _not_supported_by_live_api
-from .tracks_clips import set_clip_gain_db
+from .base import _invalid_argument, _not_supported_by_live_api, _undo_step
+from .tracks_clips import create_replacement_audio_clip, require_audio_file, set_clip_gain_db
 
 _PLAYHEAD_SETTLE_TICKS = 2
 _CUE_SETTLE_TICKS = 5
+# Each value is written before its enabled flag, since writing it may enable it.
+_SCENE_MOVE_PROPS = (
+    "name",
+    "color",
+    "color_index",
+    "tempo",
+    "tempo_enabled",
+    "time_signature_numerator",
+    "time_signature_denominator",
+    "time_signature_enabled",
+)
 
 
 class LiveBackendScenesArrangementMixin:
@@ -170,16 +181,49 @@ class LiveBackendScenesArrangementMixin:
         return {"scene": scene, "deleted": True, "scene_count": len(list(song.scenes))}
 
     def scenes_move(self, from_index: int, to_index: int) -> dict[str, Any]:
-        self._ctx._scene_at(from_index)
+        # Live 12 has no Song.move_scene: insert a copy at the target, then delete the source.
+        source = self._ctx._scene_at(from_index)
         self._ctx._scene_at(to_index)
-        move_scene = getattr(self._ctx._song(), "move_scene", None)
-        if not callable(move_scene):
-            raise _not_supported_by_live_api(
-                message="Scene move API is not available in Live API",
-                hint="Move scenes manually in Ableton Live.",
-            )
-        move_scene(from_index, to_index)
-        return {"from": from_index, "to": to_index, "moved": True}
+        result = {"from": from_index, "to": to_index, "moved": True}
+        if from_index == to_index:
+            return result
+        song = self._ctx._song()
+        tracks = list(song.tracks)
+        for track_obj in tracks:
+            slot = list(track_obj.clip_slots)[from_index]
+            if slot.has_clip and not callable(getattr(slot, "duplicate_clip_to", None)):
+                raise _not_supported_by_live_api(
+                    message="Scene move needs ClipSlot.duplicate_clip_to",
+                    hint="Move scenes manually in Ableton Live.",
+                )
+        # Inserting below the source leaves it in place; inserting above shifts it by one.
+        if to_index > from_index:
+            insert_at, source_at = to_index + 1, from_index
+        else:
+            insert_at, source_at = to_index, from_index + 1
+        with _undo_step(song):
+            song.create_scene(insert_at)
+            for track_obj in tracks:
+                slots = list(track_obj.clip_slots)
+                source_slot, target_slot = slots[source_at], slots[insert_at]
+                if source_slot.has_clip:
+                    source_slot.duplicate_clip_to(target_slot)
+                target_slot.has_stop_button = source_slot.has_stop_button
+            self._copy_scene_props(source, self._ctx._scene_at(insert_at))
+            song.delete_scene(source_at)
+        return result
+
+    @staticmethod
+    def _copy_scene_props(source: Any, target: Any) -> None:
+        for attr in _SCENE_MOVE_PROPS:
+            try:
+                value = getattr(source, attr)
+                if value is not None:
+                    setattr(target, attr, value)
+            except Exception:  # noqa: BLE001
+                # Live refuses some values (e.g. a disabled scene tempo); the
+                # matching enabled flag still copies.
+                continue
 
     def stop_all_clips(self) -> dict[str, Any]:
         song = self._ctx._song()
@@ -858,15 +902,73 @@ class LiveBackendScenesArrangementMixin:
     def arrangement_clip_file_replace(
         self, track: int, index: int, audio_path: str
     ) -> dict[str, Any]:
+        # Live 12 has no Clip.replace_file: delete, re-create at the same start, restore props.
         clip = self._arrangement_clip_at(track, index)
-        replace_file = getattr(clip, "replace_file", None)
-        if not callable(replace_file):
-            raise _not_supported_by_live_api(
-                message="Arrangement clip file replacement API is not available in Live API",
-                hint="Use manual replacement in Ableton Live for this Live version.",
+        if not bool(getattr(clip, "is_audio_clip", False)):
+            raise _invalid_argument(
+                message=f"arrangement clip at index {index} is not an audio clip",
+                hint="Use an audio arrangement clip for file replacement.",
             )
-        replace_file(audio_path)
-        return {"track": track, "index": index, "audio_path": audio_path, "replaced": True}
+        require_audio_file(audio_path)
+        target_track = self._ctx._track_at(track)
+        delete_clip = getattr(target_track, "delete_clip", None)
+        create_audio_clip = getattr(target_track, "create_audio_clip", None)
+        if not callable(delete_clip) or not callable(create_audio_clip):
+            raise _not_supported_by_live_api(
+                message="Arrangement clip delete/create API is not available in Live API",
+                hint="Use a Live version exposing track.delete_clip and track.create_audio_clip.",
+            )
+        tracks_clips = self._ctx.services.tracks_clips
+        snapshot, lost = tracks_clips._audio_clip_snapshot(clip)
+        start_time = float(clip.start_time)
+        end_time = float(clip.end_time)
+        neighbours = self._arrangement_spans(track, exclude_index=index)
+        with _undo_step(self._ctx._song()):
+            delete_clip(clip)
+            create_replacement_audio_clip(create_audio_clip, audio_path, start_time)
+            new_index = self._created_arrangement_clip_index(track, start_time)
+            new_clip = self._arrangement_clips(track)[new_index]
+            restored, not_restored = tracks_clips._restore_audio_clip_props(new_clip, snapshot)
+            kept = self._keep_arrangement_end_time(new_clip, start_time, end_time)
+            (restored if kept else not_restored).append("end_time")
+        # A longer new file can overwrite neighbouring clips before its end is restored.
+        if self._arrangement_spans(track, exclude_index=new_index) != neighbours:
+            lost.append("neighbour_clips")
+        return {
+            "track": track,
+            "index": new_index,
+            "audio_path": audio_path,
+            "replaced": True,
+            "restored": restored,
+            "not_restored": not_restored,
+            "lost": lost,
+        }
+
+    def _arrangement_spans(self, track: int, *, exclude_index: int) -> list[tuple[Any, Any]]:
+        # Compared by index: Live hands out a new wrapper object on every read.
+        return [
+            (getattr(clip, "start_time", None), getattr(clip, "end_time", None))
+            for position, clip in enumerate(self._arrangement_clips(track))
+            if position != exclude_index
+        ]
+
+    def _keep_arrangement_end_time(self, clip: Any, start_time: float, end_time: float) -> bool:
+        # The arrangement span follows loop_end - loop_start (see
+        # _set_arrangement_audio_clip_span), so a mismatch is fixed through loop_end.
+        def ends_at_old_end() -> bool:
+            actual = self._ctx._safe_float(getattr(clip, "end_time", None))
+            return actual is not None and math.isclose(actual, end_time, abs_tol=1e-6)
+
+        if ends_at_old_end():
+            return True
+        loop_start = self._ctx._safe_float(getattr(clip, "loop_start", None))
+        if loop_start is None:
+            return False
+        try:
+            clip.loop_end = loop_start + (end_time - start_time)
+        except Exception:  # noqa: BLE001
+            return False
+        return ends_at_old_end()
 
     @staticmethod
     def _scene_from_session_spec(scene_spec: dict[str, Any]) -> tuple[int, float]:

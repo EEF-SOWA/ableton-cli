@@ -1,12 +1,54 @@
 from __future__ import annotations
 
 import math
+import os
+from collections.abc import Callable
 from typing import Any
 
 from ..command_backend import CommandError
-from .base import _invalid_argument, _not_supported_by_live_api
+from .base import _invalid_argument, _not_supported_by_live_api, _undo_step
 
 _MAX_COLOR = 0xFFFFFF
+
+# Settable audio clip props copied onto a re-created clip, in write order:
+# warping sets the loop units, and loop points must land before the markers.
+_REPLACE_PROPS_BEFORE_RANGES = (
+    "name",
+    "color",
+    "color_index",
+    "gain",
+    "pitch_coarse",
+    "pitch_fine",
+    "warping",
+    "warp_mode",
+    "looping",
+)
+_REPLACE_RANGES = (("loop_start", "loop_end"), ("start_marker", "end_marker"))
+_REPLACE_PROPS_AFTER_RANGES = ("launch_mode", "launch_quantization", "legato", "muted", "ram_mode")
+_REPLACE_PROPS = (
+    _REPLACE_PROPS_BEFORE_RANGES
+    + tuple(attr for pair in _REPLACE_RANGES for attr in pair)
+    + _REPLACE_PROPS_AFTER_RANGES
+)
+
+
+def require_audio_file(audio_path: str) -> None:
+    if not os.path.isfile(audio_path):
+        raise _invalid_argument(
+            message=f"audio_path does not exist or is not a file: {audio_path}",
+            hint="Pass an existing audio file path.",
+        )
+
+
+def create_replacement_audio_clip(create: Callable[..., Any], *args: Any) -> None:
+    try:
+        create(*args)
+    except Exception as exc:  # noqa: BLE001
+        raise CommandError(
+            code="INTERNAL_ERROR",
+            message=f"Live could not create an audio clip from {args[0]}: {exc}",
+            hint="The old clip was deleted in the same undo step; undo once in Live to restore it.",
+        ) from exc
 
 
 def clip_gain_db(clip_obj: Any) -> float | None:
@@ -831,15 +873,82 @@ class LiveBackendTracksClipsMixin:
         return {"track": track, "clip": clip, "pitch_coarse": int(clip_obj.pitch_coarse)}
 
     def clip_file_replace(self, track: int, clip: int, audio_path: str) -> dict[str, Any]:
-        clip_obj = self._require_session_clip(track, clip, action="replacing clip audio file")
-        replace_file = getattr(clip_obj, "replace_file", None)
-        if not callable(replace_file):
+        # Live 12 has no Clip.replace_file: delete, re-create from the file, restore props.
+        clip_obj = self._require_session_audio_clip(track, clip, action="replacing clip audio file")
+        require_audio_file(audio_path)
+        slot = self._ctx._clip_slot_at(track, clip)
+        create_audio_clip = getattr(slot, "create_audio_clip", None)
+        if not callable(create_audio_clip):
             raise _not_supported_by_live_api(
-                message="Clip file replacement API is not available in Live API",
-                hint="Use manual replacement in Ableton Live for this Live version.",
+                message="Clip slot audio clip creation API is not available in Live API",
+                hint="Use a Live version exposing ClipSlot.create_audio_clip (Live 12+).",
             )
-        replace_file(audio_path)
-        return {"track": track, "clip": clip, "audio_path": audio_path, "replaced": True}
+        snapshot, lost = self._audio_clip_snapshot(clip_obj)
+        with _undo_step(self._ctx._song()):
+            slot.delete_clip()
+            create_replacement_audio_clip(create_audio_clip, audio_path)
+            restored, not_restored = self._restore_audio_clip_props(slot.clip, snapshot)
+        return {
+            "track": track,
+            "clip": clip,
+            "audio_path": audio_path,
+            "replaced": True,
+            "restored": restored,
+            "not_restored": not_restored,
+            "lost": lost,
+        }
+
+    def _audio_clip_snapshot(self, clip_obj: Any) -> tuple[dict[str, Any], list[str]]:
+        snapshot = {}
+        for attr in _REPLACE_PROPS:
+            value = self._safe_clip_attr(clip_obj, attr)
+            if value is not None:
+                snapshot[attr] = value
+        lost = []
+        if bool(self._safe_clip_attr(clip_obj, "has_envelopes", False)):
+            lost.append("envelopes")
+        if bool(snapshot.get("warping", False)):
+            lost.append("warp_markers")
+        return snapshot, lost
+
+    def _restore_audio_clip_props(
+        self, clip_obj: Any, snapshot: dict[str, Any]
+    ) -> tuple[list[str], list[str]]:
+        restored: list[str] = []
+        not_restored: list[str] = []
+
+        def write(attr: str) -> None:
+            if attr not in snapshot:
+                return
+            try:
+                setattr(clip_obj, attr, snapshot[attr])
+            except Exception:  # noqa: BLE001
+                not_restored.append(attr)
+                return
+            # Live accepts some writes without raising but ignores or clamps them.
+            applied = self._clip_attr_matches(clip_obj, attr, snapshot[attr])
+            (restored if applied else not_restored).append(attr)
+
+        for attr in _REPLACE_PROPS_BEFORE_RANGES:
+            write(attr)
+        for start_attr, end_attr in _REPLACE_RANGES:
+            # Live rejects a write that leaves start >= end, so a range past the
+            # current end needs its end written first.
+            current_end = self._safe_clip_attr(clip_obj, end_attr)
+            start = snapshot.get(start_attr)
+            end_first = start is not None and current_end is not None and start >= current_end
+            for attr in (end_attr, start_attr) if end_first else (start_attr, end_attr):
+                write(attr)
+        for attr in _REPLACE_PROPS_AFTER_RANGES:
+            write(attr)
+        return restored, not_restored
+
+    @classmethod
+    def _clip_attr_matches(cls, clip_obj: Any, attr: str, expected: Any) -> bool:
+        actual = cls._safe_clip_attr(clip_obj, attr)
+        if isinstance(expected, float) and isinstance(actual, (int, float)):
+            return math.isclose(float(actual), expected, abs_tol=1e-6)
+        return actual == expected
 
     def _duplicate_clip_to_destination(
         self,
