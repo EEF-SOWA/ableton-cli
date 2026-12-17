@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -277,17 +277,23 @@ fn wait_for(
     timeout: f64,
     interval: f64,
 ) -> Result<bool, Stop> {
-    let mut waited = 0.0;
+    // Slept time ends it in tests; the wall clock bounds it when osascript or ping block.
+    let (mut waited, start) = (0.0, Instant::now());
     loop {
         if check()? {
             return Ok(true);
         }
-        if waited >= timeout {
+        if waited >= timeout || start.elapsed().as_secs_f64() >= timeout {
             return Ok(false);
         }
         thread::sleep(Duration::from_secs_f64(interval));
         waited += interval;
     }
+}
+
+// Live can be slow to answer System Events while it renders: a failed check is "not yet".
+fn window_gone(name: &str) -> bool {
+    matches!(window_exists(name), Ok(false))
 }
 
 fn wait_window(name: &str) -> Result<(), Stop> {
@@ -495,15 +501,22 @@ pub fn created_files(target: &Path, before: &BTreeSet<String>) -> Vec<String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let stem_dot = format!("{}.", &name[..name.len() - py_suffix(&name).len()]);
+    // Names compare as NFC: the file system may hand them back decomposed.
+    let nfc = |text: &str| nfc_normalize(text).unwrap_or_else(|_| text.to_string());
+    let stem_dot = nfc(&format!(
+        "{}.",
+        &name[..name.len() - py_suffix(&name).len()]
+    ));
+    let name = nfc(&name);
     let Ok(entries) = fs::read_dir(parent) else {
         return Vec::new();
     };
     let mut files: Vec<String> = entries
         .filter_map(Result::ok)
         .filter_map(|entry| {
-            let entry_name = entry.file_name().to_string_lossy().into_owned();
-            let full = parent.join(&entry_name).to_string_lossy().into_owned();
+            let raw_name = entry.file_name().to_string_lossy().into_owned();
+            let full = parent.join(&raw_name).to_string_lossy().into_owned();
+            let entry_name = nfc(&raw_name);
             ((entry_name == name || entry_name.starts_with(&stem_dot)) && !before.contains(&full))
                 .then_some(full)
         })
@@ -540,7 +553,7 @@ pub fn export_audio(
     let mut sizes: Vec<(String, u64)> = Vec::new();
     let rendered = wait_for(
         || {
-            if window_exists(EXPORT_WINDOW)? || window_exists(SAVE_WINDOW)? {
+            if !(window_gone(EXPORT_WINDOW) && window_gone(SAVE_WINDOW)) {
                 return Ok(false);
             }
             files = created_files(&target, &before);

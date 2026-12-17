@@ -247,11 +247,12 @@ def _window_exists(name: str, osascript: Callable[[str], str]) -> bool:
 def _wait_for(
     check: Callable[[], bool], *, timeout: float, sleep: Callable[[float], None], interval: float
 ) -> bool:
-    waited = 0.0
+    # Slept time ends it in tests; the wall clock bounds it when osascript or ping block.
+    waited, start = 0.0, time.monotonic()
     while True:
         if check():
             return True
-        if waited >= timeout:
+        if waited >= timeout or time.monotonic() - start >= timeout:
             return False
         sleep(interval)
         waited += interval
@@ -388,13 +389,32 @@ def save_set_as(
 
 
 def created_files(target: Path, before: set[str]) -> list[str]:
-    """Files named like target (same stem, any extensions) that were not in before."""
-    return sorted(
-        str(entry)
-        for entry in target.parent.iterdir()
-        if (entry.name == target.name or entry.name.startswith(f"{target.stem}."))
-        and str(entry) not in before
-    )
+    """Files named like target (same stem, any extensions) that were not in before.
+
+    Names compare as NFC: the file system may hand them back decomposed."""
+    name = unicodedata.normalize("NFC", target.name)
+    stem_dot = unicodedata.normalize("NFC", f"{target.stem}.")
+    files = []
+    for entry in target.parent.iterdir():
+        entry_name = unicodedata.normalize("NFC", entry.name)
+        if (entry_name == name or entry_name.startswith(stem_dot)) and str(entry) not in before:
+            files.append(str(entry))
+    return sorted(files)
+
+
+def _size(path: str) -> int:
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return 0
+
+
+def _window_gone(name: str, osascript: Callable[[str], str]) -> bool:
+    # Live can be slow to answer System Events while it renders: a failed check is "not yet".
+    try:
+        return not _window_exists(name, osascript)
+    except AppError:
+        return False
 
 
 def export_audio(
@@ -425,10 +445,10 @@ def export_audio(
     sizes: list[list[tuple[str, int]]] = [[]]
 
     def rendered() -> bool:
-        if _window_exists(_EXPORT_WINDOW, osascript) or _window_exists(_SAVE_WINDOW, osascript):
+        if not (_window_gone(_EXPORT_WINDOW, osascript) and _window_gone(_SAVE_WINDOW, osascript)):
             return False
         files[:] = created_files(target, before)
-        now = [(name, Path(name).stat().st_size) for name in files]
+        now = [(name, _size(name)) for name in files]
         # A size unchanged over one poll, and a Remote Script that answers, mean Live is done.
         stable = bool(now) and now == sizes[0]
         sizes[0] = now

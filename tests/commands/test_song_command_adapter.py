@@ -68,7 +68,9 @@ def _gui_stubs(monkeypatch, client: _UnsupportedClient) -> list[tuple[str, objec
     monkeypatch.setattr(song, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(song, "get_client", lambda _ctx: client)
     monkeypatch.setattr(
-        song, "new_set", lambda **_kw: calls.append(("new", None)) or {"created": True}
+        song,
+        "new_set",
+        lambda **_kw: calls.append(("new", None)) or {"created": True, "via": "gui"},
     )
     monkeypatch.setattr(
         song,
@@ -78,7 +80,10 @@ def _gui_stubs(monkeypatch, client: _UnsupportedClient) -> list[tuple[str, objec
     monkeypatch.setattr(
         song,
         "export_audio",
-        lambda path, **_kw: calls.append(("export", path)) or {"exported": True, "path": path},
+        lambda path, **_kw: (
+            calls.append(("export", path))
+            or {"exported": True, "path": path, "files": [path], "via": "gui"}
+        ),
     )
     return calls
 
@@ -89,10 +94,14 @@ def test_song_commands_fall_back_to_the_gui_only_when_live_lacks_the_api(
     client = _UnsupportedClient()
     calls = _gui_stubs(monkeypatch, client)
     saved = runner.invoke(cli_app, ["--output", "json", "song", "save", "--path", "/tmp/a.als"])
-    assert saved.exit_code == 0
+    exported = runner.invoke(
+        cli_app, ["--output", "json", "song", "export", "audio", "--path", "/tmp/a.wav"]
+    )
+    created = runner.invoke(cli_app, ["--output", "json", "song", "new"])
+    assert [saved.exit_code, exported.exit_code, created.exit_code] == [0, 0, 0]
     assert json.loads(saved.stdout)["result"] == {"saved": True, "path": "/tmp/a.als", "via": "gui"}
-    runner.invoke(cli_app, ["--output", "json", "song", "export", "audio", "--path", "/tmp/a.wav"])
-    runner.invoke(cli_app, ["--output", "json", "song", "new"])
+    assert json.loads(exported.stdout)["result"]["files"] == ["/tmp/a.wav"]
+    assert json.loads(created.stdout)["result"] == {"created": True, "via": "gui"}
     assert calls == [("save", "/tmp/a.als"), ("export", "/tmp/a.wav"), ("new", None)]
     assert client.closed
 
