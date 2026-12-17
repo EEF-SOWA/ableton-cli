@@ -35,7 +35,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 4. `clip-edit crop`: 세션 오디오 클립에서 `INTERNAL_ERROR`(exit 99), Boost 시그니처 불일치 메시지가 그대로 노출된다. MIDI 클립은 정상.
 5. `record set --count-in N`: `INTERNAL_ERROR`(exit 99) "property of 'Song' object has no setter". `--overdub`, `--session-record`, `--punch-in`은 정상. count-in은 Live API에서 읽기 전용이므로 `not_supported_by_live_api`로 막아야 한다.
 6. `plugin-window open`: 창이 닫혀 있을 때는 창을 연다(System Events 창 목록에 `AUDynamicsProcessor/11-Audio`가 생김). `plugin-window toggle`은 두 번 모두 창을 닫고 열었다. 결함: `toggle`로 창을 숨긴 직후 `open`은 `already_open: true`, `pressed: false`를 반환하고 창을 열지 않는다. 창 목록에는 세트 창만 있다. `open`은 AX 체크박스 `PluginEdit` 값만 믿는데, 이 값이 숨긴 창을 연 상태로 보고하는 것으로 보인다. 1차의 "toggle did not change state"도 같은 상태에서 나온 것으로 보인다. 다른 앱(Melodyne)이 앞에 오면 Live는 플러그인 창을 숨기므로, 창 목록은 Live를 앞에 둔 상태에서 읽었다. `uv run ableton-cli`(Python)도 같다: toggle로 숨긴 뒤 `open`이 `already_open: true`를 반환하고 창이 없다.
-7. `live-menu to-midi drums|melody`(Rust만): 세션 오디오 클립에서 "Convert ... is not available for this selection"(exit 20). `lom query clip is_convertible_to_midi`는 `true`다. 같은 세트, 같은 종류의 새 클립에서 비교했다.
+7. `live-menu to-midi drums|melody`(3차에는 Rust만으로 보였음. 4차에서 두 빌드 모두로 확인): 세션 오디오 클립에서 "Convert ... is not available for this selection"(exit 20). `lom query clip is_convertible_to_midi`는 `true`다. 같은 세트, 같은 종류의 새 클립에서 비교했다.
    - Rust 기본 경로: 2번 모두 실패, 트랙 수 그대로.
    - Python 기본 경로: 성공, "Drums to MIDI" 트랙이 생김.
    - Rust `--headless`, Python `--headless`: 둘 다 성공(3차). 4차에서 다른 트랙 헤더를 눌러 초점을 옮긴 뒤 다시 하니 두 빌드 모두 실패했다. 헤드리스 경로도 같은 결함이 있었다.
@@ -53,7 +53,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 - `device learn --name VerifyLearn`은 2차에서 `~/Library/Application Support/ableton-cli/device_profiles.json`을 새로 만들었다(별칭 1개). 원래 없던 파일이므로 스크래치패드로 옮겨 원래 상태로 되돌렸다.
 - `record capture-midi` 시험을 위해 Live의 Options > Computer MIDI Keyboard를 두 번 눌렀다. 체크 표시는 AX로 읽히지 않았다. 잡힌 노트가 8개(두 번째 연주분 없음)이므로 두 번째 누름 뒤에 꺼졌고, 처음 상태(꺼짐)로 돌아간 것으로 본다.
 - 2차 녹음 파일은 `~/Music/Ableton/Live Recordings/2026-12-17 200233 Temp Project`에 남았다(지우지 않음).
-- 4차: GitHub private 저장소 `<owner>/ableton-cli-plugin-smoke`와 로컬 `ableton-cli-plugin-smoke`를 남겼다. Remote Script를 네 번 다시 설치했다(백업은 `~/Music/Ableton/User Library/Remote Script Backups/`, `remote_config.json`은 그대로). Live를 `kill -9`로 네 번 끝내고 다시 열었다. 모두 스크래치 세트나 빈 세트가 열려 있을 때였다. PATH의 `ableton-cli`, `ableton-cli-mcp`를 새 Rust 빌드로 바꿨다(이전 바이너리는 스크래치패드에 사본).
+- 4차: GitHub private 저장소 `<owner>/ableton-cli-plugin-smoke`와 로컬 `ableton-cli-plugin-smoke`를 남겼다. Remote Script를 여러 번 다시 설치했다(백업은 `~/Music/Ableton/User Library/Remote Script Backups/`, `remote_config.json`은 그대로). Live를 `kill -9`로 다섯 번 끝내고 다시 열었다(복구 시험 1번, 수정본 적재 4번). 모두 스크래치 세트나 빈 세트가 열려 있을 때였다. PATH의 `ableton-cli`, `ableton-cli-mcp`를 새 Rust 빌드로 바꿨다(이전 바이너리는 스크래치패드에 사본).
 - 사용자 세트: `live-set save` 뒤 파일 크기가 3.9M에서 3.8M로 줄었다. `set lint`는 오류 0, 경고 0이고, 저장 전 백업과의 `set diff`는 비어 있다.
 
 ## 오프라인 명령 67개
@@ -108,7 +108,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | 4 `clip-edit crop` | 세션 오디오 클립을 `not_supported_by_live_api`로 막음(Live API 바인딩 한계: 워프, 루프 상태와 관계없이 항상 실패) | 오디오 exit 2, MIDI 정상 |
 | 5 `record set --count-in` | 다른 플래그를 바꾸기 전에 `not_supported_by_live_api` | exit 2, `--punch-in`도 바뀌지 않음 |
 | 6 `plugin-window open` | AX 체크박스 대신 창 목록(`<장치>/<트랙>`)으로 판단. 체크박스가 켜져 있는데 창이 없으면 다시 누름 | toggle로 숨긴 뒤 `open`이 창을 염. 다시 `open`은 `already_open: true` |
-| 7 `live-menu to-midi` | 클립을 고른 뒤 `application.view.focus_view("Detail/Clip")`으로 키보드 초점을 클립에 줌. 전경 경로와 `--headless` 경로 모두(두 빌드). 키 입력이 필요 없음 | 초점을 다른 트랙 헤더로 옮긴 상태에서 Rust와 Python, 전경과 `--headless` 4가지 모두 변환 성공. 새 트랙의 같은 칸(2번)에 클립이 생김 |
+| 7 `live-menu to-midi` | 클립을 고른 뒤 `application.view.focus_view("Detail/Clip")`으로 키보드 초점을 클립에 줌. 전경 경로와 `--headless` 경로 모두(두 빌드). 키 입력이 필요 없음 | 초점을 다른 트랙 헤더로 옮긴 상태에서 drums, melody, harmony, slice × Rust/Python × 전경/`--headless` 16가지 모두 성공. 새 트랙의 같은 칸에 클립이 생김. slice는 Live의 "Slice to New MIDI track" 대화상자를 연 채로 `dialog`를 돌려주고(설계대로), OK를 누르면 트랙이 생김 |
 | 8 `clip envelope set` | 점마다 `create_event`로 breakpoint를 씀. Live 12.4의 `create_event`는 `Live.Envelope.EnvelopeEvent` 하나를 받음. 시작 breakpoint는 `delete_events_in_range`로 지움. `shape lfo-square`는 모서리 앞에 유지 점을 추가 | `[{0,0.2},{2,0.8}]` → 이벤트 2개, `value_at_time` 0/1/1.9/3 = 0.2/0.5/0.77/0.8. square, ramp 모양도 맞음 |
 | 9 `remix mastering apply --yes` | 설정 단계가 방금 넣은 장치를 인덱스로 가리킴(기존 장치 수 + n) | 두 빌드에서 연속 실행 성공, 메인 장치 4 → 8 → 12 |
 | 10 Rust `plugins install/update/uninstall` | Python과 같은 인자, 검사, plan/dry-run 뒤 `NOT_IMPLEMENTED`(ADR-003) | 오프라인 출력이 Python과 바이트 단위로 같음 |
