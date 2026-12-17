@@ -15,7 +15,7 @@ uv run ableton-cli --version
 
 The following are treated as public/stable contracts:
 
-- README command surface (`song`, `transport`, `track`, `tracks`, `clip`, `arrangement`, `browser`, `device`, `synth`, `effect`, `batch`, `setup`)
+- README and `docs/reference.md` command surface (`song`, `transport`, `track`, `tracks`, `clip`, `arrangement`, `browser`, `device`, `synth`, `effect`, `batch`, `setup`)
 - JSON output envelope shape (`ok`, `command`, `args`, `result`, `error`)
 - fixed CLI exit codes and documented error codes
 - TCP JSONL protocol request/response envelope and protocol versioning rules

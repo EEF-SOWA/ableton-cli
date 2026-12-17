@@ -20,7 +20,8 @@ Guidance for coding agents working on `ableton-cli`. The user's direct request w
 
 Read what the task needs. The main sources are:
 
-- `README.md` — setup, commands, global options, protocol, security, exit codes.
+- `README.md` — setup, usage, security summary, exit codes.
+- `docs/reference.md` — command notes, global options, protocol, batch, offline `.als` editing, plugins.
 - `CONTRIBUTING.md` — workflow, contract boundary, quality harness, merge gates.
 - `skills/ableton-cli/SKILL.md` — command catalog.
 - `docs/skills/skill-actions.md` and `docs/skills/examples/*.json` — action names, mappings, examples.
@@ -54,7 +55,7 @@ Read what the task needs. The main sources are:
 
 These are public:
 
-- README command surface and documented command behavior.
+- README and `docs/reference.md` command surface and documented command behavior.
 - JSON envelope.
 - Exit codes and error codes.
 - TCP JSONL protocol envelope and version behavior.

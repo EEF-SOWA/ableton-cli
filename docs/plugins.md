@@ -2,7 +2,7 @@
 
 A plugin is a Python package, in its own repository, that adds one top-level command group:
 `ableton-cli <plugin> ...`. Users install it with
-`ableton-cli plugins install https://github.com/<owner>/<repo>` (see README, "Plugins").
+`ableton-cli plugins install https://github.com/<owner>/<repo>` (see [reference.md](reference.md#plugins)).
 
 ## Contract
 
