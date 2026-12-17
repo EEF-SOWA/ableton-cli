@@ -123,7 +123,7 @@ def live_menu_flatten(
         typer.Option("--yes", help="Confirm: replaces the frozen track's devices with audio."),
     ] = False,
 ) -> None:
-    """Flatten a frozen track (Edit > Flatten). Requires --yes."""
+    """Flatten a frozen track (Edit > Flatten; Live 12: Bounce Track in Place). Requires --yes."""
 
     def _run() -> dict[str, object]:
         if not (yes or get_runtime(ctx).confirm_destructive):

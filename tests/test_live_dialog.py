@@ -66,7 +66,11 @@ def test_read_live_dialog_returns_none_when_osascript_fails() -> None:
     def osascript(_script: str) -> str:
         raise OSError("not allowed assistive access")
 
-    assert read_live_dialog(osascript) is None
+    def desktop(_args: list[str]) -> dict[str, object]:
+        raise OSError("agent-desktop unavailable")
+
+    # The stub keeps the agent-desktop fallback off the real screen.
+    assert read_live_dialog(osascript, desktop) is None
 
 
 def test_wait_and_recover_polls_until_the_dialog_appears() -> None:
