@@ -27,16 +27,20 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 - `--plan`, `--dry-run`, `--record`/`--replay`, `--compact`, `--quiet`, human 출력, `--headless`: 정상.
 - 연결 실패는 exit 10, 프로토콜 불일치는 exit 13. `--log-file`은 파일을 만들지만 정상 실행에서는 아무것도 쓰지 않는다(Python도 같음, 설계대로로 보임).
 
-## 발견한 결함 (Rust와 Python 모두 같음: Remote Script 또는 공유 로직)
+## 발견한 결함 (7은 Rust만, 나머지는 Rust와 Python 모두 같음)
 1. `arrangement clip list`(트랙 미지정): Group/Return 트랙이 있는 세트에서 `INTERNAL_ERROR`(exit 99) "Main, Group and Return Tracks have no arrangement clips". 해당 트랙을 건너뛰어야 한다. `--track N`은 정상.
 2. `track meter get`: MIDI 출력 트랙에서 `INTERNAL_ERROR`(exit 99) "Tracks with MIDI output have no 'output_meter_left' property!". 오디오 트랙은 정상. INVALID_ARGUMENT로 막거나 meter 없음으로 답해야 한다.
 3. `clip-edit duplicate-loop`: 오디오 클립에서 `INTERNAL_ERROR`(exit 99) "only available for Midi clips". 사전 검증이 없다. MIDI 클립은 정상.
 4. `clip-edit crop`: 세션 오디오 클립에서 `INTERNAL_ERROR`(exit 99), Boost 시그니처 불일치 메시지가 그대로 노출된다. MIDI 클립은 정상.
 5. `record set --count-in N`: `INTERNAL_ERROR`(exit 99) "property of 'Song' object has no setter". `--overdub`, `--session-record`, `--punch-in`은 정상. count-in은 Live API에서 읽기 전용이므로 `not_supported_by_live_api`로 막아야 한다.
-6. `plugin-window open`: 창이 닫혀 있을 때는 창을 연다(System Events 창 목록에 `AUDynamicsProcessor/11-Audio`가 생김). `plugin-window toggle`은 두 번 모두 창을 닫고 열었다. 결함: `toggle`로 창을 숨긴 직후 `open`은 `already_open: true`, `pressed: false`를 반환하고 창을 열지 않는다. 창 목록에는 세트 창만 있다. `open`은 AX 체크박스 `PluginEdit` 값만 믿는데, 이 값이 숨긴 창을 연 상태로 보고하는 것으로 보인다. 1차의 "toggle did not change state"도 같은 상태에서 나온 것으로 보인다.
-7. `live-menu to-midi drums|melody`: 오디오 클립(세션)에서 "Convert ... is not available for this selection"(exit 20). 2차에서 새 오디오 트랙에 샘플을 넣고 Live를 앞에 둔 상태로 다시 돌렸다. `lom query clip is_convertible_to_midi`는 `true`인데 같은 오류가 났다. `view select --track --scene --clip` 후 `live-menu run Create "Convert Drums to New MIDI Track"`도 같았다. 트랙 헤더 클릭과 `view_select`로는 Live 메뉴가 보는 클립 선택이 되지 않는 것으로 보인다.
-9. `clip envelope set`(기본 `--mode replace`): 점 사이를 계단으로 채운다(`insert_step(start, 다음 점까지 길이, 값)`). 마지막 점은 길이 0으로 들어가서 유지되지 않는다. 예: `[{0, 0.2}, {2, 0.8}]`을 쓰면 `value_at_time`은 0.5와 1.9에서 0.2이고, 3에서는 0.8이 아니라 원래 값 0.37이다. t=0에서도 원래 값이 남는다. 도움말은 "breakpoints"라고만 하므로 선형 보간을 기대하게 한다. `--mode events`는 "Only mode=replace is currently supported"로 막힌다. `clip envelope shape`(ramp)는 0.9 → 0.153으로 정상 감소했다.
-10. `remix mastering apply --yes`: 빈 메인 트랙에서는 Utility, EQ Eight, Compressor, Limiter를 넣고 Limiter ceiling을 0.971로 맞췄다. 결함: 메인에 Utility가 이미 있으면 2단계 `master_effect_utility_set`이 "master device query matched multiple items"(`BATCH_STEP_FAILED`)로 멈춘다. 1단계에서 넣은 Utility는 지우지 않고 남긴다. 그래서 같은 명령을 다시 돌리면 항상 실패하고, 돌릴 때마다 Utility가 하나씩 늘어난다. Python도 같다.
+6. `plugin-window open`: 창이 닫혀 있을 때는 창을 연다(System Events 창 목록에 `AUDynamicsProcessor/11-Audio`가 생김). `plugin-window toggle`은 두 번 모두 창을 닫고 열었다. 결함: `toggle`로 창을 숨긴 직후 `open`은 `already_open: true`, `pressed: false`를 반환하고 창을 열지 않는다. 창 목록에는 세트 창만 있다. `open`은 AX 체크박스 `PluginEdit` 값만 믿는데, 이 값이 숨긴 창을 연 상태로 보고하는 것으로 보인다. 1차의 "toggle did not change state"도 같은 상태에서 나온 것으로 보인다. 다른 앱(Melodyne)이 앞에 오면 Live는 플러그인 창을 숨기므로, 창 목록은 Live를 앞에 둔 상태에서 읽었다. `uv run ableton-cli`(Python)도 같다: toggle로 숨긴 뒤 `open`이 `already_open: true`를 반환하고 창이 없다.
+7. `live-menu to-midi drums|melody`(Rust만): 세션 오디오 클립에서 "Convert ... is not available for this selection"(exit 20). `lom query clip is_convertible_to_midi`는 `true`다. 같은 세트, 같은 종류의 새 클립에서 비교했다.
+   - Rust 기본 경로: 2번 모두 실패, 트랙 수 그대로.
+   - Python 기본 경로: 성공, "Drums to MIDI" 트랙이 생김.
+   - Rust `--headless`, Python `--headless`: 둘 다 성공.
+   따라서 원인은 Rust `rust/app/src/gui/live_menu.rs`의 `select_track` 전경 경로(트랙 헤더 찾기와 클릭)로 좁혀진다. Remote Script와 메뉴 클릭은 같다. 1차에서 `view select` 후 `live-menu run Create "Convert Drums to New MIDI Track"`이 실패한 것도 Rust 빌드였다.
+8. `clip envelope set`(기본 `--mode replace`): 점 사이를 계단으로 채운다(`insert_step(start, 다음 점까지 길이, 값)`). 마지막 점은 길이 0으로 들어가서 유지되지 않는다. 예: `[{0, 0.2}, {2, 0.8}]`을 쓰면 `value_at_time`은 0.5와 1.9에서 0.2이고, 3에서는 0.8이 아니라 원래 값 0.37이다. t=0에서도 원래 값이 남는다. 도움말은 "breakpoints"라고만 하므로 선형 보간을 기대하게 한다. `--mode events`는 "Only mode=replace is currently supported"로 막힌다. `clip envelope shape`(ramp)는 0.9 → 0.153으로 정상 감소했다. Python 빌드로도 같은 결과다(0.5와 1.9에서 0.2, 3.0에서 원래 값 1.0).
+9. `remix mastering apply --yes`: 빈 메인 트랙에서는 Utility, EQ Eight, Compressor, Limiter를 넣고 Limiter ceiling을 0.971로 맞췄다. 결함: 메인에 Utility가 이미 있으면 2단계 `master_effect_utility_set`이 "master device query matched multiple items"(`BATCH_STEP_FAILED`)로 멈춘다. 1단계에서 넣은 Utility는 지우지 않고 남긴다. 그래서 같은 명령을 다시 돌리면 항상 실패하고, 돌릴 때마다 Utility가 하나씩 늘어난다. Python도 같다.
 
 ## 문서 차이
 - `skills/ableton-cli/SKILL.md`의 예시 `clip groove clear`, `mixer cue-routing set`, `scenes move`는 Live 12.4.6에서 항상 `not_supported_by_live_api`로 실패한다.
@@ -46,7 +50,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 ## 부수 효과
 - `session capture*`는 녹음 파일을 Live의 임시 프로젝트 폴더(`~/Music/Ableton/Live Recordings/...Temp Project`)에 남겼다.
 - `device learn --name VerifyLearn`은 2차에서 `~/Library/Application Support/ableton-cli/device_profiles.json`을 새로 만들었다(별칭 1개). 원래 없던 파일이므로 스크래치패드로 옮겨 원래 상태로 되돌렸다.
-- `record capture-midi` 시험을 위해 Live의 Options > Computer MIDI Keyboard를 켰다가 다시 껐다.
+- `record capture-midi` 시험을 위해 Live의 Options > Computer MIDI Keyboard를 두 번 눌렀다. 체크 표시는 AX로 읽히지 않았다. 잡힌 노트가 8개(두 번째 연주분 없음)이므로 두 번째 누름 뒤에 꺼졌고, 처음 상태(꺼짐)로 돌아간 것으로 본다.
 - 2차 녹음 파일은 `~/Music/Ableton/Live Recordings/2026-12-17 200233 Temp Project`에 남았다(지우지 않음).
 - 사용자 세트: `live-set save` 뒤 파일 크기가 3.9M에서 3.8M로 줄었다. `set lint`는 오류 0, 경고 0이고, 저장 전 백업과의 `set diff`는 비어 있다.
 
@@ -56,6 +60,9 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 | 상태 | 개수 |
 | --- | --- |
 | pass (쓰기 결과를 inspect/list/show로 되읽어 확인) | 56 |
+
+이 56개 중 `remix apply`, `remix mastering apply`는 2차에서 Live로 실행했으므로 전체 집계에서는 Live 쪽 상태로 옮겼다. 그래서 전체 집계의 오프라인 pass는 54개다.
+
 | expected-not-implemented (exit 20, `reason=not_implemented`) | 7 |
 | dry-run only | 1 (`install-remote-script`: 실제 설치는 격리 HOME이라도 실행하지 않음) |
 | fail | 3 |
@@ -65,7 +72,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-mix`, `remix setup-returns`, `remix setup-sidechain`, `remix device-chain apply`, `audio stems split`.
 
 ### 발견한 결함 (Rust만)
-8. `plugins install`, `plugins update`, `plugins uninstall`: Rust 빌드에 핸들러가 없다(`rust/app/src/commands.rs`는 `plugins list/sync/info`만 파싱한다). 어떤 인자든 usage 오류를 내고 JSON 봉투 없이 exit 2로 끝난다. `--plan`과 `--dry-run`에서도 같다. Python은 JSON 봉투로 답한다. 예: `--dry-run plugins uninstall nosuch`는 Python에서 exit 0 plan, Rust에서 exit 2.
+10. `plugins install`, `plugins update`, `plugins uninstall`: Rust 빌드에 핸들러가 없다(`rust/app/src/commands.rs`는 `plugins list/sync/info`만 파싱한다). 어떤 인자든 usage 오류를 내고 JSON 봉투 없이 exit 2로 끝난다. `--plan`과 `--dry-run`에서도 같다. Python은 JSON 봉투로 답한다. 예: `--dry-run plugins uninstall nosuch`는 Python에서 exit 0 plan, Rust에서 exit 2.
 
 ### Rust와 Python 출력 차이 (결함 아님)
 - `audio groove extract`: `velocity_scale` 4개 값이 소수 6번째 자리에서 다르다(0.957768 대 0.957769).
@@ -82,7 +89,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 
 ### 실행하지 않은 것
 - Python `plugins sync`(비어 있지 않은 manifest는 GitHub에서 설치함), `set plugins params --available`, `set plugins preset`/`configure`의 AU/VST2 경로, `--install-completion`/`--show-completion`.
-- 1차에서 빠졌던 `remix apply --yes`, `remix mastering apply --yes`는 2차에서 Live로 실행했다(위 결함 10과 아래 집계 참조).
+- 1차에서 빠졌던 `remix apply --yes`, `remix mastering apply --yes`는 2차에서 Live로 실행했다(위 결함 9와 아래 집계 참조).
 
 ## 전체 집계 (364개)
 스크립트로 364개 이름마다 상태를 정확히 하나씩 매겼다. 빈 이름과 중복은 없다.
@@ -101,10 +108,11 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | dry-run only | 2 |
 
 - `pass-noop-readback`: `live-dialog recover`. 복구 대화상자가 없을 때 `recovered: false`를 반환하고 `live-dialog status`도 대화상자 없음이다. 복구 대화상자는 Live가 비정상 종료해야 나오므로 시험하지 않았다.
-- partial 8개: `arrangement clip list`, `track meter get`, `clip-edit duplicate-loop`, `clip-edit crop`, `record set`, `plugin-window open`, `clip envelope set`, `remix mastering apply`(결함 1~6, 9, 10).
-- fail 4개: `live-menu to-midi`(결함 7), `plugins install/update/uninstall`(결함 8, Rust만).
+- partial 8개: `arrangement clip list`, `track meter get`, `clip-edit duplicate-loop`, `clip-edit crop`, `record set`, `plugin-window open`, `clip envelope set`, `remix mastering apply`(결함 1~6, 8, 9).
+- fail 4개: `live-menu to-midi`(결함 7), `plugins install/update/uninstall`(결함 10, Rust만).
 - dry-run only 2개: `install-remote-script`, `live-set restart`.
 - 2차 되읽기 기록은 명령 75개 + `record capture-midi`, `remix apply`, `remix mastering apply`, `plugin-window toggle`이다. 단언 실패는 `clip envelope set`과 `remix mastering apply` 재실행뿐이다.
+- `device preset set`: AU 플러그인은 프리셋이 "Default" 하나뿐이라 효과를 볼 수 없었다. VST2 Sylenth1(프리셋 512개)에서 0 → 1("ARP 303 Pulse")로 바뀌는 것을 `device preset list`로 확인했다.
 
 ## 부록: 명령별 상태
 | 명령 | 상태 |
