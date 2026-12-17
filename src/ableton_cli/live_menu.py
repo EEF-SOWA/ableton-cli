@@ -119,8 +119,6 @@ def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_AP
     osascript(f'tell application "{_escape_applescript_string(app)}" to activate')
 
 
-FOCUS_CLIP_GRID_SCRIPT = 'tell application "System Events" to key code 125'  # Down arrow
-
 # Live appends a track's state to the header title: "Cover Vox, Frozen", "Orig Vox, Deactivated"
 _HEADER_STATES = (", Frozen", ", Deactivated")
 
@@ -224,6 +222,22 @@ def _track_names(client: Any) -> list[str]:
     return [str(t["name"]) for t in client.tracks_list()["tracks"]]
 
 
+_APPLICATION_TARGET = {
+    "kind": "application",
+    **dict.fromkeys(
+        ("track", "clip", "scene", "track_ref", "device_ref", "chain", "note", "parameter", "index")
+    ),
+}
+
+
+def _select_clip(client: Any, track: int, clip: int, sleep: Callable[[float], None]) -> None:
+    """Select the clip and give the clip view keyboard focus: with focus elsewhere (a track
+    header click, another view) Live greys out the Convert items for a selected clip."""
+    client.view_select(track_ref=_index_ref(track), clip=clip)
+    client.lom_call(_APPLICATION_TARGET, "focus_view", ["Detail/Clip"])
+    sleep(0.3)
+
+
 def _select_track(
     client: Any,
     track: int,
@@ -251,8 +265,7 @@ def _select_track(
         client.view_select(track_ref=_index_ref(track))
         sleep(0.3)
         if clip is not None:
-            client.view_select(track_ref=_index_ref(track), clip=clip)
-            sleep(0.3)
+            _select_clip(client, track, clip, sleep)
         return
     if names.count(names[track]) > 1:
         # Headers are found by name; a duplicate could land the click on the other track.
@@ -277,14 +290,8 @@ def _select_track(
             raise _fail("The track header is not visible", "Scroll Live to show it.")
         click([points[names[track]]])
         sleep(0.3)
-        if clip is not None:
-            # The header click takes keyboard focus off the clip grid, which greys out the
-            # Convert items even after view_select; an arrow key puts focus back on the slots.
-            osascript(FOCUS_CLIP_GRID_SCRIPT)
-            sleep(0.3)
     if clip is not None:
-        client.view_select(track_ref=_index_ref(track), clip=clip)  # the clip last: menus act on it
-        sleep(0.3)
+        _select_clip(client, track, clip, sleep)  # the clip last: menus act on it
 
 
 def group_tracks(

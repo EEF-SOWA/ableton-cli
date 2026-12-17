@@ -44,6 +44,7 @@ class _FakeLive:
         self.polls = 0
         self.shown: list[str] = []
         self.selected: list[tuple[object, object]] = []
+        self.focused: list[str] = []
 
     def group(self, first: int, last: int) -> None:
         members = self.names[first : last + 1]
@@ -61,6 +62,11 @@ class _FakeLive:
 
     def view_select(self, track_ref: object = None, clip: object = None, **_: object) -> dict:
         self.selected.append((track_ref, clip))
+        return {}
+
+    def lom_call(self, target: dict[str, object], method: str, args: list[object]) -> dict:
+        assert (target["kind"], method) == ("application", "focus_view")
+        self.focused.append(str(args[0]))
         return {}
 
     def lom_get(self, target: dict[str, object]) -> dict[str, object]:

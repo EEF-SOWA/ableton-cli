@@ -38,8 +38,6 @@ class _Recorder:
     def osascript(self, script: str) -> str:
         if "click menu item" in script:
             self.events.append(("menu", script.split('"')[3]))
-        if "key code 125" in script:
-            self.events.append("focus clip grid")
         return self._base(script)
 
 
@@ -70,10 +68,11 @@ def test_to_midi_clicks_the_header_then_selects_the_clip_before_the_menu() -> No
 
     events = _run(lambda c, **kw: clip_to_midi(c, "slice", 1, 3, **kw), client)
 
-    # the header click drops keyboard focus from the clip grid; Down puts it back
-    assert events == [("header", _SNARE), "focus clip grid", ("menu", "Slice to New MIDI Track")]
+    assert events == [("header", _SNARE), ("menu", "Slice to New MIDI Track")]
     # the clip is selected last, so the header click cannot drop it
     assert client.selected[-1] == ({"mode": "index", "index": 1}, 3)
+    # the header click takes keyboard focus off the clip; the Convert items need it there
+    assert client.focused == ["Detail/Clip"]
 
 
 def test_run_with_track_clicks_the_header_before_the_menu() -> None:
@@ -219,3 +218,13 @@ def test_cli_run_destructive_item_without_yes_exits_2(runner, cli_app) -> None: 
 
     assert result.exit_code == ExitCode.INVALID_ARGUMENT.value, result.stdout
     assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_headless_to_midi_focuses_the_clip_view_without_clicks() -> None:
+    client = _FakeLive(["Kick", "Snare", "Hat"])
+
+    events = _run(lambda c, **kw: clip_to_midi(c, "drums", 1, 2, headless=True, **kw), client)
+
+    assert events == [("menu", "Convert Drums to New MIDI Track")]
+    assert client.selected[-1] == ({"mode": "index", "index": 1}, 2)
+    assert client.focused == ["Detail/Clip"]

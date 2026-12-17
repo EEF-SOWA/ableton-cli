@@ -135,8 +135,6 @@ fn click_menu(menu: &str, item: &str) -> Result<(), Stop> {
     }
 }
 
-const FOCUS_CLIP_GRID_SCRIPT: &str = "tell application \"System Events\" to key code 125"; // Down arrow
-
 fn activate() -> Result<(), Stop> {
     let script = format!(
         "tell application \"{}\" to activate",
@@ -267,6 +265,33 @@ fn track_flag(client: &mut AbletonClient, track: i64, key: &str) -> Result<bool,
     Ok(values.get(key).is_some_and(py_truthy))
 }
 
+/// Select the clip and give the clip view keyboard focus: with focus elsewhere (a track
+/// header click, another view) Live greys out the Convert items for a selected clip.
+fn select_clip(client: &mut AbletonClient, track: i64, clip: i64) -> Result<(), Stop> {
+    call(
+        client,
+        "view_select",
+        json!({
+            "track_ref": index_ref(track),
+            "scene": Value::Null,
+            "clip": clip,
+            "device_ref": Value::Null,
+        }),
+    )?;
+    call(
+        client,
+        "lom_call",
+        json!({
+            "kind": "application", "track": Value::Null, "clip": Value::Null,
+            "scene": Value::Null, "track_ref": Value::Null, "device_ref": Value::Null,
+            "chain": Value::Null, "note": Value::Null, "parameter": Value::Null,
+            "index": Value::Null, "method": "focus_view", "args": ["Detail/Clip"],
+        }),
+    )?;
+    thread::sleep(Duration::from_millis(300));
+    Ok(())
+}
+
 fn select_track(
     client: &mut AbletonClient,
     track: i64,
@@ -296,17 +321,7 @@ fn select_track(
         )?;
         thread::sleep(Duration::from_millis(300));
         if let Some(clip_idx) = clip {
-            call(
-                client,
-                "view_select",
-                json!({
-                    "track_ref": index_ref(track),
-                    "scene": Value::Null,
-                    "clip": clip_idx,
-                    "device_ref": Value::Null,
-                }),
-            )?;
-            thread::sleep(Duration::from_millis(300));
+            select_clip(client, track, clip_idx)?;
         }
         return Ok(());
     }
@@ -352,26 +367,9 @@ fn select_track(
         };
         macos::post_clicks(&[pt]);
         thread::sleep(Duration::from_millis(300));
-        if clip.is_some() {
-            // The header click takes keyboard focus off the clip grid, which greys out the
-            // Convert items even after view_select; an arrow key puts focus back on the slots.
-            macos::osascript(FOCUS_CLIP_GRID_SCRIPT, Duration::from_secs(15))
-                .map_err(|_| Stop::Fallback)?;
-            thread::sleep(Duration::from_millis(300));
-        }
     }
     if let Some(clip_idx) = clip {
-        call(
-            client,
-            "view_select",
-            json!({
-                "track_ref": index_ref(track),
-                "scene": Value::Null,
-                "clip": clip_idx,
-                "device_ref": Value::Null,
-            }),
-        )?;
-        thread::sleep(Duration::from_millis(300));
+        select_clip(client, track, clip_idx)?;
     }
     Ok(())
 }

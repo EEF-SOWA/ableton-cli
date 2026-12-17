@@ -10,11 +10,12 @@
 ## 게이트
 | 게이트 | 결과 |
 | --- | --- |
-| `uv run python -m ableton_cli.dev_checks` (ruff check, ruff format --check, pytest) | 1~3차 2052 passed. 4차 수정 뒤 2072 passed, EXIT 0 |
+| `uv run python -m ableton_cli.dev_checks` (ruff check, ruff format --check, pytest) | 1~3차 2052 passed. 4차 수정 뒤 2073 passed, EXIT 0 |
 | `cargo test --release` (`rust/app`) | 1~3차 226 + 17 + 2 passed. 4차 수정 뒤 236 + 17 + 2 + 2 passed, `cargo fmt --check`와 `cargo clippy --all-targets -D warnings` 통과 |
 | 364개 전 명령 `--dry-run` / `--plan` | 350/350 통과. 나머지 14개(install-*, config init/set, plugins install/update/uninstall/sync, live-set *, completion)는 아래에서 따로 검증 |
 | `doctor` | 11/11 PASS, 원격 명령 214/214 지원(4차 설치본으로 두 빌드 모두 다시 확인) |
-| `ableton-cli-mcp` stdio | initialize, tools/list(298개), tools/call `song_info`, `tracks_list` 정상 |
+| `ableton-cli-mcp` stdio | initialize, tools/list(298개), tools/call `song_info`, `tracks_list` 정상(1차, 4차 새 바이너리로 다시 확인) |
+| `./rust/safe-env.sh rust-anything app replay . --build rust/app/target/release/ableton-cli` | 4차 수정 뒤 809/809 passed |
 
 ## Live 명령
 상태별 개수는 아래 "전체 집계"에 있다. `live-set restart`는 사용자 규칙상 실제 재시작을 하지 않았다. `--yes` 없이 exit 2로 막히는 것과 dry-run, plan만 확인했다.
@@ -37,7 +38,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 7. `live-menu to-midi drums|melody`(Rust만): 세션 오디오 클립에서 "Convert ... is not available for this selection"(exit 20). `lom query clip is_convertible_to_midi`는 `true`다. 같은 세트, 같은 종류의 새 클립에서 비교했다.
    - Rust 기본 경로: 2번 모두 실패, 트랙 수 그대로.
    - Python 기본 경로: 성공, "Drums to MIDI" 트랙이 생김.
-   - Rust `--headless`, Python `--headless`: 둘 다 성공.
+   - Rust `--headless`, Python `--headless`: 둘 다 성공(3차). 4차에서 다른 트랙 헤더를 눌러 초점을 옮긴 뒤 다시 하니 두 빌드 모두 실패했다. 헤드리스 경로도 같은 결함이 있었다.
    4차 결론: Rust만의 문제가 아니었다. 3차의 Python 성공은 클립이 막 만들어져 초점이 클립 칸에 있었기 때문이다. 원인은 두 빌드의 `select_track` 전경 경로(헤더 클릭)다. Remote Script와 메뉴 클릭은 같다. 1차에서 `view select` 후 `live-menu run Create "Convert Drums to New MIDI Track"`이 실패한 것도 Rust 빌드였다.
 8. `clip envelope set`(기본 `--mode replace`): 점 사이를 계단으로 채운다(`insert_step(start, 다음 점까지 길이, 값)`). 마지막 점은 길이 0으로 들어가서 유지되지 않는다. 예: `[{0, 0.2}, {2, 0.8}]`을 쓰면 `value_at_time`은 0.5와 1.9에서 0.2이고, 3에서는 0.8이 아니라 원래 값 0.37이다. t=0에서도 원래 값이 남는다. 도움말은 "breakpoints"라고만 하므로 선형 보간을 기대하게 한다. `--mode events`는 "Only mode=replace is currently supported"로 막힌다. `clip envelope shape`(ramp)는 0.9 → 0.153으로 정상 감소했다. Python 빌드로도 같은 결과다(0.5와 1.9에서 0.2, 3.0에서 원래 값 1.0).
 9. `remix mastering apply --yes`: 빈 메인 트랙에서는 Utility, EQ Eight, Compressor, Limiter를 넣고 Limiter ceiling을 0.971로 맞췄다. 결함: 메인에 Utility가 이미 있으면 2단계 `master_effect_utility_set`이 "master device query matched multiple items"(`BATCH_STEP_FAILED`)로 멈춘다. 1단계에서 넣은 Utility는 지우지 않고 남긴다. 그래서 같은 명령을 다시 돌리면 항상 실패하고, 돌릴 때마다 Utility가 하나씩 늘어난다. Python도 같다.
@@ -60,13 +61,13 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 
 | 상태 | 개수 |
 | --- | --- |
-| pass (쓰기 결과를 inspect/list/show로 되읽어 확인) | 56 |
+| pass (쓰기 결과를 inspect/list/show로 되읽어 확인) | 56 (4차 뒤 59) |
 
-이 56개 중 `remix apply`, `remix mastering apply`는 2차에서 Live로 실행했으므로 전체 집계에서는 Live 쪽 상태로 옮겼다. 그래서 전체 집계의 오프라인 pass는 54개다.
+이 56개 중 `remix apply`, `remix mastering apply`는 2차에서 Live로 실행했으므로 전체 집계에서는 Live 쪽 상태로 옮겼다. 그래서 전체 집계의 오프라인 pass는 54개다. 4차에서 `plugins install/update/uninstall` 3개(결함 10)를 고쳐 pass로 옮겼으므로 57개가 됐다.
 
 | expected-not-implemented (exit 20, `reason=not_implemented`) | 7 |
 | dry-run only | 1 (`install-remote-script`: 이 단계에서는 dry-run만. 3차에서 실제 설치함) |
-| fail | 3 |
+| fail | 3 (4차에서 고쳐 pass로 옮김) |
 
 `clip notes export-midi`, `clip notes import-midi`, `clip notes groove extract`는 Live가 필요해서 Live 단계에서 통과로 셌다.
 
@@ -107,7 +108,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | 4 `clip-edit crop` | 세션 오디오 클립을 `not_supported_by_live_api`로 막음(Live API 바인딩 한계: 워프, 루프 상태와 관계없이 항상 실패) | 오디오 exit 2, MIDI 정상 |
 | 5 `record set --count-in` | 다른 플래그를 바꾸기 전에 `not_supported_by_live_api` | exit 2, `--punch-in`도 바뀌지 않음 |
 | 6 `plugin-window open` | AX 체크박스 대신 창 목록(`<장치>/<트랙>`)으로 판단. 체크박스가 켜져 있는데 창이 없으면 다시 누름 | toggle로 숨긴 뒤 `open`이 창을 염. 다시 `open`은 `already_open: true` |
-| 7 `live-menu to-midi` | 헤더 클릭 뒤 ↓ 키로 키보드 초점을 클립 칸에 되돌림(두 빌드) | 0번, 2번 칸 클립이 각각 새 트랙의 같은 칸으로 변환됨 |
+| 7 `live-menu to-midi` | 클립을 고른 뒤 `application.view.focus_view("Detail/Clip")`으로 키보드 초점을 클립에 줌. 전경 경로와 `--headless` 경로 모두(두 빌드). 키 입력이 필요 없음 | 초점을 다른 트랙 헤더로 옮긴 상태에서 Rust와 Python, 전경과 `--headless` 4가지 모두 변환 성공. 새 트랙의 같은 칸(2번)에 클립이 생김 |
 | 8 `clip envelope set` | 점마다 `create_event`로 breakpoint를 씀. Live 12.4의 `create_event`는 `Live.Envelope.EnvelopeEvent` 하나를 받음. 시작 breakpoint는 `delete_events_in_range`로 지움. `shape lfo-square`는 모서리 앞에 유지 점을 추가 | `[{0,0.2},{2,0.8}]` → 이벤트 2개, `value_at_time` 0/1/1.9/3 = 0.2/0.5/0.77/0.8. square, ramp 모양도 맞음 |
 | 9 `remix mastering apply --yes` | 설정 단계가 방금 넣은 장치를 인덱스로 가리킴(기존 장치 수 + n) | 두 빌드에서 연속 실행 성공, 메인 장치 4 → 8 → 12 |
 | 10 Rust `plugins install/update/uninstall` | Python과 같은 인자, 검사, plan/dry-run 뒤 `NOT_IMPLEMENTED`(ADR-003) | 오프라인 출력이 Python과 바이트 단위로 같음 |
@@ -120,6 +121,18 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 - `plugins sync`(비어 있지 않은 manifest): 사용자 허락을 받아 private 저장소 `<owner>/ableton-cli-plugin-smoke`를 만들었다. 스크래치 venv와 manifest에서 Python으로 시험했다. `install` 뒤 `smoke tempo`가 120.0을 반환했다. 패키지를 지운 뒤 `plugins list`는 `not_installed`를 보였다. `--require-confirmation`만 준 `sync`는 `CONFIRMATION_REQUIRED`(exit 20)였다. `--yes sync`는 다시 설치했고, 다음 `sync`는 `unchanged`였다. 새 커밋 뒤 `update`는 0.1.0 → 0.1.1이었다. `uninstall` 뒤 manifest는 비었다. Rust `sync`는 `NOT_IMPLEMENTED`(exit 20)다.
 - `live-dialog recover`(실제 복구): 사용자 허락을 받아 Live를 `kill -9`로 끝내고 다시 열었다. `live-dialog status`가 복구 대화상자를 읽었고, `recover`는 `recovered: true`였다. 저장하지 않은 "Drums to MIDI" 트랙들이 돌아왔다(강제 종료 직전의 마지막 변경 하나는 복구본에 없었다).
 - `plugin-window toggle`: 앞서 실패한 것은 다른 트랙의 장치가 선택돼 있었기 때문이다. 대상 장치를 선택하면 두 빌드 모두 열고 닫는다.
+
+### 4차 검토에서 찾은 것과 남은 것
+- 서브에이전트가 Rust에서 함께 바꾼 것(Python과 바이트 단위로 같은지 확인함):
+  - "requires an argument" 오류는 usage 두 줄 없이 오류 상자만 쓴다(Click이 문맥 없이 내는 오류). `--output`, 하위 명령 옵션 값 없음, 인자 없음, 잘못된 선택값, 모르는 옵션 5가지로 비교했다.
+  - bash 완성 스크립트의 `IFS=$'\n'`이 Typer처럼 실제 줄바꿈이 됐다. `--show-completion bash/zsh/fish`와 `--install-completion bash` 결과(.bashrc 포함)가 같다.
+  - Rust `plugins install/update`도 Python처럼 `git ls-remote`로 ref를 커밋으로 바꾼다. 실제 저장소로 `--dry-run plugins install`을 돌리면 두 빌드의 JSON이 같다(rev `88028eb…`).
+- 녹음 사례 `example-105/106`: 원래 녹음은 셸 감지를 켠 rust-anything 하네스에서 Python이 낸 출력이다. `cargo test`의 `app_cases`는 감지를 끄므로, toml에 하네스 환경을 맞추는 `env.add` 줄을 넣었다. rust-anything이 손으로 고친 사례로 보고 실패시켜서, 도구 안내대로 `rust-anything.cases.json`에서 두 항목의 digest를 지웠다. 두 하네스 모두 통과한다.
+- 바이너리 설치: `cp`로 서명된 실행 파일을 덮어쓰면 macOS가 새 `ableton-cli-mcp`를 SIGKILL(exit 137)로 죽였다. 이번 세션 중간부터 PATH의 MCP 서버가 뜨지 않았다. 새 파일로 복사한 뒤 `mv`로 바꾸어 고쳤고, stdio 스모크가 다시 통과한다.
+- `record set --count-in`의 도움말은 아직 이 옵션을 값 설명과 함께 보여 준다. 실행하면 항상 `not_supported_by_live_api`다. 도움말을 바꾸면 녹음된 help 출력도 바뀌므로 이번에는 고치지 않았다.
+- `device insert`는 Live의 `insert_device` 예외를 종류와 관계없이 INVALID_ARGUMENT로 바꾼다. Live가 던지는 예외 형식은 확인하지 못했다(메시지만 확인).
+- 계약 변경: `track|return-track|master meter get`의 `left`, `right`가 null을 허용한다(`tests/snapshots/public_contract_snapshot.json`).
+- `tests/test_mcp_server.py::test_run_interrupts_a_timed_out_child_so_its_cleanup_runs`가 cargo 빌드와 동시에 돈 전체 실행에서 한 번 실패했다. 혼자 3번 돌리면 통과하고, 마지막 전체 실행(2072 passed)에서도 통과했다. 부하에 따른 시간 문제로 보이며 원인은 확인하지 않았다.
 
 ### 실행하지 않은 것
 - `live-set restart`, `install-remote-script --restart-live`: 사용자 규칙상 Live 재시작 명령은 돌리지 않았다. 4차의 Live 재시작은 `kill -9`와 `open -a`로 했다. 이 두 명령은 dry-run, plan, `--yes` 없을 때 막히는 것만 확인했다.

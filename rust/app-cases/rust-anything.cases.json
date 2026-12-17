@@ -457,14 +457,6 @@
       "digest": "bf243e210c43242e8d8ce5bbd5f1d5671cab36d3057cf9f496d3f8d7d9abd3d8",
       "wild": []
     },
-    "example-105-install-completion": {
-      "digest": "848ed4ba3c9007282a5f8a172cd7ffb6ce48f348ea0c99376bcc9a5ed68b85b9",
-      "wild": []
-    },
-    "example-106-show-completion": {
-      "digest": "ebf2746258f8fe3a0be15c6a566aa3f64564d51f9c9e48fc908e2e47a1a3910b",
-      "wild": []
-    },
     "example-107-install-skill": {
       "digest": "10773b3556ee12682c6b6cf8c0cd8227ca13c8d9abd545547b98e5f78c698fc2",
       "wild": []
