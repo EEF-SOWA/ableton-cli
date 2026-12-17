@@ -3750,6 +3750,23 @@ def test_live_backend_scenes_move_errors_before_mutating() -> None:
     assert song.undo_steps_begun == 0
 
 
+def test_live_backend_scenes_move_failure_after_insert_points_to_undo() -> None:
+    surface = _scene_move_surface()
+    song = surface.song()
+    backend = LiveBackend(surface)
+
+    def refuse(target: _ClipSlot) -> None:
+        raise RuntimeError("track is frozen")
+
+    song.tracks[0].clip_slots[0].duplicate_clip_to = refuse  # type: ignore[method-assign]
+    with pytest.raises(CommandError) as exc:
+        backend.scenes_move(from_index=0, to_index=2)
+
+    assert exc.value.code == "INTERNAL_ERROR"
+    assert "undo once" in exc.value.hint
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
 _REPLACE_RESTORED = [
     "name",
     "color",
@@ -3851,18 +3868,43 @@ def test_live_backend_clip_file_replace_create_failure_closes_undo_step(tmp_path
     backend = LiveBackend(surface)
     new_file = _audio_file(tmp_path)
     slot = song.tracks[1].clip_slots[0]
-    slot.clip = _SessionAudioClip("/old/old.wav")
 
     def refuse(path: str) -> None:
         raise RuntimeError("unsupported file")
 
-    slot.create_audio_clip = refuse  # type: ignore[method-assign]
-    with pytest.raises(CommandError) as exc:
-        backend.clip_file_replace(1, 0, new_file)
+    def create_nothing(path: str) -> None:
+        return None
 
-    assert exc.value.code == "INTERNAL_ERROR"
-    assert "undo" in exc.value.hint.lower()
-    assert song.undo_steps_begun == song.undo_steps_ended == 1
+    for create in (refuse, create_nothing):
+        slot.clip = _SessionAudioClip("/old/old.wav")
+        slot.create_audio_clip = create  # type: ignore[method-assign]
+        with pytest.raises(CommandError) as exc:
+            backend.clip_file_replace(1, 0, new_file)
+        assert exc.value.code == "INTERNAL_ERROR"
+        assert "undo" in exc.value.hint.lower()
+    assert song.undo_steps_begun == song.undo_steps_ended == 2
+
+
+def test_live_backend_arrangement_clip_file_replace_reports_unkept_stretched_span(
+    tmp_path: Path,
+) -> None:
+    class _StretchedLoopClip(_ArrangementAudioClip):
+        # A looped clip dragged out over several loop lengths: the span is not the loop.
+        end_time = 20.0
+
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    track = surface.song().tracks[1]
+    old = _StretchedLoopClip("old", 4.0, "/old/old.wav")
+    old.loop_end = 4.0
+    track.arrangement_clips.append(old)
+
+    result = backend.arrangement_clip_file_replace(1, 0, _audio_file(tmp_path))
+
+    assert result["not_restored"] == ["end_time"]
+    assert "loop_end" in result["restored"]
+    new = track.arrangement_clips[0]
+    assert (new.loop_start, new.loop_end, new.end_time) == (0.0, 4.0, 8.0)
 
 
 def test_live_backend_arrangement_clip_file_replace_keeps_span(tmp_path: Path) -> None:

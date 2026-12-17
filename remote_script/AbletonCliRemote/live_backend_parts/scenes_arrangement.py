@@ -203,15 +203,27 @@ class LiveBackendScenesArrangementMixin:
             insert_at, source_at = to_index, from_index + 1
         with _undo_step(song):
             song.create_scene(insert_at)
-            for track_obj in tracks:
-                slots = list(track_obj.clip_slots)
-                source_slot, target_slot = slots[source_at], slots[insert_at]
-                if source_slot.has_clip:
-                    source_slot.duplicate_clip_to(target_slot)
-                target_slot.has_stop_button = source_slot.has_stop_button
-            self._copy_scene_props(source, self._ctx._scene_at(insert_at))
-            song.delete_scene(source_at)
+            try:
+                self._fill_moved_scene(tracks, source_at=source_at, insert_at=insert_at)
+                self._copy_scene_props(source, self._ctx._scene_at(insert_at))
+                song.delete_scene(source_at)
+            except Exception as exc:
+                raise CommandError(
+                    code="INTERNAL_ERROR",
+                    message=f"Scene move stopped after inserting the copy: {exc}",
+                    hint="The partial move is one undo step; undo once in Live to revert it.",
+                ) from exc
         return result
+
+    @staticmethod
+    def _fill_moved_scene(tracks: list[Any], *, source_at: int, insert_at: int) -> None:
+        for track_obj in tracks:
+            slots = list(track_obj.clip_slots)
+            source_slot, target_slot = slots[source_at], slots[insert_at]
+            if source_slot.has_clip:
+                source_slot.duplicate_clip_to(target_slot)
+            if target_slot.has_stop_button != source_slot.has_stop_button:
+                target_slot.has_stop_button = source_slot.has_stop_button
 
     @staticmethod
     def _copy_scene_props(source: Any, target: Any) -> None:
@@ -923,14 +935,21 @@ class LiveBackendScenesArrangementMixin:
         start_time = float(clip.start_time)
         end_time = float(clip.end_time)
         neighbours = self._arrangement_spans(track, exclude_index=index)
+
+        def recreate() -> int:
+            create_audio_clip(audio_path, start_time)
+            return self._created_arrangement_clip_index(track, start_time)
+
         with _undo_step(self._ctx._song()):
             delete_clip(clip)
-            create_replacement_audio_clip(create_audio_clip, audio_path, start_time)
-            new_index = self._created_arrangement_clip_index(track, start_time)
+            new_index = create_replacement_audio_clip(recreate, audio_path)
             new_clip = self._arrangement_clips(track)[new_index]
             restored, not_restored = tracks_clips._restore_audio_clip_props(new_clip, snapshot)
-            kept = self._keep_arrangement_end_time(new_clip, start_time, end_time)
-            (restored if kept else not_restored).append("end_time")
+        # The span follows the restored loop; a looped clip stretched over several
+        # loop lengths has no settable span, so it is reported, not forced.
+        new_end_time = self._ctx._safe_float(getattr(new_clip, "end_time", None))
+        kept = new_end_time is not None and math.isclose(new_end_time, end_time, abs_tol=1e-6)
+        (restored if kept else not_restored).append("end_time")
         # A longer new file can overwrite neighbouring clips before its end is restored.
         if self._arrangement_spans(track, exclude_index=new_index) != neighbours:
             lost.append("neighbour_clips")
@@ -951,24 +970,6 @@ class LiveBackendScenesArrangementMixin:
             for position, clip in enumerate(self._arrangement_clips(track))
             if position != exclude_index
         ]
-
-    def _keep_arrangement_end_time(self, clip: Any, start_time: float, end_time: float) -> bool:
-        # The arrangement span follows loop_end - loop_start (see
-        # _set_arrangement_audio_clip_span), so a mismatch is fixed through loop_end.
-        def ends_at_old_end() -> bool:
-            actual = self._ctx._safe_float(getattr(clip, "end_time", None))
-            return actual is not None and math.isclose(actual, end_time, abs_tol=1e-6)
-
-        if ends_at_old_end():
-            return True
-        loop_start = self._ctx._safe_float(getattr(clip, "loop_start", None))
-        if loop_start is None:
-            return False
-        try:
-            clip.loop_end = loop_start + (end_time - start_time)
-        except Exception:  # noqa: BLE001
-            return False
-        return ends_at_old_end()
 
     @staticmethod
     def _scene_from_session_spec(scene_spec: dict[str, Any]) -> tuple[int, float]:

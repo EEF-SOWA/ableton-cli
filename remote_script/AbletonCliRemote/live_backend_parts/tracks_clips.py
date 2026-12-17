@@ -40,15 +40,19 @@ def require_audio_file(audio_path: str) -> None:
         )
 
 
-def create_replacement_audio_clip(create: Callable[..., Any], *args: Any) -> None:
+def create_replacement_audio_clip(recreate: Callable[[], Any], audio_path: str) -> Any:
+    """Runs `recreate` after the old clip is gone; it returns the new clip or its index."""
     try:
-        create(*args)
+        created = recreate()
+        if created is None:
+            raise RuntimeError("no clip was created")
     except Exception as exc:  # noqa: BLE001
         raise CommandError(
             code="INTERNAL_ERROR",
-            message=f"Live could not create an audio clip from {args[0]}: {exc}",
+            message=f"Live could not create an audio clip from {audio_path}: {exc}",
             hint="The old clip was deleted in the same undo step; undo once in Live to restore it.",
         ) from exc
+    return created
 
 
 def clip_gain_db(clip_obj: Any) -> float | None:
@@ -884,10 +888,15 @@ class LiveBackendTracksClipsMixin:
                 hint="Use a Live version exposing ClipSlot.create_audio_clip (Live 12+).",
             )
         snapshot, lost = self._audio_clip_snapshot(clip_obj)
+
+        def recreate() -> Any:
+            create_audio_clip(audio_path)
+            return slot.clip if slot.has_clip else None
+
         with _undo_step(self._ctx._song()):
             slot.delete_clip()
-            create_replacement_audio_clip(create_audio_clip, audio_path)
-            restored, not_restored = self._restore_audio_clip_props(slot.clip, snapshot)
+            new_clip = create_replacement_audio_clip(recreate, audio_path)
+            restored, not_restored = self._restore_audio_clip_props(new_clip, snapshot)
         return {
             "track": track,
             "clip": clip,
