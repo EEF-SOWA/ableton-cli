@@ -135,6 +135,8 @@ fn click_menu(menu: &str, item: &str) -> Result<(), Stop> {
     }
 }
 
+const FOCUS_CLIP_GRID_SCRIPT: &str = "tell application \"System Events\" to key code 125"; // Down arrow
+
 fn activate() -> Result<(), Stop> {
     let script = format!(
         "tell application \"{}\" to activate",
@@ -350,6 +352,13 @@ fn select_track(
         };
         macos::post_clicks(&[pt]);
         thread::sleep(Duration::from_millis(300));
+        if clip.is_some() {
+            // The header click takes keyboard focus off the clip grid, which greys out the
+            // Convert items even after view_select; an arrow key puts focus back on the slots.
+            macos::osascript(FOCUS_CLIP_GRID_SCRIPT, Duration::from_secs(15))
+                .map_err(|_| Stop::Fallback)?;
+            thread::sleep(Duration::from_millis(300));
+        }
     }
     if let Some(clip_idx) = clip {
         call(

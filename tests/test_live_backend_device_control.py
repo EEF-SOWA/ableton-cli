@@ -617,3 +617,35 @@ def test_dispatch_device_active_set_requires_boolean() -> None:
         )
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+def test_device_insert_reports_lives_refusal_as_invalid_argument() -> None:
+    backend, track = _backend_with_editable_track()
+
+    def refuse(device_name: str, target_index: int | None = None) -> None:
+        raise RuntimeError(
+            f"Can not insert device '{device_name}': "
+            "Only audio effects can be inserted into an audio track."
+        )
+
+    track.insert_device = refuse  # type: ignore[method-assign]
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.device_insert(0, "Operator", -1)
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert "audio track" in exc_info.value.message
+
+
+def test_device_insert_reports_an_unknown_name_as_invalid_argument() -> None:
+    backend, track = _backend_with_editable_track()
+
+    def refuse(device_name: str, target_index: int | None = None) -> None:
+        raise ValueError(f"Device {device_name} not found.")
+
+    track.insert_device = refuse  # type: ignore[method-assign]
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.device_insert(0, "NoSuchDevice", -1)
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"

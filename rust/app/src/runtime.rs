@@ -68,6 +68,8 @@ struct Root {
     help: bool,
     install_completion: bool,
     show_completion: bool,
+    /// The shell named after `--install-completion`/`--show-completion`.
+    completion_shell: Option<String>,
 }
 
 impl Root {
@@ -139,7 +141,11 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if root.install_completion || root.show_completion {
-        return cli_surface::handle_completion(root.install_completion, root.show_completion, None);
+        return cli_surface::handle_completion(
+            root.install_completion,
+            root.show_completion,
+            root.completion_shell.as_deref(),
+        );
     }
     let Some((name, command_args)) = rest.split_first() else {
         cli_surface::print_help(root_node);
@@ -206,7 +212,12 @@ fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
         help: false,
         install_completion: false,
         show_completion: false,
+        completion_shell: None,
     };
+    // Typer's completion options take a shell name instead of detecting one.
+    let shell_choice =
+        std::env::var("_TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION").is_ok_and(|v| !v.is_empty());
+    let mut invalid_choice = None;
     let mut index = 0;
     while let Some(arg) = args
         .get(index)
@@ -232,6 +243,34 @@ fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
             ("--headless", None) => root.headless = true,
             ("--version", None) => root.version = true,
             ("--help", None) => root.help = true,
+            ("--install-completion" | "--show-completion", _) if shell_choice => {
+                let value = match inline_value {
+                    Some(value) => value,
+                    None => {
+                        let Some(value) = args.get(index) else {
+                            return Err(format!("Option '{name}' requires an argument."));
+                        };
+                        index += 1;
+                        value
+                    }
+                };
+                if name == "--install-completion" {
+                    root.install_completion = true;
+                } else {
+                    root.show_completion = true;
+                }
+                // Click converts choices after parsing, so a later usage error wins.
+                if !cli_surface::COMPLETION_SHELLS.contains(&value) {
+                    invalid_choice.get_or_insert(format!(
+                        "Invalid value for '{name}': {} is not one of {}.",
+                        pystr::repr_str(value),
+                        cli_surface::COMPLETION_SHELLS
+                            .map(|s| format!("'{s}'"))
+                            .join(", ")
+                    ));
+                }
+                root.completion_shell = Some(value.to_string());
+            }
             ("--install-completion", None) => root.install_completion = true,
             ("--show-completion", None) => root.show_completion = true,
             (
@@ -253,6 +292,10 @@ fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
             }
             _ => return Err(format!("No such option: {name}")),
         }
+    }
+    // `--help` and `--version` are eager, so they run before Click converts the choice.
+    if let Some(message) = invalid_choice.filter(|_| !root.help && !root.version) {
+        return Err(message);
     }
     Ok((root, &args[index..]))
 }

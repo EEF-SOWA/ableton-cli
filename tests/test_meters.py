@@ -132,3 +132,38 @@ def test_meter_commands_are_read_only(runner, cli_app, meter_client) -> None:
     )
 
     assert result.exit_code == 0, result.stdout
+
+
+def test_midi_output_track_reports_null_left_and_right() -> None:
+    readings = [
+        {"track": 2, "left": None, "right": None, "level": level, "is_playing": True}
+        for level in (0.2, 0.6)
+    ]
+
+    result = sample_meter(_reader(readings), samples=2, interval_ms=0, sleep=None)
+
+    assert result["left"] is None and result["right"] is None
+    assert result["level"] == {"peak": 0.6, "mean": pytest.approx(0.4)}
+
+
+def test_track_meter_command_passes_contract_with_null_channels(
+    runner, cli_app, meter_client, monkeypatch
+) -> None:
+    def midi_reading(track_ref: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "track": track_ref["index"],
+            "left": None,
+            "right": None,
+            "level": 0.5,
+            "is_playing": True,
+        }
+
+    monkeypatch.setattr(meter_client, "track_meter_get", midi_reading)
+    result = runner.invoke(
+        cli_app, ["--output", "json", "track", "meter", "get", "--track-index", "0"]
+    )
+
+    assert result.exit_code == 0, result.stdout
+    payload = json.loads(result.stdout)["result"]
+    assert payload["left"] is None and payload["right"] is None
+    assert payload["level"] == {"peak": 0.5, "mean": 0.5}

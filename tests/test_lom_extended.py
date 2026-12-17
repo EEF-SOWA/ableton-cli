@@ -172,10 +172,45 @@ def test_recording_flags_and_capture(live) -> None:  # noqa: ANN001
     song.punch_out = False
     song.count_in_duration = 0
     song.can_capture_midi = False
-    state = backend.record_set({"punch_in": True, "count_in": 2})
-    assert state["punch_in"] is True and state["count_in"] == 2
+    state = backend.record_set({"punch_in": True})
+    assert state["punch_in"] is True and state["count_in"] == 0
     with pytest.raises(CommandError):
         backend.capture_midi()
+
+
+def test_record_set_count_in_is_rejected_before_any_flag(live) -> None:  # noqa: ANN001
+    backend, surface, _track = live
+    song = surface.song()
+    song.session_record = False
+    song.arrangement_overdub = False
+    song.punch_in = False
+    song.punch_out = False
+    song.count_in_duration = 0
+
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(backend, "record_set", {"punch_in": True, "count_in": 2})
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert exc_info.value.details == {"reason": "not_supported_by_live_api"}
+    assert song.punch_in is False and song.count_in_duration == 0
+
+
+def test_duplicate_loop_and_crop_reject_audio_clips(live) -> None:  # noqa: ANN001
+    backend, _surface, track = live
+    clip = track.clip_slots[0].clip
+    clip.is_audio_clip = True
+
+    with pytest.raises(CommandError) as duplicate_exc:
+        backend.clip_duplicate_loop(2, 0)
+    with pytest.raises(CommandError) as crop_exc:
+        backend.clip_crop(2, 0)
+
+    assert duplicate_exc.value.code == "INVALID_ARGUMENT"
+    assert duplicate_exc.value.details is None
+    assert "MIDI" in duplicate_exc.value.hint
+    assert crop_exc.value.code == "INVALID_ARGUMENT"
+    assert crop_exc.value.details == {"reason": "not_supported_by_live_api"}
+    assert clip.calls == [] and clip.length == 4.0
 
 
 def test_every_enum_row_lists_names_and_rejects_others() -> None:
@@ -570,3 +605,28 @@ def test_lom_live12_4_6_extended_members(live) -> None:  # noqa: ANN001
     surface.application().browser = NS(full_refresh=lambda: refreshed.append(True))
     backend.lom_call({"kind": "browser"}, "full_refresh", [])
     assert refreshed == [True]
+
+
+def test_lom_call_envelope_create_event_uses_an_event_object(live, monkeypatch) -> None:  # noqa: ANN001
+    from remote_script.AbletonCliRemote import live_api
+
+    backend, _surface, track = live
+    param = NS(name="Cutoff")
+    track.devices[0].parameters = [param]
+    created: list[tuple[float, float]] = []
+
+    def create_event(*args: object) -> None:
+        if len(args) != 1:
+            raise TypeError("Python argument types did not match C++ signature")
+        created.append((args[0].time, args[0].value))  # type: ignore[attr-defined]
+
+    envelope = NS(create_event=create_event)
+    track.clip_slots[0].clip.automation_envelope = lambda _found: envelope
+    monkeypatch.setattr(
+        live_api, "Live", NS(Envelope=NS(EnvelopeEvent=lambda t, v: NS(time=t, value=v)))
+    )
+    target = {"kind": "envelope", "track": 2, "clip": 0, "device": 0, "parameter": 0}
+
+    backend.lom_call(target, "create_event", [2.0, 0.4])
+
+    assert created == [(2.0, 0.4)]

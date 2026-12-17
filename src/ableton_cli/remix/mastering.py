@@ -199,6 +199,23 @@ def apply_chain_plan(manifest: dict[str, Any], *, dry_run: bool) -> dict[str, An
     return {"dry_run": dry_run, "step_count": len(steps), "steps": steps}
 
 
+def pin_steps_to_inserted_devices(
+    steps: list[dict[str, Any]], existing_device_count: int
+) -> list[dict[str, Any]]:
+    """Point each set step at the device its preceding append inserts on main."""
+    # A name query matches older devices of the same kind, so target the new index instead.
+    pinned: list[dict[str, Any]] = []
+    inserted = existing_device_count - 1
+    for step in steps:
+        if step["name"] == "device_insert":
+            inserted += 1
+            pinned.append(step)
+            continue
+        device_ref = {"mode": "index", "index": inserted}
+        pinned.append({**step, "args": {**step["args"], "device_ref": device_ref}})
+    return pinned
+
+
 def mark_chain_applied(project: str | Path, batch_result: dict[str, Any]) -> dict[str, Any]:
     manifest_path = resolve_manifest_path(project)
     manifest = load_manifest(manifest_path)

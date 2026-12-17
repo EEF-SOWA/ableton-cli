@@ -180,3 +180,61 @@ def test_remix_mastering_cli_flow_outputs_json(
     }
     assert _payload(qa.stdout)["result"]["ok"] is True  # type: ignore[index]
     assert "mastering" in _payload(remix_qa.stdout)["result"]  # type: ignore[operator]
+
+
+class _FakeMasterClient:
+    def __init__(self, device_count: int) -> None:
+        self.device_count = device_count
+        self.batches: list[list[dict[str, object]]] = []
+
+    def master_devices_list(self) -> dict[str, object]:
+        return {"devices": [{"index": index} for index in range(self.device_count)]}
+
+    def execute_batch(self, steps: list[dict[str, object]]) -> dict[str, object]:
+        self.batches.append(steps)
+        return {"step_count": len(steps), "stopped_at": None, "results": []}
+
+
+def test_remix_mastering_apply_targets_devices_appended_after_existing_ones(
+    runner,
+    cli_app,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from ableton_cli.commands import remix
+
+    source = tmp_path / "source.wav"
+    _write_sine(source)
+    project_dir = tmp_path / "proj"
+    for argv in (
+        ["remix", "init", "--source", str(source), "--project", str(project_dir)],
+        ["remix", "mastering", "plan", "--project", str(project_dir / "remix_project.json")],
+    ):
+        result = runner.invoke(cli_app, ["--output", "json", *argv])
+        assert result.exit_code == 0, result.stdout
+    client = _FakeMasterClient(device_count=4)
+    monkeypatch.setattr(remix, "get_client", lambda _ctx: client)
+
+    apply = runner.invoke(
+        cli_app,
+        [
+            "--output",
+            "json",
+            "remix",
+            "mastering",
+            "apply",
+            "--project",
+            str(project_dir / "remix_project.json"),
+            "--yes",
+        ],
+    )
+
+    assert apply.exit_code == 0, apply.stdout
+    sent = client.batches[0]
+    refs = [step["args"]["device_ref"] for step in sent if step["name"] != "device_insert"]  # type: ignore[index]
+    assert refs == [
+        {"mode": "index", "index": 4},
+        {"mode": "index", "index": 4},
+        {"mode": "index", "index": 7},
+    ]
+    assert _payload(apply.stdout)["result"]["steps"] == sent  # type: ignore[index]

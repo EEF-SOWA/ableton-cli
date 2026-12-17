@@ -8,9 +8,12 @@ from remote_script.AbletonCliRemote.live_backend import LiveBackend
 
 
 class _FakeEnvelope:
+    """Like Live, a new envelope starts with a breakpoint at t=0 holding the current value."""
+
     def __init__(self, *, supports_create_event: bool = True) -> None:
         self.steps: list[tuple[float, float, float]] = []
-        self.events: list[tuple[float, float]] = []
+        self.events: list[tuple[float, float]] = [(0.0, 0.5)]
+        self.calls: list[str] = []
         if supports_create_event:
             self.create_event = self._create_event
 
@@ -18,7 +21,13 @@ class _FakeEnvelope:
         self.steps.append((float(time), float(length), float(value)))
 
     def _create_event(self, time: float, value: float) -> None:
+        self.calls.append("create_event")
         self.events.append((float(time), float(value)))
+
+    def delete_events_in_range(self, start: float, end: float) -> None:
+        # Half-open, so tests do not depend on Live including the range end.
+        self.calls.append("delete_events_in_range")
+        self.events = [event for event in self.events if not start <= event[0] < end]
 
 
 def _attach_envelope_support(
@@ -63,15 +72,33 @@ _POINTS = [
 ]
 
 
-def test_clip_envelope_set_creates_envelope_and_inserts_steps() -> None:
+def test_clip_envelope_set_replace_writes_one_breakpoint_per_point() -> None:
     backend, envelopes = _backend_with_envelope_capable_clip()
 
     result = backend.clip_envelope_set(0, 0, 0, 0, _POINTS, "replace")
 
     assert result["point_count"] == 3
     assert len(envelopes) == 1
-    steps = next(iter(envelopes.values())).steps
-    assert steps == [(0.0, 1.0, 0.1), (1.0, 1.0, 0.5), (2.0, 0.0, 0.9)]
+    envelope = next(iter(envelopes.values()))
+    assert envelope.steps == []
+    assert envelope.events == [(0.0, 0.1), (1.0, 0.5), (2.0, 0.9)]
+    assert envelope.calls == ["delete_events_in_range"] + ["create_event"] * 3
+
+
+def test_clip_envelope_set_replace_single_point_at_zero_replaces_initial_breakpoint() -> None:
+    backend, envelopes = _backend_with_envelope_capable_clip()
+
+    backend.clip_envelope_set(0, 0, 0, 0, [{"time": 0.0, "value": 0.2}], "replace")
+
+    assert next(iter(envelopes.values())).events == [(0.0, 0.2)]
+
+
+def test_clip_envelope_set_replace_drops_initial_breakpoint_before_late_first_point() -> None:
+    backend, envelopes = _backend_with_envelope_capable_clip()
+
+    backend.clip_envelope_set(0, 0, 0, 0, [{"time": 1.0, "value": 0.2}], "replace")
+
+    assert next(iter(envelopes.values())).events == [(1.0, 0.2)]
 
 
 def test_clip_envelope_set_replace_mode_clears_existing_envelope_first() -> None:
@@ -288,11 +315,42 @@ def test_dispatch_clip_envelope_set_accepts_events_mode() -> None:
     assert next(iter(envelopes.values())).events == [(0.0, 0.1), (1.0, 0.5), (2.0, 0.9)]
 
 
-def test_clip_envelope_set_events_mode_raises_not_supported_when_create_event_missing() -> None:
+def test_clip_envelope_set_raises_not_supported_when_create_event_missing() -> None:
     backend, _envelopes = _backend_with_envelope_capable_clip(supports_create_event=False)
 
     with pytest.raises(CommandError) as exc_info:
-        backend.clip_envelope_set(0, 0, 0, 0, _POINTS, "events")
+        backend.clip_envelope_set(0, 0, 0, 0, _POINTS, "replace")
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
     assert exc_info.value.details == {"reason": "not_supported_by_live_api"}
+
+
+def test_create_envelope_event_falls_back_to_an_event_object(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Live 12.4 rejects create_event(time, value) and takes one EnvelopeEvent.
+    from types import SimpleNamespace
+
+    from remote_script.AbletonCliRemote import live_api
+
+    class _Event:
+        def __init__(self, time: float, value: float) -> None:
+            self.time = time
+            self.value = value
+
+    created: list[tuple[float, float]] = []
+
+    class _Envelope:
+        def create_event(self, *args: object) -> None:
+            if len(args) != 1:
+                raise TypeError("Python argument types did not match C++ signature")
+            event = args[0]
+            created.append((event.time, event.value))  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(
+        live_api, "Live", SimpleNamespace(Envelope=SimpleNamespace(EnvelopeEvent=_Event))
+    )
+
+    live_api.create_envelope_event(_Envelope(), 2.0, 0.8)
+
+    assert created == [(2.0, 0.8)]

@@ -28,8 +28,9 @@ tell application "System Events" to tell process "Live"
         if (value of attribute "AXIdentifier" of e) is ""#;
 
 const PRESS_SCRIPT_SUFFIX: &str = r#"" then
-          if ((value of e) as text) is "1" then return "open"
+          set was_on to ((value of e) as text) is "1"
           perform action "AXPress" of e
+          if was_on then return "pressed_on"
           return "pressed"
         end if
       end try
@@ -44,6 +45,35 @@ pub fn is_plugin_window_open(windows: &[WindowInfo], device: &str) -> bool {
     windows
         .iter()
         .any(|w| pystr::casefold(&w.title).contains(&needle))
+}
+
+fn wait_plugin_window_open(device: &str) -> bool {
+    (0..POLL_ATTEMPTS).any(|_| {
+        thread::sleep(Duration::from_millis(POLL_MS));
+        is_plugin_window_open(&macos::list_onscreen_windows(), device)
+    })
+}
+
+/// Make the window open: `Ok(true)` if it already was, `Ok(false)` after pressing, `Err(cause)`.
+fn ensure_window_open(
+    is_open: &mut dyn FnMut() -> bool,
+    wait_open: &mut dyn FnMut() -> bool,
+    press: &mut dyn FnMut() -> Result<String, String>,
+) -> Result<bool, String> {
+    if is_open() {
+        return Ok(true);
+    }
+    let mut outcome = press()?;
+    // The wrench stays on while Command+Option+P hides the window, so that press turned it
+    // off; press again unless it showed the window after all.
+    if outcome == "pressed_on" && !wait_open() {
+        outcome = press()?;
+    }
+    if outcome == "pressed" || outcome == "pressed_on" {
+        Ok(false)
+    } else {
+        Err("no accessibility element with that identifier".to_string())
+    }
 }
 
 pub fn toggle_plugin_window(device: &str, app: &str) -> Result<Map<String, Value>, Stop> {
@@ -131,47 +161,81 @@ pub fn open_plugin_window(
         }),
     )?;
 
+    let params = call(
+        client,
+        "device_parameters_list",
+        json!({
+            "track_ref": { "mode": "index", "index": track },
+            "device_ref": { "mode": "index", "index": device },
+        }),
+    )?;
+    let name = params
+        .get("device_name")
+        .and_then(Value::as_str)
+        .ok_or(Stop::Fallback)?
+        .to_string();
+    // Live titles a plug-in window "<device>/<track>"; the track tells instances apart.
+    let tracks = call(client, "tracks_list", json!({}))?;
+    let track_name = usize::try_from(track)
+        .ok()
+        .and_then(|i| {
+            tracks
+                .get("tracks")?
+                .as_array()?
+                .get(i)?
+                .get("name")?
+                .as_str()
+        })
+        .ok_or(Stop::Fallback)?;
+    let title = format!("{name}/{track_name}");
+
     macos::open_app(app)?;
     thread::sleep(Duration::from_millis(500));
 
     let identifier = format!("TrackView.Device[{device}].TitleBar.PluginEdit");
     let script = format!("{PRESS_SCRIPT_PREFIX}{identifier}{PRESS_SCRIPT_SUFFIX}");
-    let (outcome, cause) = match macos::osascript(&script, Duration::from_secs(60)) {
-        Ok(out) => (
-            out.trim().to_string(),
-            "no accessibility element with that identifier".to_string(),
-        ),
-        Err(err) => (String::new(), err.message().to_string()),
-    };
+    // Read windows with Live in front: Live hides plug-in windows while another app is.
+    let outcome = ensure_window_open(
+        &mut || is_plugin_window_open(&macos::list_onscreen_windows(), &title),
+        &mut || wait_plugin_window_open(&title),
+        &mut || {
+            macos::osascript(&script, Duration::from_secs(60))
+                .map(|out| out.trim().to_string())
+                .map_err(|err| err.message().to_string())
+        },
+    );
 
-    if outcome != "pressed" && outcome != "open" {
-        let details = output::object(json!({
-            "ax_identifier": identifier,
-            "cause": cause,
-        }));
-        return Err(AppError::with_code(
-            "INTERNAL_ERROR",
-            format!(
-                "could not press the plug-in window button of device {device} on track {track}"
-            ),
-            Some(
-                "Live now shows the device selected in Detail View. Remaining manual step: \
+    let already_open = match outcome {
+        Ok(already_open) => already_open,
+        Err(cause) => {
+            let details = output::object(json!({
+                "ax_identifier": identifier,
+                "cause": cause,
+            }));
+            return Err(AppError::with_code(
+                "INTERNAL_ERROR",
+                format!(
+                    "could not press the plug-in window button of device {device} on track {track}"
+                ),
+                Some(
+                    "Live now shows the device selected in Detail View. Remaining manual step: \
                  click the wrench (Show/Hide Plug-In Window) in the device title bar. To automate \
                  it, allow the terminal app under System Settings > Privacy & Security > \
                  Accessibility."
-                    .to_string(),
-            ),
-            ExitCode::ExecutionFailed,
-            Some(details),
-        )
-        .into());
-    }
+                        .to_string(),
+                ),
+                ExitCode::ExecutionFailed,
+                Some(details),
+            )
+            .into());
+        }
+    };
 
     Ok(output::object(json!({
         "track_index": track,
         "device_index": device,
-        "pressed": outcome == "pressed",
-        "already_open": outcome == "open",
+        "pressed": !already_open,
+        "already_open": already_open,
     })))
 }
 
@@ -192,5 +256,56 @@ mod tests {
         }];
         assert!(is_plugin_window_open(&windows, "silk"));
         assert!(!is_plugin_window_open(&windows, "Serum"));
+        // `open` matches "<device>/<track>", so the same plug-in on another track does not count.
+        assert!(is_plugin_window_open(&windows, "silk/5-Audio"));
+        assert!(!is_plugin_window_open(&windows, "Silk/2-Audio"));
+    }
+
+    fn run_open(
+        open_now: bool,
+        appears_after_press: bool,
+        outcomes: &[&str],
+    ) -> (Result<bool, String>, usize) {
+        let mut outcomes: Vec<String> = outcomes.iter().map(|o| (*o).to_string()).collect();
+        let mut presses = 0;
+        let result = ensure_window_open(&mut || open_now, &mut || appears_after_press, &mut || {
+            presses += 1;
+            Ok(outcomes.remove(0))
+        });
+        (result, presses)
+    }
+
+    #[test]
+    fn open_leaves_a_visible_window_alone() {
+        assert_eq!(run_open(true, false, &[]), (Ok(true), 0));
+    }
+
+    #[test]
+    fn open_presses_the_wrench_of_a_closed_window() {
+        assert_eq!(run_open(false, false, &["pressed"]), (Ok(false), 1));
+    }
+
+    #[test]
+    fn open_shows_a_hidden_window_whose_wrench_is_still_on() {
+        assert_eq!(run_open(false, true, &["pressed_on"]), (Ok(false), 1));
+    }
+
+    #[test]
+    fn open_presses_again_when_the_first_press_only_turned_the_wrench_off() {
+        assert_eq!(
+            run_open(false, false, &["pressed_on", "pressed"]),
+            (Ok(false), 2)
+        );
+    }
+
+    #[test]
+    fn open_reports_a_missing_wrench() {
+        assert_eq!(
+            run_open(false, false, &[""]),
+            (
+                Err("no accessibility element with that identifier".to_string()),
+                1
+            )
+        );
     }
 }

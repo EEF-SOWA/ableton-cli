@@ -56,6 +56,16 @@ def _is_open(windows: list[WindowInfo], device: str) -> bool:
     return any(needle in window.title.casefold() for window in windows)
 
 
+def _wait_open(
+    list_windows: Callable[[], list[WindowInfo]], device: str, sleep: Callable[[float], None]
+) -> bool:
+    for _ in range(_POLL_ATTEMPTS):
+        sleep(_POLL_SECONDS)
+        if _is_open(list_windows(), device):
+            return True
+    return False
+
+
 def toggle_plugin_window(
     device: str,
     *,
@@ -111,8 +121,9 @@ tell application "System Events" to tell process "Live"
       set e to contents of r
       try
         if (value of attribute "AXIdentifier" of e) is "{identifier}" then
-          if ((value of e) as text) is "1" then return "open"
+          set was_on to ((value of e) as text) is "1"
           perform action "AXPress" of e
+          if was_on then return "pressed_on"
           return "pressed"
         end if
       end try
@@ -124,7 +135,7 @@ end tell
 
 
 def _press_plugin_edit(identifier: str) -> str:
-    """Press the wrench checkbox: "pressed", "open" if already on, "" if not found."""
+    """Press the wrench checkbox: "pressed", "pressed_on" if it was on, "" if not found."""
     # Walking Live's whole accessibility tree takes seconds, so allow longer than a dialog read.
     result = subprocess.run(
         ["osascript", "-e", _PRESS_SCRIPT.format(identifier=identifier)],
@@ -144,12 +155,13 @@ def open_plugin_window(
     device: int,
     *,
     app: str = DEFAULT_APP,
+    list_windows: Callable[[], list[WindowInfo]] = list_onscreen_windows,
     activate: Callable[[str], None] = _activate,
     press: Callable[[str], str] = _press_plugin_edit,
     sleep: Callable[[float], None] = time.sleep,
     platform: str = sys.platform,
 ) -> dict[str, Any]:
-    """Open a device's plug-in window, also one never opened in this Live session."""
+    """Open a device's plug-in window, also one never opened in this Live session or hidden."""
     if platform != "darwin":
         raise AppError(
             error_code=ErrorCode.UNSUPPORTED_OS,
@@ -162,16 +174,34 @@ def open_plugin_window(
         track_ref={"mode": "index", "index": track},
         device_ref={"mode": "index", "index": device},
     )
+    name = client.device_parameters_list(
+        track_ref={"mode": "index", "index": track},
+        device_ref={"mode": "index", "index": device},
+    )["device_name"]
+    # Live titles a plug-in window "<device>/<track>"; the track tells instances apart.
+    title = f"{name}/{client.tracks_list()['tracks'][track]['name']}"
     activate(app)
     sleep(0.5)
+    # Read windows with Live in front: Live hides plug-in windows while another app is.
+    if _is_open(list_windows(), title):
+        return {
+            "track_index": track,
+            "device_index": device,
+            "pressed": False,
+            "already_open": True,
+        }
     identifier = _PLUGIN_EDIT_ID.format(device=device)
     try:
         outcome = press(identifier)
+        # The wrench stays on while Command+Option+P hides the window, so that press turned it
+        # off; press again unless it showed the window after all.
+        if outcome == "pressed_on" and not _wait_open(list_windows, title, sleep):
+            outcome = press(identifier)
     except (OSError, subprocess.SubprocessError) as exc:
         outcome, cause = "", str(exc)
     else:
         cause = "no accessibility element with that identifier"
-    if outcome not in {"pressed", "open"}:
+    if outcome not in {"pressed", "pressed_on"}:
         raise AppError(
             error_code=ErrorCode.INTERNAL_ERROR,
             message=(
@@ -186,9 +216,4 @@ def open_plugin_window(
             exit_code=ExitCode.EXECUTION_FAILED,
             details={"ax_identifier": identifier, "cause": cause},
         )
-    return {
-        "track_index": track,
-        "device_index": device,
-        "pressed": outcome == "pressed",
-        "already_open": outcome == "open",
-    }
+    return {"track_index": track, "device_index": device, "pressed": True, "already_open": False}

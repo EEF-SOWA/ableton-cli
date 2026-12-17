@@ -55,6 +55,34 @@ def test_return_track_and_master_meters() -> None:
     }
 
 
+class _MidiOutputTrack(_Track):
+    """Live raises on output_meter_left/right for a track with MIDI output."""
+
+    has_audio_output = False
+    output_meter_level = 0.7
+
+    @property
+    def output_meter_left(self) -> float:
+        raise RuntimeError("Tracks with MIDI output have no 'output_meter_left' property!")
+
+    @property
+    def output_meter_right(self) -> float:
+        raise RuntimeError("Tracks with MIDI output have no 'output_meter_right' property!")
+
+
+def test_track_meter_on_midi_output_track_reports_level_only() -> None:
+    backend = _backend()
+    backend.context._song().tracks[0] = _MidiOutputTrack(
+        name="MIDI Out", has_audio_input=False, has_midi_input=True
+    )
+
+    result = dispatch_command(
+        backend, "track_meter_get", {"track_ref": {"mode": "index", "index": 0}}
+    )
+
+    assert result == {"track": 0, "left": None, "right": None, "level": 0.7, "is_playing": True}
+
+
 def test_missing_meter_api_fails_explicitly() -> None:
     backend = LiveBackend(_SurfaceStub())
 

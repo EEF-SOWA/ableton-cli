@@ -3824,6 +3824,42 @@ def test_live_backend_arrangement_clip_list_supports_all_tracks_and_filter() -> 
     assert listed_track_1["clips"][0]["is_midi_clip"] is False
 
 
+class _GroupTrack:
+    """A group track: Live raises on arrangement_clips (Main, Group and Return Tracks)."""
+
+    name = "Group"
+    is_foldable = True
+
+    @property
+    def arrangement_clips(self) -> list[Any]:
+        raise RuntimeError("Main, Group and Return Tracks have no arrangement clips")
+
+
+def test_live_backend_arrangement_clip_list_skips_group_tracks() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.arrangement_clip_create(track=0, start_time=4.0, length=4.0, audio_path=None)
+    surface.song().tracks.insert(0, _GroupTrack())
+
+    listed_all = backend.arrangement_clip_list(track=None)
+
+    assert listed_all["clip_count"] == 1
+    assert listed_all["clips"][0]["track"] == 1
+    assert listed_all["clips"][0]["start_time"] == 4.0
+
+
+def test_live_backend_arrangement_clip_list_rejects_group_track_filter() -> None:
+    surface = _SurfaceStub()
+    surface.song().tracks.insert(0, _GroupTrack())
+    backend = LiveBackend(surface)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.arrangement_clip_list(track=0)
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert "group track" in exc_info.value.message
+
+
 def test_live_backend_arrangement_clip_list_requires_arrangement_clips_api() -> None:
     class _TrackWithoutArrangementClips:
         def __init__(self, original: _Track) -> None:
@@ -4824,3 +4860,13 @@ def test_live_backend_arrangement_clip_gain_set_on_midi_clip_is_invalid_argument
         backend.arrangement_clip_gain_set(0, 0, -3.0)
 
     assert exc_info.value.code == RemoteErrorCode.INVALID_ARGUMENT
+
+
+def test_live_backend_create_clip_rejects_an_audio_track() -> None:
+    backend = LiveBackend(_SurfaceStub())
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.create_clip(1, 0, 4.0)  # "Track 2" is an audio track
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert not backend.context._clip_slot_at(1, 0).has_clip

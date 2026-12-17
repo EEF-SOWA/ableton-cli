@@ -262,6 +262,9 @@ pub fn parse(tail: &[String]) -> Option<EnvelopeCmd> {
     }
 }
 
+/// Width of an lfo-square edge in beats (matches Python's envelope_shapes.SQUARE_EDGE_BEATS).
+const SQUARE_EDGE_BEATS: f64 = 0.001;
+
 fn generate_shape_points(
     shape: &str,
     from_value: f64,
@@ -299,7 +302,7 @@ fn generate_shape_points(
 
     let res = resolution as usize;
     let periodic = matches!(shape, "lfo-sine" | "lfo-square");
-    let mut points = Vec::with_capacity(res);
+    let mut points: Vec<Value> = Vec::with_capacity(res);
     for index in 0..res {
         let t_norm = if res == 1 {
             0.0
@@ -333,6 +336,13 @@ fn generate_shape_points(
         };
         if !time.is_finite() || !value.is_finite() {
             return Err(Stop::Fallback);
+        }
+        // Breakpoints interpolate linearly: hold the old value until just before a square edge.
+        if shape == "lfo-square"
+            && let Some(prev) = points.last().and_then(|p| p["value"].as_f64())
+            && prev != value
+        {
+            points.push(json!({ "time": time - SQUARE_EDGE_BEATS, "value": prev }));
         }
         points.push(json!({ "time": time, "value": value }));
     }
@@ -519,5 +529,16 @@ mod tests {
         assert_eq!(pts[0], json!({"time": 0.0, "value": 0.0}));
         assert_eq!(pts[2], json!({"time": 4.0, "value": 1.0}));
         assert!(parse(&words("clear 0 0 --help")).is_none());
+        let sq = generate_shape_points("lfo-square", 0.0, 1.0, 0.0, 4.0, 4, 1.0)
+            .ok()
+            .unwrap();
+        let pairs: Vec<(f64, f64)> = sq
+            .iter()
+            .map(|p| (p["time"].as_f64().unwrap(), p["value"].as_f64().unwrap()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![(0.0, 0.0), (1.0, 0.0), (1.999, 0.0), (2.0, 1.0), (3.0, 1.0)]
+        );
     }
 }

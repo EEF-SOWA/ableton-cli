@@ -16143,7 +16143,10 @@
               "peak",
               "mean"
             ],
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "level": {
             "additional_properties": false,
@@ -16179,7 +16182,10 @@
               "peak",
               "mean"
             ],
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "samples": {
             "minimum": 1,
@@ -19724,7 +19730,10 @@
               "peak",
               "mean"
             ],
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "level": {
             "additional_properties": false,
@@ -19763,7 +19772,10 @@
               "peak",
               "mean"
             ],
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "samples": {
             "minimum": 1,
@@ -28020,7 +28032,10 @@
               "peak",
               "mean"
             ],
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "level": {
             "additional_properties": false,
@@ -28056,7 +28071,10 @@
               "peak",
               "mean"
             ],
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "samples": {
             "minimum": 1,

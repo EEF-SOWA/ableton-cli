@@ -689,7 +689,7 @@ def _envelope_mode(value: Any) -> str:
     if mode not in {"replace", "events"}:
         raise _invalid_argument(
             message=f"mode must be 'replace' or 'events', got {mode!r}",
-            hint="Use mode='replace' (stepped) or mode='events' (interpolated breakpoints).",
+            hint="Use mode='replace' or 'events' (both write breakpoints, linear between points).",
         )
     return mode
 

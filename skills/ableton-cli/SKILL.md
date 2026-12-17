@@ -128,7 +128,7 @@ ableton-cli view select --track 0 --scene 2
 ableton-cli view show arranger
 ableton-cli view follow false
 ableton-cli record status
-ableton-cli record set --session-record --count-in 1
+ableton-cli record set --session-record
 ableton-cli record capture-midi
 ```
 
@@ -140,7 +140,7 @@ Other kinds are `return_track`, `master_track` (track properties), `arrangement_
 
 `lom call KIND METHOD [ARGS]...` calls one whitelisted Live method, with arguments parsed like `lom set` values. An unknown method returns `INVALID_ARGUMENT` with the list of methods for that kind. A method missing from this Live version or device type returns `not_supported_by_live_api`. Live's `Live.Conversions` functions run through the clip, Simpler, drum pad and song kinds: `audio_to_midi_clip` (`harmony_to_midi`, `melody_to_midi` or `drums_to_midi`), `create_midi_track_with_simpler`, `create_drum_rack_from_audio_clip`, `sliced_simpler_to_drum_rack`, `create_midi_track_from_drum_pad` and `move_devices_on_track_to_new_drum_rack_pad`. `lom get application` reports open dialogs and CPU load, and `lom call application press_current_dialog_button N` answers the current dialog.
 
-Only flags you pass are changed by `record set`. `lom call`, `arrange reenable-automation`, `clip-edit crop` and `rack variation` can discard data. Use `--require-confirmation --yes` to guard them.
+Only flags you pass are changed by `record set`. Live's count-in is read-only, so `record set --count-in` fails with `not_supported_by_live_api` and changes nothing. `clip-edit duplicate-loop` works on MIDI clips only, and `clip-edit crop` on a session audio clip fails with `not_supported_by_live_api`. `lom call`, `arrange reenable-automation`, `clip-edit crop` and `rack variation` can discard data. Use `--require-confirmation --yes` to guard them.
 
 ### Song / Session
 
@@ -728,6 +728,7 @@ ableton-cli plugins sync
 - `track|return-track|master meter get` read output meters on Live's 0.0-1.0 meter scale (not dB),
   `--samples` times `--interval-ms` apart, and report `peak`/`mean` per channel. Meters read 0.0
   while stopped, so check `is_playing` in the result before treating a reading as silence.
+  Tracks with MIDI output have only `level`; their `left` and `right` are `null`.
 
 - For positional numeric arguments that begin with `-`, put all options first and insert `--` right before the value (options after `--` are read as positional arguments).
   - Example: `ableton-cli track panning set --track-index 0 -- -0.25`

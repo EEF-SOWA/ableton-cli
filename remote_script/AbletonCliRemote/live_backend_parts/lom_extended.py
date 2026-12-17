@@ -9,8 +9,10 @@ group creation, track moves, follow actions or chain deletion.
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
+from ..live_api import create_envelope_event
 from .base import MAIN_TRACK_LOCATOR, _invalid_argument, _not_supported_by_live_api
 from .lom_tables import _MAX_COLOR, KIND_TABLES, METHODS, PROPS, Method, Prop
 
@@ -432,6 +434,9 @@ class LiveBackendLomExtendedMixin:
         else:
             function = getattr(self._lom_holder(obj, method.holder), method_name, None)
             call_args = tuple(live_args)
+        if kind == "envelope" and method_name == "create_event" and callable(function):
+            # Live 12.4 takes one EnvelopeEvent, not (time, value).
+            function = functools.partial(create_envelope_event, obj)
         if not callable(function):
             raise _not_supported_by_live_api(
                 message=f"{kind}.{method_name} is not available on this object in Live API",
@@ -533,6 +538,17 @@ class LiveBackendLomExtendedMixin:
         clip_obj = self._ctx.services.tracks_clips._require_session_clip(
             track, clip, action="editing it"
         )
+        if bool(getattr(clip_obj, "is_audio_clip", False)):
+            if name == "crop":
+                # Live 12.4.6's Clip.crop binding rejects session audio clips (TPyHandle<AClip>).
+                raise _not_supported_by_live_api(
+                    message="clip crop on a session audio clip is not supported by Live API",
+                    hint="Crop audio clips in Live's clip view; clip crop works on MIDI clips.",
+                )
+            raise _invalid_argument(
+                message="clip duplicate-loop works on MIDI clips only; this is an audio clip",
+                hint="Choose a MIDI clip; Live's duplicate_loop is only available for MIDI clips.",
+            )
         getattr(clip_obj, name)()
         return {
             "track": track,
@@ -694,12 +710,16 @@ class LiveBackendLomExtendedMixin:
         return state
 
     def record_set(self, values: dict[str, Any]) -> dict[str, Any]:
+        # Rejected before any flag is set so a combined call never half-applies.
+        if "count_in" in values:
+            raise _not_supported_by_live_api(
+                message="Setting count-in is not supported by Live API (read-only property)",
+                hint="Set the count-in in Live's Metronome menu; 'record status' reads it.",
+            )
         song = self._ctx._song()
         for flag in _RECORD_FLAGS:
             if flag in values:
                 setattr(song, flag, bool(values[flag]))
-        if "count_in" in values:
-            song.count_in_duration = int(values["count_in"])
         return self.record_state_get()
 
     def capture_midi(self) -> dict[str, Any]:

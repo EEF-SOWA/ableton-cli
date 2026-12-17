@@ -3,9 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode};
 use std::sync::OnceLock;
 
@@ -285,8 +284,11 @@ fn wrap_rich_lines(message: &str, max_width: usize) -> Vec<String> {
 }
 
 pub fn emit_rich_error(node: &Node, message: &str) -> ExitCode {
-    eprintln!("{}", usage_line(node));
-    eprintln!("{}", try_help_line(node));
+    // Click's parser raises a missing option value without a context, so no usage is shown.
+    if !(message.starts_with("Option '") && message.ends_with("' requires an argument.")) {
+        eprintln!("{}", usage_line(node));
+        eprintln!("{}", try_help_line(node));
+    }
     eprintln!("╭─ Error ──────────────────────────────────────────────────────────────────────╮");
     for line in wrap_rich_lines(message, BOX_INNER_WIDTH) {
         let pad = BOX_INNER_WIDTH.saturating_sub(cell_len(&line));
@@ -671,13 +673,16 @@ fn detect_shell() -> Option<String> {
     None
 }
 
+/// Typer's `Shells` choices, in declaration order.
+pub const COMPLETION_SHELLS: [&str; 5] = ["bash", "zsh", "fish", "powershell", "pwsh"];
+
 fn completion_script(shell: &str) -> Option<String> {
     let prog = "ableton-cli";
     let var = "_ABLETON_CLI_COMPLETE";
     let func = "_ableton_cli_completion";
     let body = match shell {
         "bash" => format!(
-            "{func}() {{\n    local IFS=$'\\n'\n    COMPREPLY=( $( env COMP_WORDS=\"${{COMP_WORDS[*]}}\" \\\n                   COMP_CWORD=$COMP_CWORD \\\n                   {var}=complete_bash $1 ) )\n    return 0\n}}\n\ncomplete -o default -F {func} {prog}"
+            "{func}() {{\n    local IFS=$'\n'\n    COMPREPLY=( $( env COMP_WORDS=\"${{COMP_WORDS[*]}}\" \\\n                   COMP_CWORD=$COMP_CWORD \\\n                   {var}=complete_bash $1 ) )\n    return 0\n}}\n\ncomplete -o default -F {func} {prog}"
         ),
         "zsh" => format!(
             "#compdef {prog}\n\n{func}() {{\n  eval $(env _TYPER_COMPLETE_ARGS=\"${{words[1,$CURRENT]}}\" {var}=complete_zsh {prog})\n}}\n\ncompdef {func} {prog}"
@@ -697,16 +702,14 @@ fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)
 }
 
-fn append_if_missing(path: &PathBuf, text: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+/// An rc file's text, empty when missing; `None` when it exists but cannot be read, so it is
+/// never overwritten (Typer fails before writing).
+fn read_rc(path: &Path) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
     }
-    let existing = fs::read_to_string(path).unwrap_or_default();
-    if !existing.contains(text.trim()) {
-        let mut f = OpenOptions::new().create(true).append(true).open(path)?;
-        writeln!(f, "{text}")?;
-    }
-    Ok(())
 }
 
 pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>) -> ExitCode {
@@ -733,27 +736,44 @@ pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>
             crate::output::outln!("Shell {shell} is not supported.");
             return ExitCode::from(1);
         };
+        // The rc files and scripts are written as `install_bash`/`install_zsh` in Typer do.
         let dest = match shell {
             "bash" => {
                 let p = home.join(".bash_completions").join("ableton-cli.sh");
+                let rc_path = home.join(".bashrc");
+                let Some(mut rc) = read_rc(&rc_path) else {
+                    return ExitCode::from(1);
+                };
+                let line = format!("source '{}'", p.display());
+                if !rc.contains(&line) {
+                    rc.push_str(&format!("\n{line}"));
+                }
+                rc.push('\n');
+                let _ = fs::write(&rc_path, rc);
                 if let Some(parent) = p.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                let _ = fs::write(&p, format!("{script}\n"));
-                let _ =
-                    append_if_missing(&home.join(".bashrc"), &format!("source {}", p.display()));
+                let _ = fs::write(&p, &script);
                 p
             }
             "zsh" => {
+                let rc_path = home.join(".zshrc");
+                let Some(mut rc) = read_rc(&rc_path) else {
+                    return ExitCode::from(1);
+                };
+                let line = "fpath+=~/.zfunc; autoload -Uz compinit; compinit";
+                if !rc.contains(line) {
+                    rc.push_str(&format!("\n{line}\n"));
+                }
+                if !rc.contains("zstyle") {
+                    rc.push_str("\nzstyle ':completion:*' menu select\n");
+                }
+                let _ = fs::write(&rc_path, format!("{}\n", pystr::strip(&rc)));
                 let p = home.join(".zfunc").join("_ableton-cli");
                 if let Some(parent) = p.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                let _ = fs::write(&p, format!("{script}\n"));
-                let _ = append_if_missing(
-                    &home.join(".zshrc"),
-                    "fpath+=~/.zfunc; autoload -Uz compinit; compinit",
-                );
+                let _ = fs::write(&p, &script);
                 p
             }
             "fish" => {
@@ -773,7 +793,12 @@ pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>
                 return ExitCode::from(1);
             }
         };
-        crate::output::outln!("{shell} completion installed in {}", dest.display());
+        // An explicit shell is Typer's `Shells` enum, which formats as `Shells.<name>`.
+        let label = match explicit_shell {
+            Some(_) => format!("Shells.{shell}"),
+            None => shell.to_string(),
+        };
+        crate::output::outln!("{label} completion installed in {}", dest.display());
         crate::output::outln!("Completion will take effect once you restart the terminal");
         return ExitCode::SUCCESS;
     }

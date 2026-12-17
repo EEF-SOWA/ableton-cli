@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from ableton_cli.envelope_shapes import generate_curved_shape_points, generate_shape_points
+from ableton_cli.envelope_shapes import (
+    generate_curved_shape_points,
+    generate_shape_points,
+    hold_square_edges,
+)
 
 
 def test_ramp_endpoints_are_exact() -> None:
@@ -177,3 +181,17 @@ def test_generate_curved_shape_points_rejects_non_positive_length(bad_length: fl
         generate_curved_shape_points(
             "ramp", from_value=0.0, to_value=1.0, start=0.0, length=bad_length
         )
+
+
+def test_hold_square_edges_adds_a_hold_point_before_each_change() -> None:
+    points = generate_shape_points(
+        "lfo-square", from_value=0.0, to_value=1.0, start=0.0, length=4.0, resolution=4, rate=1.0
+    )
+
+    assert [(p["time"], p["value"]) for p in hold_square_edges(points)] == [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.999, 0.0),
+        (2.0, 1.0),
+        (3.0, 1.0),
+    ]

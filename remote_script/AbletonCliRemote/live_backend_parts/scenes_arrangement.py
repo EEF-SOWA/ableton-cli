@@ -32,6 +32,12 @@ class LiveBackendScenesArrangementMixin:
 
     def _arrangement_clips(self, track: int) -> list[Any]:
         target_track = self._ctx._track_at(track)
+        # Live raises RuntimeError reading arrangement_clips on a group track.
+        if bool(getattr(target_track, "is_foldable", False)):
+            raise _invalid_argument(
+                message=f"Track {track} is a group track and has no arrangement clips",
+                hint="Choose a MIDI or audio track; group tracks cannot hold arrangement clips.",
+            )
         arrangement_clips = getattr(target_track, "arrangement_clips", None)
         if arrangement_clips is None:
             raise _not_supported_by_live_api(
@@ -458,6 +464,7 @@ class LiveBackendScenesArrangementMixin:
             target_tracks = [
                 (index, target_track)
                 for index, target_track in enumerate(list(self._ctx._song().tracks))
+                if not bool(getattr(target_track, "is_foldable", False))
             ]
         else:
             target_tracks = [(track, self._ctx._track_at(track))]

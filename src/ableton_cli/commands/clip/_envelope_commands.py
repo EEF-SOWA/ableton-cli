@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 import typer
 
-from ...envelope_shapes import generate_shape_points
+from ...envelope_shapes import generate_shape_points, hold_square_edges
 from ...refs import (
     DeviceIndexOption,
     DeviceNameOption,
@@ -175,6 +175,8 @@ def clip_envelope_shape(
                 message=str(exc),
                 hint="Use --resolution >= 1 and --length > 0.",
             ) from exc
+        if shape == "lfo-square":
+            points = hold_square_edges(points)
         resolved_device_ref = _device_ref_options(
             device_index=device_index,
             device_name=device_name,

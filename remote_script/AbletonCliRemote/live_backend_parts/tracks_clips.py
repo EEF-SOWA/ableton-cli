@@ -234,6 +234,11 @@ class LiveBackendTracksClipsMixin:
 
     def create_clip(self, track: int, clip: int, length: float) -> dict[str, Any]:
         slot = self._ctx._clip_slot_at(track, clip)
+        if not getattr(self._ctx._track_at(track), "has_midi_input", True):
+            raise _invalid_argument(
+                message="MIDI clips can only be created on MIDI tracks",
+                hint="Pick a MIDI track, or load audio with 'browser load'.",
+            )
         if slot.has_clip:
             raise _invalid_argument(
                 message="Clip slot already has a clip",

@@ -10,10 +10,10 @@
 ## 게이트
 | 게이트 | 결과 |
 | --- | --- |
-| `uv run python -m ableton_cli.dev_checks` (ruff check, ruff format --check, pytest) | 2052 passed, EXIT 0 |
-| `cargo test --release` (`rust/app`) | 226 + 17 + 2 passed, EXIT 0 |
+| `uv run python -m ableton_cli.dev_checks` (ruff check, ruff format --check, pytest) | 1~3차 2052 passed. 4차 수정 뒤 2072 passed, EXIT 0 |
+| `cargo test --release` (`rust/app`) | 1~3차 226 + 17 + 2 passed. 4차 수정 뒤 236 + 17 + 2 + 2 passed, `cargo fmt --check`와 `cargo clippy --all-targets -D warnings` 통과 |
 | 364개 전 명령 `--dry-run` / `--plan` | 350/350 통과. 나머지 14개(install-*, config init/set, plugins install/update/uninstall/sync, live-set *, completion)는 아래에서 따로 검증 |
-| `doctor` | 11/11 PASS, 원격 명령 214/214 지원 |
+| `doctor` | 11/11 PASS, 원격 명령 214/214 지원(4차 설치본으로 두 빌드 모두 다시 확인) |
 | `ableton-cli-mcp` stdio | initialize, tools/list(298개), tools/call `song_info`, `tracks_list` 정상 |
 
 ## Live 명령
@@ -27,7 +27,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 - `--plan`, `--dry-run`, `--record`/`--replay`, `--compact`, `--quiet`, human 출력, `--headless`: 정상.
 - 연결 실패는 exit 10, 프로토콜 불일치는 exit 13. `--log-file`은 파일을 만들지만 정상 실행에서는 아무것도 쓰지 않는다(Python도 같음, 설계대로로 보임).
 
-## 발견한 결함 (7은 Rust만, 나머지는 Rust와 Python 모두 같음)
+## 발견한 결함 (모두 4차에서 고침. 4차 표 참조)
 1. `arrangement clip list`(트랙 미지정): Group/Return 트랙이 있는 세트에서 `INTERNAL_ERROR`(exit 99) "Main, Group and Return Tracks have no arrangement clips". 해당 트랙을 건너뛰어야 한다. `--track N`은 정상.
 2. `track meter get`: MIDI 출력 트랙에서 `INTERNAL_ERROR`(exit 99) "Tracks with MIDI output have no 'output_meter_left' property!". 오디오 트랙은 정상. INVALID_ARGUMENT로 막거나 meter 없음으로 답해야 한다.
 3. `clip-edit duplicate-loop`: 오디오 클립에서 `INTERNAL_ERROR`(exit 99) "only available for Midi clips". 사전 검증이 없다. MIDI 클립은 정상.
@@ -38,7 +38,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
    - Rust 기본 경로: 2번 모두 실패, 트랙 수 그대로.
    - Python 기본 경로: 성공, "Drums to MIDI" 트랙이 생김.
    - Rust `--headless`, Python `--headless`: 둘 다 성공.
-   따라서 원인은 Rust `rust/app/src/gui/live_menu.rs`의 `select_track` 전경 경로(트랙 헤더 찾기와 클릭)로 좁혀진다. Remote Script와 메뉴 클릭은 같다. 1차에서 `view select` 후 `live-menu run Create "Convert Drums to New MIDI Track"`이 실패한 것도 Rust 빌드였다.
+   4차 결론: Rust만의 문제가 아니었다. 3차의 Python 성공은 클립이 막 만들어져 초점이 클립 칸에 있었기 때문이다. 원인은 두 빌드의 `select_track` 전경 경로(헤더 클릭)다. Remote Script와 메뉴 클릭은 같다. 1차에서 `view select` 후 `live-menu run Create "Convert Drums to New MIDI Track"`이 실패한 것도 Rust 빌드였다.
 8. `clip envelope set`(기본 `--mode replace`): 점 사이를 계단으로 채운다(`insert_step(start, 다음 점까지 길이, 값)`). 마지막 점은 길이 0으로 들어가서 유지되지 않는다. 예: `[{0, 0.2}, {2, 0.8}]`을 쓰면 `value_at_time`은 0.5와 1.9에서 0.2이고, 3에서는 0.8이 아니라 원래 값 0.37이다. t=0에서도 원래 값이 남는다. 도움말은 "breakpoints"라고만 하므로 선형 보간을 기대하게 한다. `--mode events`는 "Only mode=replace is currently supported"로 막힌다. `clip envelope shape`(ramp)는 0.9 → 0.153으로 정상 감소했다. Python 빌드로도 같은 결과다(0.5와 1.9에서 0.2, 3.0에서 원래 값 1.0).
 9. `remix mastering apply --yes`: 빈 메인 트랙에서는 Utility, EQ Eight, Compressor, Limiter를 넣고 Limiter ceiling을 0.971로 맞췄다. 결함: 메인에 Utility가 이미 있으면 2단계 `master_effect_utility_set`이 "master device query matched multiple items"(`BATCH_STEP_FAILED`)로 멈춘다. 1단계에서 넣은 Utility는 지우지 않고 남긴다. 그래서 같은 명령을 다시 돌리면 항상 실패하고, 돌릴 때마다 Utility가 하나씩 늘어난다. Python도 같다.
 
@@ -52,6 +52,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 - `device learn --name VerifyLearn`은 2차에서 `~/Library/Application Support/ableton-cli/device_profiles.json`을 새로 만들었다(별칭 1개). 원래 없던 파일이므로 스크래치패드로 옮겨 원래 상태로 되돌렸다.
 - `record capture-midi` 시험을 위해 Live의 Options > Computer MIDI Keyboard를 두 번 눌렀다. 체크 표시는 AX로 읽히지 않았다. 잡힌 노트가 8개(두 번째 연주분 없음)이므로 두 번째 누름 뒤에 꺼졌고, 처음 상태(꺼짐)로 돌아간 것으로 본다.
 - 2차 녹음 파일은 `~/Music/Ableton/Live Recordings/2026-12-17 200233 Temp Project`에 남았다(지우지 않음).
+- 4차: GitHub private 저장소 `<owner>/ableton-cli-plugin-smoke`와 로컬 `ableton-cli-plugin-smoke`를 남겼다. Remote Script를 네 번 다시 설치했다(백업은 `~/Music/Ableton/User Library/Remote Script Backups/`, `remote_config.json`은 그대로). Live를 `kill -9`로 네 번 끝내고 다시 열었다. 모두 스크래치 세트나 빈 세트가 열려 있을 때였다. PATH의 `ableton-cli`, `ableton-cli-mcp`를 새 Rust 빌드로 바꿨다(이전 바이너리는 스크래치패드에 사본).
 - 사용자 세트: `live-set save` 뒤 파일 크기가 3.9M에서 3.8M로 줄었다. `set lint`는 오류 0, 경고 0이고, 저장 전 백업과의 `set diff`는 비어 있다.
 
 ## 오프라인 명령 67개
@@ -95,10 +96,33 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 - `--show-completion`, `--install-completion`: tty가 있는 터미널에서 격리한 HOME으로 돌렸다. Rust와 Python 모두 zsh 스크립트를 출력하고, 설치는 `~/.zfunc/_ableton-cli`와 `~/.zshrc` 줄을 만든다. tty가 없는 셸에서는 두 빌드 모두 셸 감지에 실패한다("Shell  not supported").
   11. (Rust만, 작음) 셸 감지를 끈 상태(`_TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION=1`)에서 Python은 `--install-completion zsh`처럼 셸 이름을 받는다. Rust는 `runtime.rs`가 `handle_completion(..., None)`으로 불러 셸 이름을 버리고 "Shell None is not supported"로 끝난다.
 
+### 4차: 결함 수정과 재검증
+결함마다 고친 뒤 Remote Script를 설치하고, 스크래치 세트에서 Rust(PATH, 새로 빌드)와 Python(`uv run`) 두 빌드로 다시 확인했다.
+
+| 결함 | 수정 | Live 재확인 |
+| --- | --- | --- |
+| 1 `arrangement clip list` | 전체 목록에서 그룹 트랙을 건너뜀. 그룹 트랙을 `--track`으로 주면 INVALID_ARGUMENT | 전체: 일반 트랙 클립 1개. 그룹: exit 2 |
+| 2 `track meter get` | MIDI 출력 트랙은 `left`/`right`를 null로, `level`만 읽음(계약 변경: null 허용) | MIDI 트랙 `left: null`, 오디오 트랙 정상 |
+| 3 `clip-edit duplicate-loop` | 오디오 클립을 먼저 INVALID_ARGUMENT로 막음 | exit 2 |
+| 4 `clip-edit crop` | 세션 오디오 클립을 `not_supported_by_live_api`로 막음(Live API 바인딩 한계: 워프, 루프 상태와 관계없이 항상 실패) | 오디오 exit 2, MIDI 정상 |
+| 5 `record set --count-in` | 다른 플래그를 바꾸기 전에 `not_supported_by_live_api` | exit 2, `--punch-in`도 바뀌지 않음 |
+| 6 `plugin-window open` | AX 체크박스 대신 창 목록(`<장치>/<트랙>`)으로 판단. 체크박스가 켜져 있는데 창이 없으면 다시 누름 | toggle로 숨긴 뒤 `open`이 창을 염. 다시 `open`은 `already_open: true` |
+| 7 `live-menu to-midi` | 헤더 클릭 뒤 ↓ 키로 키보드 초점을 클립 칸에 되돌림(두 빌드) | 0번, 2번 칸 클립이 각각 새 트랙의 같은 칸으로 변환됨 |
+| 8 `clip envelope set` | 점마다 `create_event`로 breakpoint를 씀. Live 12.4의 `create_event`는 `Live.Envelope.EnvelopeEvent` 하나를 받음. 시작 breakpoint는 `delete_events_in_range`로 지움. `shape lfo-square`는 모서리 앞에 유지 점을 추가 | `[{0,0.2},{2,0.8}]` → 이벤트 2개, `value_at_time` 0/1/1.9/3 = 0.2/0.5/0.77/0.8. square, ramp 모양도 맞음 |
+| 9 `remix mastering apply --yes` | 설정 단계가 방금 넣은 장치를 인덱스로 가리킴(기존 장치 수 + n) | 두 빌드에서 연속 실행 성공, 메인 장치 4 → 8 → 12 |
+| 10 Rust `plugins install/update/uninstall` | Python과 같은 인자, 검사, plan/dry-run 뒤 `NOT_IMPLEMENTED`(ADR-003) | 오프라인 출력이 Python과 바이트 단위로 같음 |
+| 11 Rust completion | 셸 감지를 끈 상태에서 셸 이름 인자를 받음 | `--show-completion zsh`, `--install-completion zsh` 정상 |
+| 12 `lom call envelope create_event`(4차 발견) | 결함 8과 같은 원인. 같은 도우미로 `EnvelopeEvent`를 만듦 | 이벤트 (3, 0.4) 추가됨, 두 빌드 |
+| 13 `device insert`(4차 발견) | 악기를 오디오 트랙에 넣거나 없는 이름을 주면 exit 99였음. Live의 거절을 INVALID_ARGUMENT로 바꿈 | 두 경우 모두 exit 2 |
+| 14 `clip create`(4차 발견) | 오디오 트랙에 MIDI 클립을 만들면 exit 99였음. 먼저 INVALID_ARGUMENT로 막음 | exit 2 |
+
+함께 확인한 것:
+- `plugins sync`(비어 있지 않은 manifest): 사용자 허락을 받아 private 저장소 `<owner>/ableton-cli-plugin-smoke`를 만들었다. 스크래치 venv와 manifest에서 Python으로 시험했다. `install` 뒤 `smoke tempo`가 120.0을 반환했다. 패키지를 지운 뒤 `plugins list`는 `not_installed`를 보였다. `--require-confirmation`만 준 `sync`는 `CONFIRMATION_REQUIRED`(exit 20)였다. `--yes sync`는 다시 설치했고, 다음 `sync`는 `unchanged`였다. 새 커밋 뒤 `update`는 0.1.0 → 0.1.1이었다. `uninstall` 뒤 manifest는 비었다. Rust `sync`는 `NOT_IMPLEMENTED`(exit 20)다.
+- `live-dialog recover`(실제 복구): 사용자 허락을 받아 Live를 `kill -9`로 끝내고 다시 열었다. `live-dialog status`가 복구 대화상자를 읽었고, `recover`는 `recovered: true`였다. 저장하지 않은 "Drums to MIDI" 트랙들이 돌아왔다(강제 종료 직전의 마지막 변경 하나는 복구본에 없었다).
+- `plugin-window toggle`: 앞서 실패한 것은 다른 트랙의 장치가 선택돼 있었기 때문이다. 대상 장치를 선택하면 두 빌드 모두 열고 닫는다.
+
 ### 실행하지 않은 것
-- Python `plugins sync`의 비어 있지 않은 manifest: GitHub에서 파일을 내려받아 설치하므로 사용자 허락이 필요하다. 빈 manifest와 Rust 경로는 위 오프라인 표에서 통과했다.
-- `live-dialog recover`의 실제 복구: Live가 비정상 종료해야 대화상자가 나온다. 사용자 규칙상 Live 재시작이나 강제 종료를 하지 않았다.
-- `live-set restart`, `install-remote-script --restart-live`: 같은 이유로 dry-run, plan, `--yes` 없을 때 막히는 것만 확인했다.
+- `live-set restart`, `install-remote-script --restart-live`: 사용자 규칙상 Live 재시작 명령은 돌리지 않았다. 4차의 Live 재시작은 `kill -9`와 `open -a`로 했다. 이 두 명령은 dry-run, plan, `--yes` 없을 때 막히는 것만 확인했다.
 - 1차에서 빠졌던 `remix apply --yes`, `remix mastering apply --yes`는 2차에서 Live로 실행했다(위 결함 9와 아래 집계 참조).
 
 ## 전체 집계 (364개)
@@ -108,18 +132,13 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | --- | --- |
 | pass: 읽기 명령, ok 응답 확인 | 106 |
 | pass: 쓰기 뒤 같은 그룹의 읽기 명령으로 되읽음(1차) | 96 |
-| pass: 2·3차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 77 |
-| pass: 할 일이 없는 상태만 되읽음 | 1 |
-| pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 54 |
+| pass: 2·3·4차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 87 |
+| pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 57 |
 | expected-unsupported (`not_supported_by_live_api`, exit 2) | 10 |
 | expected-not-implemented (exit 20) | 7 |
-| partial: 일부 대상이나 조건에서 실패 | 8 |
-| fail | 4 |
 | dry-run only | 1 |
 
-- `pass-noop-readback`: `live-dialog recover`. 복구 대화상자가 없을 때 `recovered: false`를 반환하고 `live-dialog status`도 대화상자 없음이다. 복구 대화상자는 Live가 비정상 종료해야 나오므로 시험하지 않았다.
-- partial 8개: `arrangement clip list`, `track meter get`, `clip-edit duplicate-loop`, `clip-edit crop`, `record set`, `plugin-window open`, `clip envelope set`, `remix mastering apply`(결함 1~6, 8, 9).
-- fail 4개: `live-menu to-midi`(결함 7), `plugins install/update/uninstall`(결함 10, Rust만).
+- 3차까지의 partial 8개(결함 1~6, 8, 9)와 fail 4개(결함 7, 10)는 4차에서 고치고 다시 확인해서 pass로 옮겼다. `live-dialog recover`는 4차에서 실제 복구를 확인했다. `plugins install/update/uninstall`은 Python으로 실제 저장소를 설치했고, Rust는 ADR-003대로 검사와 plan을 한 뒤 `NOT_IMPLEMENTED`로 끝난다.
 - dry-run only 1개: `live-set restart`. `install-remote-script`는 3차에서 실제로 설치했다.
 - 2차 되읽기 기록은 명령 75개 + `record capture-midi`, `remix apply`, `remix mastering apply`, `plugin-window toggle`이다. 단언 실패는 `clip envelope set`과 `remix mastering apply` 재실행뿐이다.
 - `device preset set`: AU 플러그인은 프리셋이 "Default" 하나뿐이라 효과를 볼 수 없었다. VST2 Sylenth1(프리셋 512개)에서 0 → 1("ARP 303 Pulse")로 바뀌는 것을 `device preset list`로 확인했다.
@@ -158,7 +177,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `remix generate chords` | pass-offline-readback |
 | `remix device-chain apply` | expected-not-implemented |
 | `remix mastering plan` | pass-offline-readback |
-| `remix mastering apply` | partial |
+| `remix mastering apply` | pass-live-readback |
 | `remix mastering qa` | pass-offline-readback |
 | `remix mastering profile list` | pass-offline-readback |
 | `remix mastering target set` | pass-offline-readback |
@@ -212,7 +231,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `arrangement record start` | pass-live-readback |
 | `arrangement record stop` | pass-live-readback |
 | `arrangement clip create` | pass-write-readback |
-| `arrangement clip list` | partial |
+| `arrangement clip list` | pass-live-readback |
 | `arrangement clip delete` | pass-write-readback |
 | `arrangement clip notes add` | pass-live-readback |
 | `arrangement clip notes get` | pass-read |
@@ -314,7 +333,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `track routing input set` | pass-write-readback |
 | `track routing output get` | pass-read |
 | `track routing output set` | pass-write-readback |
-| `track meter get` | partial |
+| `track meter get` | pass-live-readback |
 | `clip create` | pass-write-readback |
 | `clip fire` | pass-live-readback |
 | `clip stop` | pass-live-readback |
@@ -345,7 +364,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `clip notes groove extract` | pass-live-readback |
 | `clip chords set` | pass-live-readback |
 | `clip melody set` | pass-live-readback |
-| `clip envelope set` | partial |
+| `clip envelope set` | pass-live-readback |
 | `clip envelope shape` | pass-live-readback |
 | `clip envelope clear` | pass-live-readback |
 | `clip name set` | pass-write-readback |
@@ -445,21 +464,21 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `effect shifter observe` | pass-read |
 | `plugins list` | pass-offline-readback |
 | `plugins info` | pass-offline-readback |
-| `plugins install` | fail |
-| `plugins update` | fail |
-| `plugins uninstall` | fail |
+| `plugins install` | pass-offline-readback |
+| `plugins update` | pass-offline-readback |
+| `plugins uninstall` | pass-offline-readback |
 | `plugins sync` | pass-offline-readback |
 | `plugin-window toggle` | pass-live-readback |
-| `plugin-window open` | partial |
+| `plugin-window open` | pass-live-readback |
 | `live-dialog status` | pass-read |
-| `live-dialog recover` | pass-noop-readback |
+| `live-dialog recover` | pass-live-readback |
 | `live-menu group` | pass-live-readback |
 | `live-menu ungroup` | pass-live-readback |
 | `live-menu freeze` | pass-live-readback |
 | `live-menu unfreeze` | pass-live-readback |
 | `live-menu flatten` | expected-unsupported |
 | `live-menu bounce` | pass-live-readback |
-| `live-menu to-midi` | fail |
+| `live-menu to-midi` | pass-live-readback |
 | `live-menu list` | pass-read |
 | `live-menu run` | pass-live-readback |
 | `live-set save` | pass-write-readback |
@@ -479,8 +498,8 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `arrange cue-jump` | pass-live-readback |
 | `arrange jump-by` | pass-live-readback |
 | `arrange reenable-automation` | pass-live-readback |
-| `clip-edit duplicate-loop` | partial |
-| `clip-edit crop` | partial |
+| `clip-edit duplicate-loop` | pass-live-readback |
+| `clip-edit crop` | pass-live-readback |
 | `rack chain-insert` | pass-live-readback |
 | `rack variation` | pass-live-readback |
 | `rack randomize` | pass-live-readback |
@@ -489,5 +508,5 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | `view show` | pass-live-readback |
 | `view follow` | pass-live-readback |
 | `record status` | pass-read |
-| `record set` | partial |
+| `record set` | pass-live-readback |
 | `record capture-midi` | pass-live-readback |

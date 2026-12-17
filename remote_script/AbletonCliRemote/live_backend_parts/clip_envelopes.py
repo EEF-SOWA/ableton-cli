@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..live_api import create_envelope_event
 from .base import _invalid_argument, _not_supported_by_live_api
 
 
@@ -9,7 +10,7 @@ class LiveBackendClipEnvelopesMixin:
     """Session clip automation envelope write commands.
 
     The remote surface stays primitive: it receives a breakpoint list and
-    calls ``clip.create_automation_envelope``/``envelope.insert_step``. Curve
+    calls ``clip.create_automation_envelope``/``envelope.create_event``. Curve
     mathematics (ramps, easing, LFOs) live in the CLI layer
     (``ableton_cli.envelope_shapes``), which is testable without Live.
     """
@@ -79,22 +80,19 @@ class LiveBackendClipEnvelopesMixin:
                 hint="Confirm the parameter is automatable and the clip is a session clip.",
             )
 
-        if mode == "events":
-            create_event = getattr(envelope, "create_event", None)
-            if not callable(create_event):
-                raise _not_supported_by_live_api(
-                    message="Clip envelope create_event API is not available in Live API",
-                    hint="Use mode='replace' or a Live version exposing envelope.create_event.",
-                )
-            for point in points:
-                create_event(point["time"], point["value"])
-        else:
-            insert_step = envelope.insert_step
-            for index, point in enumerate(points):
-                start = point["time"]
-                end = points[index + 1]["time"] if index + 1 < len(points) else start
-                length = max(end - start, 0.0)
-                insert_step(start, length, point["value"])
+        create_event = getattr(envelope, "create_event", None)
+        delete_events_in_range = getattr(envelope, "delete_events_in_range", None)
+        if not callable(create_event) or not callable(delete_events_in_range):
+            raise _not_supported_by_live_api(
+                message="Clip envelope create_event/delete_events_in_range API is not available",
+                hint="Use a Live version exposing envelope.create_event (Live 12+).",
+            )
+        # A new envelope starts with a breakpoint at t=0 holding the current value; drop it so
+        # the points are the only breakpoints and Live interpolates between them. The end is
+        # padded so a single point at t=0 still clears it if Live treats the end as exclusive.
+        delete_events_in_range(min(points[0]["time"], 0.0), points[-1]["time"] + 1e-6)
+        for point in points:
+            create_envelope_event(envelope, point["time"], point["value"])
 
         return {
             "track": track,

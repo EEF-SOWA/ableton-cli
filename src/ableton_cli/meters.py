@@ -5,6 +5,7 @@ One reading of ``output_meter_left/right/level`` is an instantaneous value
 it ``samples`` times, ``interval_ms`` apart, and report each channel's peak
 and mean. ``is_playing`` comes from the last reading: meters read 0.0 while
 the transport is stopped, and a caller must be able to tell that from silence.
+Tracks with MIDI output have only ``level``; their ``left``/``right`` stay null.
 """
 
 from __future__ import annotations
@@ -59,7 +60,9 @@ def sample_meter(
         key: value for key, value in last.items() if key not in {*METER_CHANNELS, "is_playing"}
     }
     channels = {
-        channel: {
+        channel: None
+        if any(reading[channel] is None for reading in readings)
+        else {
             "peak": max(float(reading[channel]) for reading in readings),
             "mean": sum(float(reading[channel]) for reading in readings) / samples,
         }

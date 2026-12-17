@@ -646,7 +646,12 @@ class LiveBackendTransportMixerMixin:
     def _meter_reading(self, target: Any) -> dict[str, Any]:
         """One reading of a track's output meters (Live's 0.0-1.0 meter scale)."""
         reading: dict[str, Any] = {}
+        # Live raises on output_meter_left/right for MIDI-output tracks; only level exists there.
+        has_audio_output = bool(getattr(target, "has_audio_output", True))
         for channel in ("left", "right", "level"):
+            if channel != "level" and not has_audio_output:
+                reading[channel] = None
+                continue
             value = getattr(target, f"output_meter_{channel}", None)
             if not isinstance(value, (int, float)):
                 raise _not_supported_by_live_api(

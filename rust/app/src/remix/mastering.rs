@@ -567,6 +567,24 @@ pub fn apply_chain_plan(
     })))
 }
 
+/// Point each set step at the device its preceding append inserts on main.
+pub fn pin_steps_to_inserted_devices(steps: &[Value], existing_device_count: i64) -> Vec<Value> {
+    // A name query matches older devices of the same kind, so target the new index instead.
+    let mut inserted = existing_device_count - 1;
+    steps
+        .iter()
+        .map(|step| {
+            let mut step = step.clone();
+            if step["name"] == "device_insert" {
+                inserted += 1;
+            } else {
+                step["args"]["device_ref"] = json!({"mode": "index", "index": inserted});
+            }
+            step
+        })
+        .collect()
+}
+
 pub fn mark_chain_applied(
     project: &str,
     batch_result: Map<String, Value>,
@@ -779,6 +797,46 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn pin_steps_to_inserted_devices_targets_the_new_devices_not_older_ones() {
+        let plan = output::object(json!({
+            "devices": [
+                {"type": "utility", "parameters": {"gain": 0.0, "width": 1.0}},
+                {"type": "eq8", "parameters": []},
+                {"type": "compressor", "parameters": {}},
+                {"type": "limiter", "parameters": {"ceiling": 0.971429}},
+            ]
+        }));
+        let steps = plan_steps(&plan).ok().unwrap();
+        let set_indexes = |existing: i64| -> Vec<(String, i64)> {
+            pin_steps_to_inserted_devices(&steps, existing)
+                .iter()
+                .filter(|step| step["name"] != "device_insert")
+                .map(|step| {
+                    (
+                        step["name"].as_str().unwrap().to_string(),
+                        step["args"]["device_ref"]["index"].as_i64().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        let expect = |utility: i64, limiter: i64| {
+            vec![
+                ("master_effect_utility_set".to_string(), utility),
+                ("master_effect_utility_set".to_string(), utility),
+                ("master_effect_limiter_set".to_string(), limiter),
+            ]
+        };
+
+        assert_eq!(set_indexes(0), expect(0, 3));
+        // A main track that already holds a Utility: only the newly appended devices change.
+        assert_eq!(set_indexes(1), expect(1, 4));
+        assert_eq!(
+            steps[1]["args"]["device_ref"],
+            json!({"mode": "query", "query": "Utility"})
+        );
     }
 
     #[test]

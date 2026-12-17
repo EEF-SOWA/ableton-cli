@@ -1,4 +1,8 @@
 bin.name = "ableton-cli"
 args = ["--install-completion"]
+# Harness accommodation: the global test switch makes Typer's option take a shell name, so these
+# run with detection on and no `ps`, giving the recorded "no shell detected" output in Rust.
+env.add._TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION = ""
+env.add.PATH = "/nonexistent"
 status.code = 1
 fs.sandbox = true

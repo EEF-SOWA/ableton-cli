@@ -19,6 +19,7 @@ from ..remix.mastering import (
     apply_chain_plan,
     list_references,
     mark_chain_applied,
+    pin_steps_to_inserted_devices,
     plan_chain,
     profiles_list,
     remove_reference,
@@ -537,10 +538,14 @@ def remix_mastering_apply(
             return planned
         if not yes:
             return {**planned, "applied": False, "reason": "Pass --yes to execute the batch plan."}
-        batch_result = get_client(ctx).execute_batch(planned["steps"])  # type: ignore[arg-type]
+        client = get_client(ctx)
+        existing = len(client.master_devices_list()["devices"])
+        steps = pin_steps_to_inserted_devices(planned["steps"], existing)  # type: ignore[arg-type]
+        batch_result = client.execute_batch(steps)
         applied_plan = mark_chain_applied(project, batch_result)
         return {
             **planned,
+            "steps": steps,
             "applied": True,
             "batch": batch_result,
             "master_chain_plan": applied_plan,

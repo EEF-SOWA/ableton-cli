@@ -355,10 +355,19 @@ class LiveBackendDeviceControlMixin:
                 hint=f"Use -1 to append or an insertion index in 0..{device_count}.",
             )
         before = list(target_track.devices)
-        if index == -1:
-            insert_device(device_name)
-        else:
-            insert_device(device_name, index)
+        try:
+            if index == -1:
+                insert_device(device_name)
+            else:
+                insert_device(device_name, index)
+        except Exception as exc:  # noqa: BLE001
+            # Live refuses bad input (unknown name, instrument on an audio track) with
+            # different exception types; insert_device has no other failure mode.
+            raise _invalid_argument(
+                message=str(exc),
+                hint="Use a native device name that fits the track type (no instruments on "
+                "audio tracks).",
+            ) from exc
         devices = list(target_track.devices)
         # Live may reorder (an instrument always precedes audio effects), so
         # locate the new device instead of trusting the requested index.

@@ -210,7 +210,8 @@ and `master effect <type>` keeps the typed wrappers.
 `track meter get`, `return-track meter get` and `master meter get` read Live's output meters
 (`left`, `right`, `level`) on Live's 0.0-1.0 meter scale, not dB. They take `--samples`
 readings `--interval-ms` apart and report each channel's `peak` and `mean`, plus `is_playing`:
-meters read 0.0 while the transport is stopped.
+meters read 0.0 while the transport is stopped. Tracks with MIDI output have only `level`;
+their `left` and `right` are `null`.
 `mixer audit` reads every fader, send, solo and mute flag in one round trip and reports findings
 against a unity reference. Live reports faders as normalized 0.0-1.0 values, not dB, so the audit
 compares against `--unity-volume` (default `0.85`, Live's 0 dB fader position) with

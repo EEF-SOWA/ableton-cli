@@ -114,12 +114,21 @@ class _ViewClient:
         self.calls.append(("view_select", track_ref["index"], device_ref["index"]))
         return {}
 
+    def device_parameters_list(self, track_ref=None, device_ref=None) -> dict:  # noqa: ANN001
+        self.calls.append(("device_parameters_list", track_ref["index"], device_ref["index"]))
+        return {"device_name": "Silk", "parameters": []}
 
-def _open(press, client: _ViewClient | None = None) -> dict:  # noqa: ANN001
+    def tracks_list(self) -> dict:
+        names = ["1-Audio", "2-Audio", "5-Audio"]
+        return {"tracks": [{"index": i, "name": name} for i, name in enumerate(names)]}
+
+
+def _open(press, client: _ViewClient | None = None, list_windows=lambda: MAIN) -> dict:  # noqa: ANN001
     return open_plugin_window(
         client or _ViewClient(),
         2,
         1,
+        list_windows=list_windows,
         activate=lambda _app: None,
         press=press,
         sleep=lambda _seconds: None,
@@ -133,16 +142,62 @@ def test_open_shows_the_device_then_presses_its_wrench() -> None:
 
     result = _open(lambda identifier: pressed.append(identifier) or "pressed", client)
 
-    assert client.calls == [("view_show", "detail_device"), ("view_select", 2, 1)]
+    assert client.calls == [
+        ("view_show", "detail_device"),
+        ("view_select", 2, 1),
+        ("device_parameters_list", 2, 1),
+    ]
     assert pressed == ["TrackView.Device[1].TitleBar.PluginEdit"]
     assert result == {"track_index": 2, "device_index": 1, "pressed": True, "already_open": False}
 
 
-def test_open_leaves_an_already_open_window_alone() -> None:
-    result = _open(lambda _identifier: "open")
+def test_open_leaves_a_visible_window_alone() -> None:
+    pressed: list[str] = []
 
-    assert result["pressed"] is False
-    assert result["already_open"] is True
+    result = _open(
+        lambda identifier: pressed.append(identifier) or "pressed", list_windows=lambda: OPEN
+    )
+
+    assert pressed == []
+    assert result == {"track_index": 2, "device_index": 1, "pressed": False, "already_open": True}
+
+
+def test_open_presses_when_only_another_track_shows_the_same_plugin() -> None:
+    other = [
+        WindowInfo(number=2, owner="Live", title="Silk/2-Audio", x=0, y=0, width=600, height=400)
+    ]
+    pressed: list[str] = []
+
+    result = _open(
+        lambda identifier: pressed.append(identifier) or "pressed", list_windows=lambda: other
+    )
+
+    assert len(pressed) == 1
+    assert result["already_open"] is False
+
+
+def test_open_shows_a_hidden_window_whose_wrench_is_still_on() -> None:
+    # Command+Option+P hid the window but left the wrench on; the press shows it again.
+    pressed: list[str] = []
+    recorder = _Recorder(MAIN, OPEN)
+
+    result = _open(
+        lambda identifier: pressed.append(identifier) or "pressed_on",
+        list_windows=recorder.list_windows,
+    )
+
+    assert len(pressed) == 1
+    assert result == {"track_index": 2, "device_index": 1, "pressed": True, "already_open": False}
+
+
+def test_open_presses_again_when_the_first_press_only_turned_the_wrench_off() -> None:
+    outcomes = ["pressed_on", "pressed"]
+    pressed: list[str] = []
+
+    result = _open(lambda identifier: pressed.append(identifier) or outcomes.pop(0))
+
+    assert pressed == ["TrackView.Device[1].TitleBar.PluginEdit"] * 2
+    assert result == {"track_index": 2, "device_index": 1, "pressed": True, "already_open": False}
 
 
 @pytest.mark.parametrize(

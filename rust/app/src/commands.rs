@@ -13,7 +13,7 @@ use crate::installer;
 use crate::output;
 use crate::plugins;
 use crate::pystr::{self, IntParse};
-use crate::runtime::{Runtime, execute_command};
+use crate::runtime::{Runtime, execute_command, execute_command_resolved};
 use crate::shortcuts;
 
 const DEFAULT_LIVE_APP: &str = "Ableton Live 12 Suite";
@@ -89,6 +89,17 @@ pub enum Command {
     PluginsList,
     PluginsSync,
     PluginsInfo {
+        name: String,
+    },
+    PluginsInstall {
+        url: String,
+        git_ref: Option<String>,
+    },
+    PluginsUpdate {
+        name: String,
+        git_ref: Option<String>,
+    },
+    PluginsUninstall {
         name: String,
     },
 }
@@ -169,6 +180,15 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
                     name: plugin_name.clone(),
                 })
             }
+            ("install", options) => parse_plugin_ref_args(options)
+                .map(|(url, git_ref)| Command::PluginsInstall { url, git_ref }),
+            ("update", options) => parse_plugin_ref_args(options)
+                .map(|(name, git_ref)| Command::PluginsUpdate { name, git_ref }),
+            ("uninstall", [plugin_name]) if !plugin_name.starts_with('-') => {
+                Some(Command::PluginsUninstall {
+                    name: plugin_name.clone(),
+                })
+            }
             _ => None,
         },
         _ => None,
@@ -180,6 +200,21 @@ fn split_option(token: &str) -> (&str, Option<&str>) {
         Some((name, value)) if name.starts_with("--") => (name, Some(value)),
         _ => (token, None),
     }
+}
+
+/// `plugins install URL [--ref REF]` and `plugins update NAME [--ref REF]`.
+fn parse_plugin_ref_args(args: &[String]) -> Option<(String, Option<String>)> {
+    let (mut target, mut git_ref) = (None, None);
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        match split_option(token) {
+            ("--ref", Some(value)) => git_ref = Some(value.to_string()),
+            ("--ref", None) => git_ref = Some(tokens.next()?.clone()),
+            _ if token.starts_with('-') || target.is_some() => return None,
+            _ => target = Some(token.clone()),
+        }
+    }
+    Some((target?, git_ref))
 }
 
 fn parse_shortcuts(args: &[String]) -> Option<Command> {
@@ -622,20 +657,7 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
                     result: output::object(json!({ "plugins": [] })),
                     human: None,
                 }),
-                // Installing needs the Python plugin host this binary does not have.
-                Ok(_) => Err(AppError::with_code(
-                    "NOT_IMPLEMENTED",
-                    "plugins sync is not implemented: the Rust ableton-cli cannot install Python plugins",
-                    Some(
-                        "Manage Python plugins with the Python ableton-cli ('uv tool install -e . --force' in the repository).".to_string(),
-                    ),
-                    AppExitCode::ExecutionFailed,
-                    Some(output::object(json!({
-                        "reason": "not_implemented",
-                        "operation": "plugins sync",
-                    }))),
-                )
-                .into()),
+                Ok(_) => Err(plugins::not_implemented("plugins sync", "install").into()),
                 Err(err) => Err(err.into()),
             }
         }),
@@ -664,6 +686,62 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
                 }
             })
         }
+        Command::PluginsInstall { url, git_ref } => execute_command_resolved(
+            runtime,
+            "plugins install",
+            json!({ "url": url, "ref": git_ref }),
+            || {
+                let (source, rev) = plugins::pin_source(url, git_ref.as_deref())?;
+                Ok(json!({ "url": url, "ref": git_ref, "source": source, "rev": rev }))
+            },
+            |args| {
+                require_writable(runtime, "plugins install")?;
+                let source = args["source"].as_str().unwrap_or_default();
+                let manifest = plugins::read_manifest(&plugins::plugin_manifest_path()?)??;
+                if let Some(existing) = manifest
+                    .iter()
+                    .find(|entry| plugins::same_repository(&entry.source, source))
+                {
+                    return Err(AppError::invalid_argument(
+                        format!(
+                            "{} is already installed as plugin '{}'",
+                            existing.source, existing.name
+                        ),
+                        &format!(
+                            "Run 'ableton-cli plugins update {}' to change its ref.",
+                            existing.name
+                        ),
+                    )
+                    .into());
+                }
+                Err(plugins::not_implemented("plugins install", "install").into())
+            },
+        ),
+        Command::PluginsUpdate { name, git_ref } => execute_command_resolved(
+            runtime,
+            "plugins update",
+            json!({ "name": name, "ref": git_ref }),
+            || {
+                let entry = plugins::managed_entry(name)?;
+                let wanted = git_ref.as_deref().or(entry.requested_ref.as_deref());
+                let (source, rev) = plugins::pin_source(&entry.source, wanted)?;
+                Ok(json!({ "name": name, "ref": git_ref, "source": source, "rev": rev }))
+            },
+            |_| {
+                require_writable(runtime, "plugins update")?;
+                Err(plugins::not_implemented("plugins update", "update").into())
+            },
+        ),
+        Command::PluginsUninstall { name } => execute_command(
+            runtime,
+            "plugins uninstall",
+            json!({ "name": name }),
+            || {
+                require_writable(runtime, "plugins uninstall")?;
+                plugins::parse_github_url(&plugins::managed_entry(name)?.source)?;
+                Err(plugins::not_implemented("plugins uninstall", "uninstall").into())
+            },
+        ),
     }
 }
 
@@ -768,6 +846,26 @@ mod tests {
             parse("plugins", &words("sync")),
             Some(Command::PluginsSync)
         ));
+        let Some(Command::PluginsInstall { url, git_ref }) =
+            parse("plugins", &words("install --ref=v1 https://github.com/a/b"))
+        else {
+            panic!("plugins install");
+        };
+        assert_eq!(
+            (url.as_str(), git_ref.as_deref()),
+            ("https://github.com/a/b", Some("v1"))
+        );
+        // Click takes the next token as the value even when it looks like an option.
+        let Some(Command::PluginsUpdate { name, git_ref }) =
+            parse("plugins", &words("update demo --ref -x"))
+        else {
+            panic!("plugins update");
+        };
+        assert_eq!((name.as_str(), git_ref.as_deref()), ("demo", Some("-x")));
+        assert!(matches!(
+            parse("plugins", &words("uninstall demo")),
+            Some(Command::PluginsUninstall { .. })
+        ));
     }
 
     #[test]
@@ -785,6 +883,13 @@ mod tests {
             ("doctor", "--output json"),
             ("ping", "extra"),
             ("plugins", "unknown"),
+            ("plugins", "install"),
+            ("plugins", "install a b"),
+            ("plugins", "install a --ref"),
+            ("plugins", "install --help"),
+            ("plugins", "update -x"),
+            ("plugins", "uninstall"),
+            ("plugins", "uninstall a --ref x"),
         ] {
             assert!(parse(name, &words(line)).is_none(), "{name} {line}");
         }

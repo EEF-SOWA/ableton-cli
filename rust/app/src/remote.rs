@@ -325,6 +325,14 @@ pub fn sample_meter(
     let playing = last.get("is_playing").ok_or_else(internal_error)?;
     result.insert("is_playing".into(), json!(py_truthy(playing)));
     for channel in METER_CHANNELS {
+        // Tracks with MIDI output have only `level`; their left/right stay null.
+        if readings
+            .iter()
+            .any(|reading| reading.get(channel) == Some(&Value::Null))
+        {
+            result.insert(channel.into(), Value::Null);
+            continue;
+        }
         let mut values = Vec::new();
         for reading in &readings {
             let value = reading
@@ -344,6 +352,22 @@ pub fn sample_meter(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn meter_channels_missing_on_midi_output_tracks_stay_null() {
+        let mut levels = vec![0.2, 0.6].into_iter();
+        let result = sample_meter(2, 0, || {
+            let level = levels.next().unwrap();
+            Ok(json!({"track": 2, "left": null, "right": null, "level": level, "is_playing": true})
+                .as_object()
+                .unwrap()
+                .clone())
+        })
+        .unwrap_or_else(|_| panic!("sampling failed"));
+        assert_eq!(result["left"], Value::Null);
+        assert_eq!(result["right"], Value::Null);
+        assert_eq!(result["level"]["peak"], json!(0.6));
+    }
 
     #[test]
     fn dash_text_is_accepted_only_after_double_dash() {

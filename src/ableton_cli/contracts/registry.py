@@ -173,8 +173,9 @@ def _meter_result_schema(identity: dict[str, Any]) -> dict[str, Any]:
         "samples": {"type": "integer", "minimum": 1},
         "interval_ms": {"type": "integer", "minimum": 0},
         "is_playing": {"type": "boolean"},
-        "left": channel,
-        "right": channel,
+        # Tracks with MIDI output meter only `level`.
+        "left": {**channel, "type": ["object", "null"]},
+        "right": {**channel, "type": ["object", "null"]},
         "level": channel,
     }
     return {

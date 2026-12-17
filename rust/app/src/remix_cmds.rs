@@ -1802,8 +1802,23 @@ pub fn execute(command: &RemixCmd, runtime: &Runtime) -> Option<ExitCode> {
                     );
                     return executed(res);
                 }
-                let steps = res.get("steps").cloned().unwrap_or_else(|| json!([]));
+                let planned = res
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 let mut client = runtime.client()?;
+                let master = remote::call(&mut client, "master_devices_list", json!({}))?;
+                let existing = master
+                    .get("devices")
+                    .and_then(Value::as_array)
+                    .ok_or(Stop::Fallback)?
+                    .len();
+                let steps = Value::Array(mastering::pin_steps_to_inserted_devices(
+                    &planned,
+                    i64::try_from(existing).unwrap_or(i64::MAX),
+                ));
+                res.insert("steps".to_string(), steps.clone());
                 let batch_result =
                     remote::call(&mut client, "execute_batch", json!({ "steps": steps }))?;
                 let applied_plan = mastering::mark_chain_applied(&p, batch_result.clone())?;

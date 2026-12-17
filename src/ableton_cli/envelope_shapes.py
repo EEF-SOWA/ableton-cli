@@ -2,7 +2,7 @@
 
 Ableton's Live Object Model only supports writing an automation envelope as
 a list of ``(time, value)`` breakpoints (see ``clip.create_automation_envelope``
-and ``envelope.insert_step`` in the Remote Script). All curve mathematics
+and ``envelope.create_event`` in the Remote Script). All curve mathematics
 live here, in the CLI (core) layer, so they are testable without Live.
 """
 
@@ -13,6 +13,8 @@ from typing import Literal
 
 EnvelopeShape = Literal["ramp", "exp", "scurve", "lfo-sine", "lfo-square"]
 
+#: Width of an lfo-square edge in beats.
+SQUARE_EDGE_BEATS = 0.001
 _PERIODIC_SHAPES = frozenset({"lfo-sine", "lfo-square"})
 _SHAPES = frozenset({"ramp", "exp", "scurve", "lfo-sine", "lfo-square"})
 _CURVED_HANDLES: dict[str, tuple[float, float, float, float]] = {
@@ -83,6 +85,17 @@ def generate_shape_points(
             value = from_value + (to_value - from_value) * fraction
         points.append({"time": time, "value": value})
     return points
+
+
+def hold_square_edges(points: list[dict[str, float]]) -> list[dict[str, float]]:
+    """Add a point holding the old value just before each value change, so linearly
+    interpolated breakpoints draw vertical edges."""
+    held: list[dict[str, float]] = []
+    for point in points:
+        if held and held[-1]["value"] != point["value"]:
+            held.append({"time": point["time"] - SQUARE_EDGE_BEATS, "value": held[-1]["value"]})
+        held.append(point)
+    return held
 
 
 def generate_curved_shape_points(

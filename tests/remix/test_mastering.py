@@ -196,3 +196,37 @@ def test_add_report_rejects_reports_mastering_qa_cannot_read(
     assert exc_info.value.error_code == "INVALID_ARGUMENT"
     assert message in exc_info.value.message
     assert load_manifest(manifest_path)["analysis_reports"] == []
+
+
+def test_pin_steps_to_inserted_devices_targets_the_new_devices_not_older_ones() -> None:
+    from ableton_cli.remix.mastering import _plan_steps, pin_steps_to_inserted_devices
+
+    plan = {
+        "devices": [
+            {"type": "utility", "parameters": {"gain": 0.0, "width": 1.0}},
+            {"type": "eq8", "parameters": []},
+            {"type": "compressor", "parameters": {}},
+            {"type": "limiter", "parameters": {"ceiling": 0.971429}},
+        ]
+    }
+    steps = _plan_steps(plan)
+
+    def set_indexes(existing: int) -> list[tuple[str, int]]:
+        return [
+            (step["name"], step["args"]["device_ref"]["index"])
+            for step in pin_steps_to_inserted_devices(steps, existing)
+            if step["name"] != "device_insert"
+        ]
+
+    assert set_indexes(0) == [
+        ("master_effect_utility_set", 0),
+        ("master_effect_utility_set", 0),
+        ("master_effect_limiter_set", 3),
+    ]
+    # A main track that already holds a Utility: only the newly appended devices change.
+    assert set_indexes(1) == [
+        ("master_effect_utility_set", 1),
+        ("master_effect_utility_set", 1),
+        ("master_effect_limiter_set", 4),
+    ]
+    assert steps[1]["args"]["device_ref"] == {"mode": "query", "query": "Utility"}
