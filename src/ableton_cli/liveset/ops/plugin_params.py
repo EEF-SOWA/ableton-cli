@@ -391,7 +391,7 @@ def _au_preset_matches(identity: PluginIdentity, data: bytes) -> None:
     try:
         plist = plistlib.loads(data)
     except Exception as exc:  # plistlib raises several unrelated types
-        raise _preset_mismatch(f"not an Audio Unit preset: {exc}") from exc
+        raise _preset_mismatch("not an Audio Unit preset: the file is not a property list") from exc
     codes = tuple(
         plist.get(key) if isinstance(plist, dict) else None
         for key in ("type", "subtype", "manufacturer")

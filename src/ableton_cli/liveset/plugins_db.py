@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from ..errors import AppError, ErrorCode, ExitCode
 
@@ -71,7 +72,7 @@ def list_scanned_plugins(
     resolved = resolve_plugin_db_path(db_path)
     needle = query.strip().lower() if query else None
 
-    conn = sqlite3.connect(f"file:{resolved}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{quote(str(resolved))}?mode=ro", uri=True)
     try:
         rows = conn.execute(
             """
@@ -159,7 +160,7 @@ def plugin_module_known(db_path: Path | None, paths: list[str]) -> bool:
 
 
 def _query_one(resolved: Path, sql: str, params: tuple[str, ...]) -> tuple[Any, ...] | None:
-    conn = sqlite3.connect(f"file:{resolved}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{quote(str(resolved))}?mode=ro", uri=True)
     try:
         return conn.execute(sql, params).fetchone()
     except sqlite3.Error as exc:

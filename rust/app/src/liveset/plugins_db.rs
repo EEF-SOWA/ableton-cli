@@ -142,16 +142,7 @@ pub fn list_scanned_plugins(
         None => None,
     };
 
-    let output = sqlite3(&resolved, QUERY_SQL)?;
-    if !output.status.success() {
-        return Err(Stop::Fallback);
-    }
-    let stdout = String::from_utf8(output.stdout).map_err(|_| Stop::Fallback)?;
-    let rows: Vec<Map<String, Value>> = if stdout.trim().is_empty() {
-        Vec::new()
-    } else {
-        serde_json::from_str(&stdout).map_err(|_| Stop::Fallback)?
-    };
+    let rows = query_rows(&resolved, QUERY_SQL)?;
 
     let mut items = Vec::new();
     for row in rows {
@@ -255,11 +246,14 @@ pub fn plugin_module_known(db_raw: Option<&str>, paths: &[&str]) -> Result<bool,
 /// option. macOS sqlite3 cannot read a WAL DB read-only once Live has quit and removed its
 /// `-wal`/`-shm` files; with no `-wal` file every row is in the DB itself, so `immutable=1` reads it.
 fn sqlite3(resolved: &str, sql: &str) -> Result<std::process::Output, Stop> {
-    let escaped = resolved
+    // SQLite names the -wal file after the real path, so resolve a symlinked --db first.
+    let real = fs::canonicalize(resolved)
+        .map_or(resolved.to_string(), |p| p.to_string_lossy().into_owned());
+    let escaped = real
         .replace('%', "%25")
         .replace('?', "%3F")
         .replace('#', "%23");
-    let wal = Path::new(&format!("{resolved}-wal")).exists();
+    let wal = Path::new(&format!("{real}-wal")).exists();
     let mode = if wal {
         "mode=ro"
     } else {
@@ -271,13 +265,35 @@ fn sqlite3(resolved: &str, sql: &str) -> Result<std::process::Output, Stop> {
         .map_err(|_| Stop::Fallback)
 }
 
+/// The sqlite3 CLI's error reduced to Python's `str(sqlite3.Error)`.
+fn sqlite_cause(stderr: &str) -> &str {
+    let line = stderr.trim().lines().last().unwrap_or("");
+    let message = line.strip_prefix("Error: ").unwrap_or(line);
+    let message = message.strip_prefix("in prepare, ").unwrap_or(message);
+    let message = message
+        .strip_prefix("unable to open database \"")
+        .and_then(|rest| rest.rsplit_once("\": "))
+        .map_or(message, |(_, cause)| cause);
+    match message.rsplit_once(" (") {
+        Some((text, code))
+            if code.len() > 1
+                && code.ends_with(')')
+                && code[..code.len() - 1].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            text
+        }
+        _ => message,
+    }
+}
+
 fn query_rows(resolved: &str, sql: &str) -> Result<Vec<Map<String, Value>>, Stop> {
     let output = sqlite3(resolved, sql)?;
     if !output.status.success() {
         let name = Path::new(resolved)
             .file_name()
             .map_or(resolved.to_string(), |n| n.to_string_lossy().into_owned());
-        let cause = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let cause = sqlite_cause(&stderr);
         return Err(AppError::invalid_argument(
             format!("Invalid Live plugin database {name}: {cause}"),
             "Pass a valid Ableton Live-plugins-*.db SQLite file.",
@@ -343,12 +359,32 @@ mod tests {
         match vst3_module_path(Some(&corrupt.to_string_lossy()), &CLASS_ID) {
             Err(Stop::Error(e)) => {
                 assert_eq!(e.code, "INVALID_ARGUMENT");
-                assert!(
-                    e.message
-                        .starts_with("Invalid Live plugin database corrupt.db: ")
+                assert_eq!(
+                    e.message,
+                    "Invalid Live plugin database corrupt.db: file is not a database"
                 );
             }
             _ => panic!("expected INVALID_ARGUMENT"),
+        }
+    }
+
+    #[test]
+    fn sqlite_cause_matches_python_sqlite3_errors() {
+        for (stderr, python) in [
+            (
+                "Error: in prepare, no such table: plugin_modules\n",
+                "no such table: plugin_modules",
+            ),
+            (
+                "Error: in prepare, file is not a database (26)",
+                "file is not a database",
+            ),
+            (
+                "Error: unable to open database \"file:/x.db?mode=ro\": unable to open database file",
+                "unable to open database file",
+            ),
+        ] {
+            assert_eq!(sqlite_cause(stderr), python);
         }
     }
 

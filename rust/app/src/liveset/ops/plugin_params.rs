@@ -612,8 +612,16 @@ fn py_optional_int(value: Option<i64>) -> String {
 }
 
 fn au_preset_matches(identity: &PluginIdentity, data: &[u8]) -> Result<(), Stop> {
-    let codes = au_preset_codes(data)
-        .map_err(|err| preset_mismatch(format!("not an Audio Unit preset: {err}")))?;
+    let not_plist = || preset_mismatch("not an Audio Unit preset: the file is not a property list");
+    // Only the XML and binary formats plistlib reads; CoreFoundation would also take OpenStep text.
+    let body = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+    if ![&b"bplist00"[..], b"<?xml", b"<plist"]
+        .iter()
+        .any(|prefix| body.starts_with(prefix))
+    {
+        return Err(not_plist());
+    }
+    let codes = au_preset_codes(data).map_err(|_| not_plist())?;
     let (t, s, m) = identity.component.ok_or(Stop::Fallback)?;
     if codes != [Some(i64::from(t)), Some(i64::from(s)), Some(i64::from(m))] {
         // Python formats the codes tuple inside the parentheses.
@@ -1174,5 +1182,10 @@ mod tests {
                 "the preset belongs to another Audio Unit ((1, 2, 4))"
             );
         }
+        // CoreFoundation parses OpenStep text, which plistlib rejects.
+        assert_eq!(
+            failure(au_preset_matches(&identity, b"{type = 1;}")).1,
+            "not an Audio Unit preset: the file is not a property list"
+        );
     }
 }

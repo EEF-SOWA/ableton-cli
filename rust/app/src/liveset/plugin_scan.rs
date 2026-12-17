@@ -51,11 +51,16 @@ fn preset_invalid(problem: &str) -> Stop {
 
 /// Python's `repr(bytes)` for the short magic tags shown in error messages.
 fn bytes_repr(data: &[u8]) -> String {
-    let mut out = String::from("b'");
+    let quote = if data.contains(&b'\'') && !data.contains(&b'"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = format!("b{quote}");
     for &b in data {
         match b {
             b'\\' => out.push_str("\\\\"),
-            b'\'' => out.push_str("\\'"),
+            b'\'' if quote == '\'' => out.push_str("\\'"),
             b'\t' => out.push_str("\\t"),
             b'\n' => out.push_str("\\n"),
             b'\r' => out.push_str("\\r"),
@@ -63,7 +68,7 @@ fn bytes_repr(data: &[u8]) -> String {
             _ => out.push_str(&format!("\\x{b:02x}")),
         }
     }
-    out.push('\'');
+    out.push(quote);
     out
 }
 
@@ -187,14 +192,24 @@ pub struct Vst3Preset {
     pub controller: Option<Vec<u8>>,
 }
 
+/// Python's `bytes.fromhex`: hex digit pairs, with ASCII whitespace allowed between pairs.
 pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        if matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            i += 1;
+            continue;
+        }
+        let pair = bytes.get(i..i + 2)?;
+        if !pair.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        out.push(u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?);
+        i += 2;
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
-        .collect()
+    Some(out)
 }
 
 /// Parse a `.vstpreset`: header, class ID, then a chunk list with `Comp`/`Cont`.
@@ -607,6 +622,7 @@ mod macos {
         _iid: *const u8,
         out: *mut *mut c_void,
     ) -> i32 {
+        // shortcut: no IMessage/IAttributeList, so connected plug-ins cannot send messages; implement them if one crashes on a null allocateMessage().
         if !out.is_null() {
             // SAFETY: out is non-null.
             unsafe { *out = std::ptr::null_mut() };
@@ -869,7 +885,8 @@ mod macos {
             f64::from(info.max_value),
         );
         let value = if item_count.is_some() {
-            (raw - min).round_ties_even()
+            // + 0.0 turns -0.0 into 0.0 like Python's float(round(x)).
+            (raw - min).round_ties_even() + 0.0
         } else if max - min != 0.0 {
             (raw - min) / (max - min)
         } else {
@@ -1097,6 +1114,7 @@ mod macos {
                 return Ok((Vec::new(), state));
             }
             let mut ids = vec![0u32; size as usize / 4];
+            size = (ids.len() * 4) as u32;
             if AudioUnitGetProperty(
                 instance,
                 K_PARAMETER_LIST,
@@ -1272,7 +1290,17 @@ mod macos {
                 get_parameter,
             };
             dispatcher(effect, EFF_OPEN, 0, 0, std::ptr::null_mut(), 0.0);
-            let result = vst2_session(effect, callbacks, name, preset, export, path_details);
+            // The chunk outlives effClose, as in Python, in case the plug-in reads it lazily.
+            let mut chunk = preset.and_then(|p| p.chunk.clone());
+            let result = vst2_session(
+                effect,
+                callbacks,
+                name,
+                preset,
+                chunk.as_deref_mut(),
+                export,
+                path_details,
+            );
             dispatcher(effect, EFF_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
             result
         }
@@ -1283,6 +1311,7 @@ mod macos {
         callbacks: Callbacks,
         name: &str,
         preset: Option<&Vst2Preset>,
+        chunk: Option<&mut [u8]>,
         export: Option<Vst2Export>,
         path_details: impl Fn() -> Map<String, Value>,
     ) -> Result<(Vec<PluginParameter>, Option<Vec<u8>>), Stop> {
@@ -1291,8 +1320,7 @@ mod macos {
             let dispatcher = callbacks.dispatcher;
             let num_params = (*effect).num_params.max(0);
             if let Some(preset) = preset {
-                if let Some(chunk) = &preset.chunk {
-                    let mut data = chunk.clone();
+                if let Some(data) = chunk {
                     let index = if preset.bank { 0 } else { 1 };
                     dispatcher(
                         effect,
@@ -1421,6 +1449,11 @@ mod tests {
 
     #[test]
     fn parse_vstpreset_reads_class_and_chunks() {
+        assert_eq!(hex_decode(" 0a\n0B "), Some(vec![0x0a, 0x0b]));
+        assert_eq!(hex_decode("0 a"), None);
+        assert_eq!(hex_decode("+1"), None);
+        assert_eq!(bytes_repr(b"a'b"), "b\"a'b\"");
+        assert_eq!(bytes_repr(b"a'\""), "b'a\\'\"'");
         let class_id = "5653545866737266736572756d000000";
         let mut data = b"VST3".to_vec();
         data.extend(1i32.to_le_bytes());

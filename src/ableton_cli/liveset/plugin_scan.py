@@ -230,6 +230,8 @@ class _Host:
             return 0
 
         def create(_this: int, _cid: int, _iid: int, out: Any) -> int:
+            # shortcut: no IMessage/IAttributeList, so connected plug-ins cannot send messages;
+            # implement them if a plug-in crashes on a null allocateMessage().
             out[0] = None
             return 1
 
@@ -543,6 +545,7 @@ def _au_session(
             if status != 0 or size.value == 0:
                 return [], state
             ids = (C.c_uint32 * (size.value // 4))()
+            size.value = C.sizeof(ids)
             if au.AudioUnitGetProperty(instance, _K_PARAMETER_LIST, 0, 0, ids, C.byref(size)):
                 return [], state
             parameters: list[PluginParameter] = []
