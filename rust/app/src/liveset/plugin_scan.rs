@@ -533,6 +533,7 @@ mod macos {
     const ICOMPONENT: [u8; 16] = iid([0xE831_FF31, 0xF2D5_4301, 0x928E_BBEE, 0x2569_7802]);
     const IEDITCONTROLLER: [u8; 16] = iid([0xDCD7_BBE3, 0x7742_448D, 0xA874_AACC, 0x979C_759E]);
     const IHOSTAPPLICATION: [u8; 16] = iid([0x58E5_95CC, 0xDB2D_4969, 0x8B6A_AF8C, 0x36A6_64E5]);
+    const ICONNECTIONPOINT: [u8; 16] = iid([0x70A4_156F, 0x6E6E_4026, 0x9891_48BF, 0xAA60_D8D1]);
 
     #[repr(C)]
     struct ParameterInfo {
@@ -634,6 +635,43 @@ mod macos {
     fn utf16(units: &[u16]) -> String {
         let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
         String::from_utf16_lossy(&units[..end])
+    }
+
+    type ConnectFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
+
+    /// Connects a component and its separate controller as hosts do; some list parameters only then.
+    unsafe fn connect(comp: *mut c_void, controller: *mut c_void) -> Vec<*mut c_void> {
+        // SAFETY (caller): comp and controller are initialized VST3 objects.
+        unsafe {
+            let mut points = Vec::new();
+            for obj in [comp, controller] {
+                let mut point: *mut c_void = std::ptr::null_mut();
+                if method::<QueryFn>(obj, 0)(obj, ICONNECTIONPOINT.as_ptr(), &mut point) == 0
+                    && !point.is_null()
+                {
+                    points.push(point);
+                }
+            }
+            if points.len() != 2 {
+                disconnect(&points, false);
+                return Vec::new();
+            }
+            method::<ConnectFn>(points[0], 3)(points[0], points[1]);
+            method::<ConnectFn>(points[1], 3)(points[1], points[0]);
+            points
+        }
+    }
+
+    unsafe fn disconnect(points: &[*mut c_void], connected: bool) {
+        // SAFETY (caller): points are IConnectionPoint references from `connect`.
+        unsafe {
+            for (point, other) in points.iter().zip(points.iter().rev()) {
+                if connected {
+                    method::<ConnectFn>(*point, 4)(*point, *other);
+                }
+                method::<RefFn>(*point, 2)(*point);
+            }
+        }
     }
 
     unsafe fn vst3_parameters(controller: *mut c_void) -> Vec<PluginParameter> {
@@ -750,8 +788,10 @@ mod macos {
                     &mut controller,
                 ) == 0
                 && !controller.is_null();
+            let mut points = Vec::new();
             if separate {
                 method::<InitFn>(controller, 3)(controller, host);
+                points = connect(comp, controller);
             } else {
                 controller = std::ptr::null_mut();
                 if method::<QueryFn>(comp, 0)(comp, IEDITCONTROLLER.as_ptr(), &mut controller) != 0
@@ -764,6 +804,7 @@ mod macos {
                 }
             }
             let parameters = vst3_parameters(controller);
+            disconnect(&points, true);
             if separate {
                 method::<TermFn>(controller, 4)(controller);
             }

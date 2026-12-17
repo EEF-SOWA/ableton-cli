@@ -179,6 +179,7 @@ _FUNKNOWN = _iid(0, 0, 0xC0000000, 0x46)
 _ICOMPONENT = _iid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)
 _IEDITCONTROLLER = _iid(0xDCD7BBE3, 0x7742448D, 0xA874AACC, 0x979C759E)
 _IHOSTAPPLICATION = _iid(0x58E595CC, 0xDB2D4969, 0x8B6AAF8C, 0x36A664E5)
+_ICONNECTIONPOINT = _iid(0x70A4156F, 0x6E6E4026, 0x989148BF, 0xAA60D8D1)
 
 
 class _ParameterInfo(C.Structure):
@@ -303,8 +304,10 @@ def _vst3_factory_parameters(module: Path, factory: int, class_id: bytes) -> lis
             and create(factory, bytes(controller_cid), _IEDITCONTROLLER, C.byref(controller)) == 0
             and controller.value
         )
+        points: list[int] = []
         if separate:
             _method(controller.value, 3, _TRESULT, C.c_void_p)(controller.value, host.pointer)
+            points = _connect(comp, controller.value)
         else:
             controller = C.c_void_p()
             query = _method(comp, 0, _TRESULT, C.c_char_p, C.POINTER(C.c_void_p))
@@ -313,12 +316,36 @@ def _vst3_factory_parameters(module: Path, factory: int, class_id: bytes) -> lis
         try:
             return _vst3_parameters(controller.value)
         finally:
+            _disconnect(points)
             if separate:
                 _method(controller.value, 4, _TRESULT)(controller.value)
             _method(controller.value, 2, C.c_uint32)(controller.value)
     finally:
         _method(comp, 4, _TRESULT)(comp)
         _method(comp, 2, C.c_uint32)(comp)
+
+
+def _connect(comp: int, controller: int) -> list[int]:
+    """Connect a component and its separate controller as hosts do; some list parameters then."""
+    points: list[int] = []
+    for obj in (comp, controller):
+        point = C.c_void_p()
+        query = _method(obj, 0, _TRESULT, C.c_char_p, C.POINTER(C.c_void_p))
+        if query(obj, _ICONNECTIONPOINT, C.byref(point)) == 0 and point.value:
+            points.append(point.value)
+    if len(points) != 2:
+        _disconnect(points, connected=False)
+        return []
+    for point, other in zip(points, reversed(points), strict=True):
+        _method(point, 3, _TRESULT, C.c_void_p)(point, other)
+    return points
+
+
+def _disconnect(points: list[int], *, connected: bool = True) -> None:
+    for point, other in zip(points, reversed(points), strict=True):
+        if connected:
+            _method(point, 4, _TRESULT, C.c_void_p)(point, other)
+        _method(point, 2, C.c_uint32)(point)
 
 
 # ---- Audio Unit ----------------------------------------------------------
