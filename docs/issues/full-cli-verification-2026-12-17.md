@@ -64,7 +64,7 @@ expected-unsupported: `mixer cue-routing get/set`, `scenes move`, `song new`, `s
 이 56개 중 `remix apply`, `remix mastering apply`는 2차에서 Live로 실행했으므로 전체 집계에서는 Live 쪽 상태로 옮겼다. 그래서 전체 집계의 오프라인 pass는 54개다.
 
 | expected-not-implemented (exit 20, `reason=not_implemented`) | 7 |
-| dry-run only | 1 (`install-remote-script`: 실제 설치는 격리 HOME이라도 실행하지 않음) |
+| dry-run only | 1 (`install-remote-script`: 이 단계에서는 dry-run만. 3차에서 실제 설치함) |
 | fail | 3 |
 
 `clip notes export-midi`, `clip notes import-midi`, `clip notes groove extract`는 Live가 필요해서 Live 단계에서 통과로 셌다.
@@ -87,8 +87,18 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 - `set automation shape`에 모르는 shape를 주면 오류 메시지가 쓸 수 있는 이름을 알려 주지 않는다.
 - `remix mastering qa --strict`는 실패가 있어도 exit 0과 `result.ok=false`를 낸다.
 
+### 3차에서 실행한 것
+- `install-remote-script --yes --verify`(사용자 요청으로 실제 설치): action `update`. 기존 폴더는 `~/Music/Ableton/User Library/Remote Script Backups/AbletonCliRemote.backup-20261217112856`으로 옮겨졌다. 설치본은 저장소 `remote_script/AbletonCliRemote`와 같고 `remote_config.json`만 더 있다. `remote_config.json`(포트 8766)은 설치 전 사본과 바이트 단위로 같다. 함께 돈 doctor는 11/11 PASS, 원격 명령 214/214. 버전이 같아서(0.6.0) Live 재시작은 하지 않았다.
+- `set plugins params --available`: `ableton-cli-scratch/Probe Project/probe.als`의 Serum VST3, AU, VST2에서 각각 315, 288, 316개 파라미터를 돌려줬다.
+- `set plugins configure`(AU, VST2): `--out`으로 쓴 세트를 `params`로 되읽으면 configured가 `A Fine`이고, `set lint` findings 0.
+- `set plugins preset`: VST2 Serum에 `.fxp`를 넣은 세트를 Live에서 열면 `device preset list`가 `LEAD - Neon`이다. AU Serum은 쓸 수 있는 `.aupreset`이 `Default.aupreset` 하나뿐이었다. 플러그인 상태 XML 467줄이 바뀌고 Live에서 `Default`로 읽히는 것까지만 확인했다. `set diff`는 플러그인 상태 블롭을 비교하지 않아서 두 경우 모두 비어 있다. 원본 `probe.als`는 바뀌지 않았다(md5 같음).
+- `--show-completion`, `--install-completion`: tty가 있는 터미널에서 격리한 HOME으로 돌렸다. Rust와 Python 모두 zsh 스크립트를 출력하고, 설치는 `~/.zfunc/_ableton-cli`와 `~/.zshrc` 줄을 만든다. tty가 없는 셸에서는 두 빌드 모두 셸 감지에 실패한다("Shell  not supported").
+  11. (Rust만, 작음) 셸 감지를 끈 상태(`_TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION=1`)에서 Python은 `--install-completion zsh`처럼 셸 이름을 받는다. Rust는 `runtime.rs`가 `handle_completion(..., None)`으로 불러 셸 이름을 버리고 "Shell None is not supported"로 끝난다.
+
 ### 실행하지 않은 것
-- Python `plugins sync`(비어 있지 않은 manifest는 GitHub에서 설치함), `set plugins params --available`, `set plugins preset`/`configure`의 AU/VST2 경로, `--install-completion`/`--show-completion`.
+- Python `plugins sync`의 비어 있지 않은 manifest: GitHub에서 파일을 내려받아 설치하므로 사용자 허락이 필요하다. 빈 manifest와 Rust 경로는 위 오프라인 표에서 통과했다.
+- `live-dialog recover`의 실제 복구: Live가 비정상 종료해야 대화상자가 나온다. 사용자 규칙상 Live 재시작이나 강제 종료를 하지 않았다.
+- `live-set restart`, `install-remote-script --restart-live`: 같은 이유로 dry-run, plan, `--yes` 없을 때 막히는 것만 확인했다.
 - 1차에서 빠졌던 `remix apply --yes`, `remix mastering apply --yes`는 2차에서 Live로 실행했다(위 결함 9와 아래 집계 참조).
 
 ## 전체 집계 (364개)
@@ -98,19 +108,19 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | --- | --- |
 | pass: 읽기 명령, ok 응답 확인 | 106 |
 | pass: 쓰기 뒤 같은 그룹의 읽기 명령으로 되읽음(1차) | 96 |
-| pass: 2차에서 효과를 읽기 명령이나 녹음 파일로 되읽어 단언함 | 76 |
+| pass: 2·3차에서 효과를 읽기 명령, 녹음 파일, 설치 파일로 되읽어 단언함 | 77 |
 | pass: 할 일이 없는 상태만 되읽음 | 1 |
 | pass: 오프라인, 결과 파일이나 list/show로 되읽음 | 54 |
 | expected-unsupported (`not_supported_by_live_api`, exit 2) | 10 |
 | expected-not-implemented (exit 20) | 7 |
 | partial: 일부 대상이나 조건에서 실패 | 8 |
 | fail | 4 |
-| dry-run only | 2 |
+| dry-run only | 1 |
 
 - `pass-noop-readback`: `live-dialog recover`. 복구 대화상자가 없을 때 `recovered: false`를 반환하고 `live-dialog status`도 대화상자 없음이다. 복구 대화상자는 Live가 비정상 종료해야 나오므로 시험하지 않았다.
 - partial 8개: `arrangement clip list`, `track meter get`, `clip-edit duplicate-loop`, `clip-edit crop`, `record set`, `plugin-window open`, `clip envelope set`, `remix mastering apply`(결함 1~6, 8, 9).
 - fail 4개: `live-menu to-midi`(결함 7), `plugins install/update/uninstall`(결함 10, Rust만).
-- dry-run only 2개: `install-remote-script`, `live-set restart`.
+- dry-run only 1개: `live-set restart`. `install-remote-script`는 3차에서 실제로 설치했다.
 - 2차 되읽기 기록은 명령 75개 + `record capture-midi`, `remix apply`, `remix mastering apply`, `plugin-window toggle`이다. 단언 실패는 `clip envelope set`과 `remix mastering apply` 재실행뿐이다.
 - `device preset set`: AU 플러그인은 프리셋이 "Default" 하나뿐이라 효과를 볼 수 없었다. VST2 Sylenth1(프리셋 512개)에서 0 → 1("ARP 303 Pulse")로 바뀌는 것을 `device preset list`로 확인했다.
 
@@ -118,7 +128,7 @@ expected-not-implemented: `remix setup-sound`, `remix mix-macro`, `remix setup-m
 | 명령 | 상태 |
 | --- | --- |
 | `doctor` | pass-read |
-| `install-remote-script` | dry-run only |
+| `install-remote-script` | pass-live-readback |
 | `install-skill` | pass-offline-readback |
 | `ping` | pass-read |
 | `wait-ready` | pass-read |
