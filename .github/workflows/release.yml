@@ -108,9 +108,12 @@ jobs:
           INSTALLED_VERSION="$(ableton-cli --version)"
           echo "installed version: $INSTALLED_VERSION"
           test "$INSTALLED_VERSION" = "$VERSION"
-          mkdir -p "$HOME/Ableton/User Library/Remote Scripts"
+          # Live's User Library is under ~/Music on macOS and ~/Ableton on Linux.
+          REMOTE_SCRIPTS="$HOME/Ableton/User Library/Remote Scripts"
+          if [ "$(uname)" = Darwin ]; then REMOTE_SCRIPTS="$HOME/Music/Ableton/User Library/Remote Scripts"; fi
+          mkdir -p "$REMOTE_SCRIPTS"
           ableton-cli --output json install-remote-script --yes
-          test -f "$HOME/Ableton/User Library/Remote Scripts/AbletonCliRemote/command_backend_contract.py"
+          test -f "$REMOTE_SCRIPTS/AbletonCliRemote/command_backend_contract.py"
           ableton-cli --output json install-skill --target claude --dry-run --yes
 
       - name: Create GitHub Release
