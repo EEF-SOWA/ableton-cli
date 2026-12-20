@@ -2,7 +2,7 @@
 
 Use this flow after a remix arrangement has been rendered.
 
-Measuring a render needs the [`analysis` plugin](https://github.com/6uclz1/ableton-cli-analysis)
+Measuring a render needs the `analysis` plugin (not published yet)
 and `ffmpeg`/`ffprobe` on `PATH`; without them the `analysis` commands fail explicitly with
 `CONFIG_INVALID`. Register each report it writes with `remix mastering report add` (see
 [mastering.md](mastering.md)) so QA reads it.

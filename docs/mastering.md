@@ -6,10 +6,9 @@ primitives, and remix workflow commands.
 ## Offline analysis
 
 Loudness, spectrum, band-share and reference measurement run through ffmpeg in the
-[`analysis` plugin](https://github.com/6uclz1/ableton-cli-analysis), not in the core. Install
-it with `ableton-cli plugins install https://github.com/6uclz1/ableton-cli-analysis`; it needs
-`ffmpeg` and `ffprobe` on `PATH` and fails explicitly (`ANALYSIS_FFMPEG_NOT_AVAILABLE`,
-`CONFIG_INVALID`) without them. Its README documents every metric and spectrum profile.
+`analysis` plugin, outside the core. The plugin is not published yet. It needs `ffmpeg` and
+`ffprobe` on `PATH` and fails explicitly (`ANALYSIS_FFMPEG_NOT_AVAILABLE`, `CONFIG_INVALID`)
+without them.
 
 To feed `remix mastering qa`, write the render's reports with `--report-out` and register
 each one in the remix manifest:

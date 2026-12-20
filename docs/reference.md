@@ -115,9 +115,8 @@ Looper transport, Simpler slices and the current dialog's buttons. Run it with
 remaining Live API members are listed in [live-api-coverage.md](live-api-coverage.md).
 
 
-Offline loudness, spectrum, band-share and reference analysis through ffmpeg is not part of
-the core: install the `analysis` plugin (the `ableton-cli-analysis` repository; see
-[mastering.md](mastering.md) for the install command), which adds
+Offline loudness, spectrum, band-share and reference analysis through ffmpeg lives outside
+the core, in the `analysis` plugin (not published yet), which adds
 `ableton-cli analysis loudness analyze`, `analysis spectrum analyze`, `analysis spectrum
 shares` and `analysis reference compare`. Write their reports with `--report-out` and
 register them with `remix mastering report add --kind loudness|spectrum|reference_compare`

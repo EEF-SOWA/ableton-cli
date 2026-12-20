@@ -293,9 +293,8 @@ Remix commands are manifest-first. Use `remix plan` and `remix apply --dry-run` 
 
 Mastering workflow is measurement-first:
 - Loudness, spectrum, band-share and reference measurement come from the `analysis` plugin
-  (the `ableton-cli-analysis` repository, installed with `plugins install`; it needs `ffmpeg`
-  and `ffprobe`). Check `plugins list` for `analysis` before relying on it; if it is missing,
-  ask the user before installing it.
+  (not published yet, needs `ffmpeg` and `ffprobe`). Check `plugins list` for `analysis`
+  before relying on it; if it is missing, ask the user before installing it.
 - After every render, write `analysis loudness analyze` and `analysis spectrum analyze`
   reports with `--report-out`, register each with `remix mastering report add --kind
   loudness|spectrum|reference_compare --report <json>`, then run `remix mastering qa`.
