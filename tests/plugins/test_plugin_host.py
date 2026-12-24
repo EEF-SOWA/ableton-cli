@@ -119,6 +119,9 @@ def _raising_register(api) -> None:
         (_source(replace(DEMO, register=_raising_register)), "register_failed"),
         (_source(replace(DEMO, register=lambda api: None)), "no_commands"),
         (_source(replace(DEMO, skills=(Path(__file__).parent,))), "invalid_skill"),
+        (_source(replace(DEMO, skills=None)), "invalid_skill"),
+        (_source(replace(DEMO, skills="demo")), "invalid_skill"),
+        (_source(replace(DEMO, skills=(None,))), "invalid_skill"),
     ],
 )
 def test_a_plugin_that_fails_to_load_answers_with_plugin_load_failed(source, reason) -> None:
@@ -285,3 +288,17 @@ def test_fake_live_callables_can_raise_live_errors() -> None:
 
     assert exc_info.value.error_code == "INVALID_ARGUMENT"
     assert str(exc_info.value) == "device index out of range"
+
+
+def test_a_plugin_cannot_take_the_core_skill_name() -> None:
+    app = _app(_source(replace(DEMO, name="ableton-cli"), name="ableton-cli"))
+
+    _, payload = _invoke(app, "plugins", "list")
+
+    entry = {item["name"]: item for item in payload["result"]["plugins"]}["ableton-cli"]
+    assert entry["error"]["details"]["load_failure"] == "reserved_name"
+
+    plugin = replace(DEMO, name="ableton", skills=(Path("ableton-CLI"),))
+    _, payload = _invoke(_app(_source(plugin, name="ableton")), "ableton")
+    assert payload["error"]["details"]["load_failure"] == "invalid_skill"
+    assert "reserved for the core skill" in payload["error"]["message"]

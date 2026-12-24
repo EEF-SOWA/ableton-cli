@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import socket
+import threading
 from typing import Any
 
 import pytest
@@ -147,3 +149,75 @@ def test_event_stream_surfaces_a_remote_subscription_error() -> None:
         stream.close()
     finally:
         server.stop()
+
+
+@pytest.mark.parametrize(
+    "option", [["--idle-timeout-ms", "0"], ["--idle-timeout-ms", "-5"], ["--count", "-1"]]
+)
+def test_session_events_rejects_bad_limits(runner, cli_app, option) -> None:
+    result = runner.invoke(cli_app, ["--output", "json", "session", "events", *option])
+
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_session_events_stream_under_require_confirmation(runner, cli_app, monkeypatch) -> None:
+    from ableton_cli.commands import session
+
+    class _Stream:
+        def open(self) -> None: ...
+
+        def events(self, *, count):  # noqa: ANN001, ANN202
+            yield {"event": "tempo"}
+
+        def close(self) -> None: ...
+
+    monkeypatch.setattr(session, "_open_event_stream", lambda ctx, **kwargs: _Stream())
+    result = runner.invoke(cli_app, ["--require-confirmation", "session", "events"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"event": "tempo"}
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (b"", "TIMEOUT"),
+        (b"[1]\n", "PROTOCOL_INVALID_RESPONSE"),
+        (b'{"ok": true, "result": [1]}\n', "PROTOCOL_INVALID_RESPONSE"),
+        (b"nope\n", "PROTOCOL_MALFORMED_JSON"),
+    ],
+)
+def test_event_stream_closes_when_the_handshake_fails(reply: bytes, code: str) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        stream = EventStream(Settings(host="127.0.0.1", port=port, timeout_ms=200))
+        peers = []
+
+        def answer() -> None:
+            peer, _ = listener.accept()
+            peers.append(peer)
+            peer.sendall(reply)
+
+        thread = threading.Thread(target=answer)
+        thread.start()
+        with pytest.raises(AppError) as exc_info:
+            stream.open()
+        thread.join()
+        peers[0].close()
+
+    assert exc_info.value.error_code == code
+    assert stream._sock is None and stream._file is None  # noqa: SLF001
+
+
+def test_event_stream_write_failure_is_not_reachable() -> None:
+    class _BrokenFile:
+        def write(self, _data: bytes) -> None:
+            raise BrokenPipeError
+
+    stream = EventStream(Settings())
+    stream._file = _BrokenFile()  # noqa: SLF001
+    with pytest.raises(AppError) as exc_info:
+        stream._write({})  # noqa: SLF001
+
+    assert exc_info.value.error_code == "ABLETON_NOT_REACHABLE"

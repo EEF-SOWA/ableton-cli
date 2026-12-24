@@ -374,7 +374,8 @@ ableton-cli install-remote-script --yes
   reinstalling/updating overwrites the installed `AbletonCliRemote` directory, so re-apply
   `remote_config.json` after updates if it lives only at the install target.
 - Before an update, the previous `AbletonCliRemote` directory is moved to
-  `User Library/Remote Script Backups/AbletonCliRemote.backup-<YYYYMMDDHHMMSS>` (reported in the
+  `User Library/Remote Script Backups/AbletonCliRemote.backup-<YYYYMMDDHHMMSS>` (`-1`, `-2`, ...
+  is appended if that name is taken; reported in the
   `backup`/`backups` JSON fields). Backups are kept outside `Remote Scripts/` because Live
   tries to import every folder there as a control surface. Backups are never deleted
   automatically; remove old ones by hand. Older releases left `AbletonCliRemote.backup-*`
@@ -382,6 +383,8 @@ ableton-cli install-remote-script --yes
   on every launch; delete or move those manually.
 - Treat write and destructive commands as equivalent to direct user operation in Ableton Live.
 - Prefer `--read-only` for inspection and agent preflight.
+  It blocks every command whose declared side effect is not a read, including offline and GUI
+  commands. A command's own `--dry-run` or `--plan` still runs, and batch checks each step.
 - Use `--plan` or `--dry-run` to inspect the side effect and target payload before dispatch.
 - Use `--require-confirmation --yes` when automation should fail closed around destructive commands.
 

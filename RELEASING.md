@@ -36,7 +36,7 @@ On every push to `main`:
 1. `check` job reads `__version__` and looks for an existing `vX.Y.Z` tag.
    If the tag exists (no version bump), the workflow stops — normal merges are
    a no-op.
-2. `release` job (only when the tag is new):
+2. `build` job (only when the tag is new):
    - verifies package version == Remote Script version
    - runs `ableton_cli.dev_checks`
    - builds sdist + wheel with `uv build`
@@ -44,6 +44,8 @@ On every push to `main`:
      `ableton_cli/_bundled/` with no bytecode
    - smoke-tests the wheel: `uv tool install`, `--version`,
      `install-remote-script`, `install-skill --dry-run`
+3. `smoke-macos` job runs the same smoke test on macOS with the wheel from `build`.
+4. `release` job (only when both passed):
    - creates the tag and the GitHub Release (`gh release create vX.Y.Z dist/*
      --generate-notes`)
 

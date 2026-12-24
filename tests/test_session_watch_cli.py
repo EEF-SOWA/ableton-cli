@@ -98,3 +98,23 @@ def test_session_watch_reports_remote_errors_as_json_envelope(runner, cli_app, m
     assert payload["ok"] is False
     assert payload["command"] == "session watch"
     assert payload["error"]["code"] == "ABLETON_NOT_REACHABLE"
+
+
+def test_session_watch_runs_under_require_confirmation_and_closes(
+    runner, cli_app, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from ableton_cli.commands import session
+
+    closed = []
+    client = _FakeSnapshotClient([_snapshot(120.0), _snapshot(121.0)])
+    client.transport = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(session, "get_client", lambda ctx: client)
+    monkeypatch.setattr(watch_module.time, "sleep", lambda _seconds: None)
+
+    result = runner.invoke(cli_app, ["--require-confirmation", "session", "watch", "--count", "1"])
+
+    assert result.exit_code == 0, result.output
+    assert "diff" in json.loads(result.stdout)
+    assert closed == [True]

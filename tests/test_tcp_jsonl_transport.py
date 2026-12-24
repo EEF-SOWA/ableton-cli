@@ -7,7 +7,10 @@ from collections.abc import Iterator
 
 import pytest
 
-from ableton_cli.client.transport import TcpJsonlTransport, socket_timeout_ms
+from ableton_cli.client.backends import _TransportBackend
+from ableton_cli.client.transport import ReplayTransport, TcpJsonlTransport, socket_timeout_ms
+from ableton_cli.config import Settings
+from ableton_cli.errors import AppError
 
 
 class _FakeJsonlServer:
@@ -164,3 +167,53 @@ def test_interrupt_during_read_closes_the_connection() -> None:
     assert closed == ["file", "socket"]
     assert transport._file is None
     assert transport._sock is None
+
+
+@pytest.mark.parametrize(
+    ("line", "code"),
+    [(b"nope\n", "PROTOCOL_MALFORMED_JSON"), (b"[1]\n", "PROTOCOL_INVALID_RESPONSE")],
+)
+def test_an_undecodable_response_drops_the_connection(line: bytes, code: str) -> None:
+    ours, theirs = socket.socketpair()
+    transport = TcpJsonlTransport(host="127.0.0.1", port=1, timeout_ms=1000)
+    transport._sock, transport._file = ours, ours.makefile("rwb")  # noqa: SLF001
+    with theirs:
+        theirs.sendall(line)
+        with pytest.raises(AppError) as exc_info:
+            transport.send({"name": "ping"})
+
+    assert exc_info.value.error_code == code
+    assert transport._sock is None and transport._file is None  # noqa: SLF001
+
+
+def test_a_mismatched_response_drops_the_connection() -> None:
+    class _Transport:
+        closed = False
+
+        def send(self, payload: dict) -> dict:
+            return {
+                "ok": True,
+                "request_id": "another-request",
+                "protocol_version": payload["protocol_version"],
+                "result": {},
+                "error": None,
+            }
+
+        def close(self) -> None:
+            self.closed = True
+
+    transport = _Transport()
+    with pytest.raises(AppError):
+        _TransportBackend(Settings(), transport).dispatch("ping", {})
+
+    assert transport.closed
+
+
+def test_a_non_utf8_replay_file_is_an_invalid_argument(tmp_path) -> None:  # noqa: ANN001
+    path = tmp_path / "replay.jsonl"
+    path.write_bytes(b"\xe9\n")
+
+    with pytest.raises(AppError) as exc_info:
+        ReplayTransport(path=str(path))
+
+    assert exc_info.value.error_code == "INVALID_ARGUMENT"

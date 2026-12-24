@@ -28,7 +28,8 @@ command line: pass `"true"`, `"120.5"` or `"[1, 2]"`.
 
 Shell setup, plugin management and streaming commands are not exposed (`completion`,
 `config init`, `config set`, `install-remote-script`, `install-skill`, `plugins install`,
-`plugins sync`, `plugins uninstall`, `plugins update`, `batch stream`).
+`plugins sync`, `plugins uninstall`, `plugins update`, `batch stream`,
+`session events`, `session watch`).
 
 The offline groups `audio`, `config`, `plugins`, `remix` and `set` are off by default to keep
 the tool list short. `--groups lom,clip,tracks` (or `ABLETON_CLI_MCP_GROUPS=lom,clip,set`)

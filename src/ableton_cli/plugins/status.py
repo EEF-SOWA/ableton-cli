@@ -71,12 +71,11 @@ def plugin_health(
     loaded = tuple(item.name for item in report.loaded)
     failed = tuple(item.name for item in report.failed)
     try:
-        manifest = read_manifest(manifest_path)
+        listing = plugin_listing(report, read_manifest(manifest_path), environment)
     except AppError as exc:
         return PluginHealth(
             enabled=report.enabled, loaded=loaded, failed=failed, manifest_error=exc.message
         )
-    listing = plugin_listing(report, manifest, environment)
     return PluginHealth(
         enabled=report.enabled,
         loaded=loaded,

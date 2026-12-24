@@ -456,7 +456,7 @@ def parse_notes_input(
     path = Path(notes_file)
     try:
         payload = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise invalid_argument(
             message=f"notes_file could not be read: {path}",
             hint="Pass a readable UTF-8 JSON file path for --notes-file.",

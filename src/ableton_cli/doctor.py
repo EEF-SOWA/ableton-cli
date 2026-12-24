@@ -11,6 +11,7 @@ from .capabilities import (
     required_remote_commands,
 )
 from .client.ableton_client import AbletonClient
+from .client.transport import close_client
 from .config import Settings
 from .errors import AppError
 from .installer import (
@@ -113,6 +114,20 @@ def _remote_script_freshness_check(installed_paths: list[str]) -> DoctorCheck:
             {"installed_paths": installed_paths},
         )
 
+    try:
+        return _compare_remote_scripts(source, installed_paths)
+    except OSError as exc:
+        return _fail(
+            "remote_script_up_to_date",
+            (
+                "Remote Script files could not be read. Fix their permissions, or run "
+                "'ableton-cli install-remote-script --yes'."
+            ),
+            {"installed_paths": installed_paths, "error": str(exc)},
+        )
+
+
+def _compare_remote_scripts(source: Path, installed_paths: list[str]) -> DoctorCheck:
     packaged = _remote_script_snapshot(source)
     stale: list[dict[str, Any]] = []
     for installed_path in installed_paths:
@@ -302,7 +317,7 @@ def run_doctor(
 
             try:
                 init_source = init_py.read_text(encoding="utf-8")
-            except OSError:
+            except OSError, UnicodeDecodeError:
                 invalid_entrypoints.append(f"{installed_path} (__init__.py unreadable)")
                 continue
 
@@ -399,6 +414,8 @@ def run_doctor(
                 {},
             )
         )
+    finally:
+        close_client(client)
 
     counts = {
         "pass": sum(1 for check in checks if check.status == "PASS"),

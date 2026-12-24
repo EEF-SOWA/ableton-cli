@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from ableton_cli import __version__
 from ableton_cli.capabilities import compute_command_set_hash, required_remote_commands
@@ -292,3 +293,32 @@ def test_doctor_reports_live_recovery_dialog_when_remote_is_unreachable(monkeypa
     assert checks["live_dialog"]["status"] == "FAIL"
     assert "live-dialog recover" in checks["live_dialog"]["hint"]
     assert checks["live_dialog"]["details"]["recovery"] is True
+
+
+def test_doctor_reports_unreadable_remote_script_files(monkeypatch, tmp_path) -> None:  # noqa: ANN001
+    from ableton_cli import doctor
+
+    def unreadable(_root):  # noqa: ANN001, ANN202
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(doctor, "_remote_script_snapshot", unreadable)
+    check = doctor._remote_script_freshness_check([str(tmp_path)])  # noqa: SLF001
+
+    assert (check.name, check.status) == ("remote_script_up_to_date", "FAIL")
+    assert "denied" in check.details["error"]
+
+
+def test_doctor_closes_its_connection(monkeypatch) -> None:  # noqa: ANN001
+    closed = []
+    client = _ClientStub()
+    client.transport = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr("ableton_cli.doctor.AbletonClient", lambda settings: client)
+    monkeypatch.setattr("ableton_cli.doctor.read_live_dialog", lambda: None)
+
+    run_doctor(
+        Settings(),
+        platform_paths=_PlatformPathsStub(),
+        plugin_health=PluginHealth(enabled=True),
+    )
+
+    assert closed == [True]

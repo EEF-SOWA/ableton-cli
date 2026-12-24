@@ -87,7 +87,6 @@ layers:
     - name: commands
       include:
         - "src/ableton_cli/commands/**/*.py"
-        - "src/ableton_cli/app.py"
         - "src/ableton_cli/cli.py"
     - name: core
       include:

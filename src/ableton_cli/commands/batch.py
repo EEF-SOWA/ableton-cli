@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from ..capabilities import parse_supported_commands, required_remote_commands
+from ..client.transport import close_client
 from ..errors import AppError, ErrorCode, ExitCode
 from ..runtime import emit_app_error, execute_command, get_client, get_runtime
 from ._validation import invalid_argument, require_non_empty_string
@@ -26,6 +27,10 @@ _ASSERT_OPERATORS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte"})
 _DEFAULT_RETRY_CODES = ("REMOTE_BUSY",)
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _parse_retry_object(raw_retry: Any, *, step_index: int) -> dict[str, Any] | None:
     if raw_retry is None:
         return None
@@ -36,13 +41,13 @@ def _parse_retry_object(raw_retry: Any, *, step_index: int) -> dict[str, Any] | 
         )
 
     raw_max_attempts = raw_retry.get("max_attempts", 1)
-    if not isinstance(raw_max_attempts, int) or raw_max_attempts < 1:
+    if not _is_int(raw_max_attempts) or raw_max_attempts < 1:
         raise invalid_argument(
             message=f"steps[{step_index}].retry.max_attempts must be an integer >= 1",
             hint="Set max_attempts to 1 or greater.",
         )
     raw_backoff_ms = raw_retry.get("backoff_ms", 0)
-    if not isinstance(raw_backoff_ms, int) or raw_backoff_ms < 0:
+    if not _is_int(raw_backoff_ms) or raw_backoff_ms < 0:
         raise invalid_argument(
             message=f"steps[{step_index}].retry.backoff_ms must be an integer >= 0",
             hint="Set backoff_ms to 0 or greater.",
@@ -162,9 +167,9 @@ def _parse_preflight_object(raw_preflight: Any, *, source_name: str) -> dict[str
 
     if "protocol_version" in raw_preflight:
         protocol_version = raw_preflight["protocol_version"]
-        if not isinstance(protocol_version, int):
+        if not _is_int(protocol_version) or protocol_version <= 0:
             raise invalid_argument(
-                message=f"{source_name}.preflight.protocol_version must be an integer",
+                message=f"{source_name}.preflight.protocol_version must be an integer >= 1",
                 hint="Set preflight.protocol_version to a positive integer.",
             )
         parsed["protocol_version"] = protocol_version
@@ -724,7 +729,7 @@ def batch_run(
             steps_path = Path(steps_file)
             try:
                 raw = steps_path.read_text(encoding="utf-8")
-            except OSError as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 raise invalid_argument(
                     message=f"steps file could not be read: {steps_path}",
                     hint="Pass a readable UTF-8 JSON file path for --steps-file.",
@@ -781,67 +786,70 @@ def batch_stream(
         emit_app_error(
             ctx, command="batch stream", args={"continue_on_error": continue_on_error}, exc=exc
         )
-    for line_number, raw_line in enumerate(sys.stdin, start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
+    try:
+        for line_number, raw_line in enumerate(sys.stdin, start=1):
+            line = raw_line.strip()
+            if not line:
+                continue
 
-        request_id: str | None = None
-        try:
+            request_id: str | None = None
             try:
-                payload = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise invalid_argument(
-                    message=f"line {line_number} must be valid JSON: {exc.msg}",
-                    hint="Use one JSON object per line: {'id': 'optional', 'steps': [{...}]}",
-                ) from exc
-
-            if not isinstance(payload, dict):
-                raise invalid_argument(
-                    message=f"line {line_number} root must be an object",
-                    hint="Use one JSON object per line: {'id': 'optional', 'steps': [{...}]}",
-                )
-
-            raw_id = payload.get("id")
-            if raw_id is not None:
-                if not isinstance(raw_id, str):
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError as exc:
                     raise invalid_argument(
-                        message=f"line {line_number}.id must be a string",
-                        hint="Use a string id value or omit id.",
-                    )
-                request_id = require_non_empty_string(
-                    "id",
-                    raw_id,
-                    hint=f"line {line_number}.id must be non-empty when provided.",
-                )
+                        message=f"line {line_number} must be valid JSON: {exc.msg}",
+                        hint="Use one JSON object per line: {'id': 'optional', 'steps': [{...}]}",
+                    ) from exc
 
-            spec = _parse_batch_object(payload, source_name=f"line {line_number}")
-            result = _execute_batch_spec(
-                ctx,
-                spec,
-                continue_on_error=continue_on_error,
-                client_override=client,
-            )
-            _emit_stream_line(request_id=request_id, ok=True, result=result, error=None)
-        except AppError as exc:
-            _emit_stream_line(
-                request_id=request_id,
-                ok=False,
-                result=None,
-                error=_stream_error_payload(exc),
-            )
-        except Exception:  # noqa: BLE001
-            _emit_stream_line(
-                request_id=request_id,
-                ok=False,
-                result=None,
-                error={
-                    "code": "INTERNAL_ERROR",
-                    "message": "Unexpected internal error",
-                    "hint": "Run with --verbose and inspect logs.",
-                    "details": {"line_number": line_number},
-                },
-            )
+                if not isinstance(payload, dict):
+                    raise invalid_argument(
+                        message=f"line {line_number} root must be an object",
+                        hint="Use one JSON object per line: {'id': 'optional', 'steps': [{...}]}",
+                    )
+
+                raw_id = payload.get("id")
+                if raw_id is not None:
+                    if not isinstance(raw_id, str):
+                        raise invalid_argument(
+                            message=f"line {line_number}.id must be a string",
+                            hint="Use a string id value or omit id.",
+                        )
+                    request_id = require_non_empty_string(
+                        "id",
+                        raw_id,
+                        hint=f"line {line_number}.id must be non-empty when provided.",
+                    )
+
+                spec = _parse_batch_object(payload, source_name=f"line {line_number}")
+                result = _execute_batch_spec(
+                    ctx,
+                    spec,
+                    continue_on_error=continue_on_error,
+                    client_override=client,
+                )
+                _emit_stream_line(request_id=request_id, ok=True, result=result, error=None)
+            except AppError as exc:
+                _emit_stream_line(
+                    request_id=request_id,
+                    ok=False,
+                    result=None,
+                    error=_stream_error_payload(exc),
+                )
+            except Exception:  # noqa: BLE001
+                _emit_stream_line(
+                    request_id=request_id,
+                    ok=False,
+                    result=None,
+                    error={
+                        "code": "INTERNAL_ERROR",
+                        "message": "Unexpected internal error",
+                        "hint": "Run with --verbose and inspect logs.",
+                        "details": {"line_number": line_number},
+                    },
+                )
+    finally:
+        close_client(client)
 
 
 def register(app: typer.Typer) -> None:

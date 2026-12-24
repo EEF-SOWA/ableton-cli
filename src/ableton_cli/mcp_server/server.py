@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from ..errors import AppError
 from .guide import (
     DESCRIBE_TOOL_NAME,
     FIND_TOOL_NAME,
@@ -27,7 +28,13 @@ from .guide import (
     routing_guide_markdown,
     search_tools,
 )
-from .tools import ToolSpec, all_command_groups, build_tools, command_argv
+from .tools import (
+    ToolSpec,
+    all_command_groups,
+    build_tools,
+    command_argv,
+    require_positive_int,
+)
 
 #: Without --timeout-ms the CLI uses its config timeout; this only bounds a hung child.
 _DEFAULT_PROCESS_TIMEOUT_S = 120.0
@@ -97,15 +104,19 @@ def call_tool(
     argv += global_args
     if read_only:
         argv.append("--read-only")
-    if arguments.get("confirm"):
+    if arguments.get("confirm") is True:
         argv.append("--yes")
-    if arguments.get("dry_run"):
+    if arguments.get("dry_run") is True:
         argv.append("--dry-run")
     timeout = _DEFAULT_PROCESS_TIMEOUT_S
-    if arguments.get("timeout_ms"):
-        argv += ["--timeout-ms", str(arguments["timeout_ms"])]
-        timeout = arguments["timeout_ms"] / 1000 + 5
-    argv += command_argv(spec, arguments)
+    try:
+        if arguments.get("timeout_ms") is not None:
+            timeout_ms = require_positive_int("timeout_ms", arguments["timeout_ms"])
+            argv += ["--timeout-ms", str(timeout_ms)]
+            timeout = timeout_ms / 1000 + 5
+        argv += command_argv(spec, arguments)
+    except AppError as exc:
+        return False, {"ok": False, "error": exc.to_payload()}
     try:
         done = run(argv, timeout)
     except subprocess.TimeoutExpired:
@@ -177,13 +188,17 @@ def create_server(
     @server.call_tool()
     async def handle(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
         if name == FIND_TOOL_NAME:
+            try:
+                limit = require_positive_int("limit", arguments.get("limit", 12))
+            except AppError as exc:
+                return _format_tool_result(types, False, {"ok": False, "error": exc.to_payload()})
             result = search_tools(
                 str(arguments.get("query", "")),
                 all_tools=catalog,
                 exposed_names=exposed_names,
                 group=arguments.get("group"),
                 include_hidden=bool(arguments.get("include_hidden", True)),
-                limit=int(arguments.get("limit", 12)),
+                limit=limit,
             )
             return _format_tool_result(types, True, {"ok": True, "result": result})
         if name == DESCRIBE_TOOL_NAME:

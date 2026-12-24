@@ -17,8 +17,9 @@ from typing import Any
 
 import typer
 
-from ..command_registry import _READ, CommandDescriptor
+from ..command_registry import _READ, CommandDescriptor, command_roots
 from ..errors import AppError, ErrorCode, ExitCode
+from ..installer import SKILL_DIR_NAME, SKILL_FILE_NAME
 from ..plugin_api import PluginApi
 from ..runtime import execute_command
 from .model import (
@@ -34,7 +35,6 @@ from .model import (
 
 PLUGINS_SWITCH_ENV = "ABLETON_CLI_PLUGINS"
 PLUGIN_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-SKILL_FILE_NAME = "SKILL.md"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +52,11 @@ class _LoadError(Exception):
         self.reason = reason
         self.message = message
         self.details = details
+
+
+def reserved_plugin_names() -> frozenset[str]:
+    """Names no plugin may take: core command groups and the core skill directory."""
+    return command_roots() | {SKILL_DIR_NAME}
 
 
 def plugins_enabled(env: Mapping[str, str]) -> bool:
@@ -163,7 +168,7 @@ def _resolve_plugin(source: PluginSource, *, reserved_names: Collection[str]) ->
             f"plugin name {name!r} must match {PLUGIN_NAME_PATTERN.pattern}",
         )
     if name in reserved_names:
-        raise _LoadError(LoadFailure.RESERVED_NAME, f"{name!r} is a core ableton-cli command group")
+        raise _LoadError(LoadFailure.RESERVED_NAME, f"{name!r} is reserved by ableton-cli")
     try:
         plugin = source.load()
     except Exception as exc:  # noqa: BLE001 - any import failure is reported, never raised
@@ -190,6 +195,18 @@ def _resolve_plugin(source: PluginSource, *, reserved_names: Collection[str]) ->
 
 
 def _validate_skills(plugin: Plugin) -> None:
+    if not isinstance(plugin.skills, (tuple, list)):
+        raise _LoadError(
+            LoadFailure.INVALID_SKILL,
+            f"skills must be a tuple of paths, not {type(plugin.skills).__name__}",
+        )
+    try:
+        _validate_skill_dirs(plugin)
+    except (TypeError, OSError) as exc:
+        raise _LoadError(LoadFailure.INVALID_SKILL, f"{type(exc).__name__}: {exc}") from exc
+
+
+def _validate_skill_dirs(plugin: Plugin) -> None:
     for skill_dir in plugin.skills:
         path = Path(skill_dir)
         if path.name != plugin.name and not path.name.startswith(f"{plugin.name}-"):
@@ -197,6 +214,11 @@ def _validate_skills(plugin: Plugin) -> None:
                 LoadFailure.INVALID_SKILL,
                 f"skill directory {path.name!r} must be named {plugin.name!r} "
                 f"or start with {plugin.name + '-'!r}",
+            )
+        if path.name.casefold() == SKILL_DIR_NAME:
+            raise _LoadError(
+                LoadFailure.INVALID_SKILL,
+                f"skill directory {path.name!r} is reserved for the core skill",
             )
         if not (path / SKILL_FILE_NAME).is_file():
             raise _LoadError(

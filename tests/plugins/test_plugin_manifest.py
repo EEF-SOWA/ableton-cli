@@ -55,6 +55,11 @@ def test_manifest_round_trips(tmp_path: Path) -> None:
         '[plugins.demo]\nsource = "x"\nrev = "short"\ndistribution = "d"\nversion = "1"\n',
         f'[plugins.demo]\nsource = "x"\nrev = "{"a" * 40}"\ndistribution = "d"\n'
         'version = "1"\nextra = "y"\n',
+        *(
+            f'[plugins.demo]\nsource = "{source}"\nrev = "{"a" * 40}"\ndistribution = "d"\n'
+            'version = "1"\n'
+            for source in ("https://example.com/a/b", "https://[bad", "https://github.com/a")
+        ),
         f'[plugins.demo]\nsource = 1\nrev = "{"a" * 40}"\ndistribution = "d"\nversion = "1"\n',
     ],
 )
@@ -73,3 +78,13 @@ def test_manifest_path_can_be_overridden_by_environment(tmp_path: Path) -> None:
 
     assert plugin_manifest_path({"ABLETON_CLI_PLUGIN_MANIFEST": str(override)}) == override
     assert plugin_manifest_path({}).name == "plugins.toml"
+
+
+def test_a_non_utf8_manifest_is_config_invalid(tmp_path: Path) -> None:
+    path = tmp_path / "plugins.toml"
+    path.write_bytes(b"# \xe9\n")
+
+    with pytest.raises(AppError) as exc_info:
+        read_manifest(path)
+
+    assert exc_info.value.error_code == "CONFIG_INVALID"

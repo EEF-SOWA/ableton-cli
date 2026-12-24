@@ -206,3 +206,47 @@ def test_fake_live_answers_canned_responses_and_records_requests() -> None:
     assert live.requests == [("tracks_list", {}), ("echo", {"a": 1})]
     with pytest.raises(AssertionError):
         live.request("song_new")
+
+
+@pytest.mark.parametrize("flag", ["--read-only", "--require-confirmation"])
+@pytest.mark.parametrize("command", [["install", SOURCE.url], ["update", "demo"]])
+def test_blocked_plugin_writes_never_reach_git(
+    manifest_path, environment, git, flag, command
+) -> None:
+    result, _ = _invoke(flag, "plugins", *command)
+
+    assert result.exit_code == 20
+    assert git == []
+
+
+def test_doctor_reports_a_manifest_with_a_bad_source(
+    manifest_path, environment, monkeypatch
+) -> None:
+    manifest_path.write_text(
+        f'[plugins.demo]\nsource = "https://example.com/x"\nrev = "{GOOD}"\n'
+        'distribution = "d"\nversion = "1"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("ableton_cli.doctor.AbletonClient", _UnreachableClient)
+
+    _, payload = _invoke("doctor")
+
+    check = {item["name"]: item for item in payload["result"]["checks"]}["plugins"]
+    assert check["status"] == "FAIL"
+    assert "source" in check["details"]["manifest_error"]
+
+
+def test_plugin_health_reports_listing_errors(manifest_path, monkeypatch) -> None:
+    from ableton_cli.errors import AppError, ExitCode
+    from ableton_cli.plugins import status
+    from ableton_cli.plugins.model import PluginLoadReport
+
+    def fail(*_args):
+        raise AppError("CONFIG_INVALID", "bad listing", None, ExitCode.CONFIG_INVALID)
+
+    monkeypatch.setattr(status, "plugin_listing", fail)
+    health = status.plugin_health(
+        PluginLoadReport(enabled=True), manifest_path=manifest_path, environment=FakeEnvironment()
+    )
+
+    assert health.manifest_error == "bad listing"

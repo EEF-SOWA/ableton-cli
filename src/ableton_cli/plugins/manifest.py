@@ -19,6 +19,7 @@ from typing import Any
 
 from ..config import default_config_path
 from ..errors import AppError, ErrorCode, ExitCode
+from .github import parse_github_url
 
 PLUGIN_MANIFEST_ENV = "ABLETON_CLI_PLUGIN_MANIFEST"
 MANIFEST_FILE_NAME = "plugins.toml"
@@ -64,7 +65,7 @@ def read_manifest(path: Path) -> dict[str, ManifestEntry]:
         return {}
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (tomllib.TOMLDecodeError, OSError) as exc:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
         raise _invalid(path, f"cannot be read: {exc}") from exc
 
     unknown_roots = sorted(set(raw) - {"plugins"})
@@ -106,6 +107,10 @@ def _entry(path: Path, name: str, table: object) -> ManifestEntry:
             raise _invalid(path, f"[plugins.{name}].{key} must be a string")
     if _SHA_PATTERN.fullmatch(values["rev"]) is None:
         raise _invalid(path, f"[plugins.{name}].rev must be a full 40-character commit SHA")
+    try:
+        parse_github_url(values["source"])
+    except (AppError, ValueError) as exc:
+        raise _invalid(path, f"[plugins.{name}].source is not a GitHub repository URL") from exc
     return ManifestEntry(name=name, **values)
 
 

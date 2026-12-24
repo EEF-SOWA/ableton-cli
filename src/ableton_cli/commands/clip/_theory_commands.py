@@ -448,7 +448,7 @@ def clip_notes_retrograde(
 def _load_groove_profile(groove_file: Path) -> dict[str, Any]:
     try:
         payload = json.loads(groove_file.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise invalid_argument(
             message=f"groove_file could not be read: {groove_file}",
             hint="Pass a path produced by 'audio groove extract --out'.",

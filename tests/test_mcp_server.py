@@ -200,3 +200,75 @@ def test_run_interrupts_a_timed_out_child_so_its_cleanup_runs() -> None:
     with pytest.raises(subprocess.TimeoutExpired) as excinfo:
         _run([sys.executable, "-c", child], timeout=1.0, grace=5.0)
     assert "cleaned" in excinfo.value.output
+
+
+def _call(spec, arguments):  # noqa: ANN001, ANN202
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '{"ok": true, "result": {}}', "")
+
+    ok, envelope = call_tool(spec, arguments, global_args=[], read_only=False, run=run)
+    return ok, envelope, calls
+
+
+def test_destructive_tools_are_confirmed_only_by_confirm_true(tools) -> None:  # noqa: ANN001
+    flatten = tools["live_menu_flatten"]
+    assert "yes" not in flatten.input_schema["properties"]
+    for arguments in ({"yes": True}, {"confirm": "true"}, {"confirm": 1}):
+        _, _, calls = _call(flatten, {"track": 2, **arguments})
+        assert "--yes" not in calls[0]
+    _, _, calls = _call(flatten, {"track": 2, "dry_run": "false"})
+    assert "--dry-run" not in calls[0]
+    # A non-destructive command keeps its own --yes: "confirm" does not exist there.
+    assert "yes" in tools["live_set_open"].input_schema["properties"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("ping", {"timeout_ms": "2000"}),
+        ("ping", {"timeout_ms": True}),
+        ("ping", {"timeout_ms": 0}),
+        ("ping", {"timeout_ms": 1.5}),
+        ("lom_call", {"kind": "song", "method": "scrub_by", "args": "-2"}),
+        ("session_capture_tracks", {"start": 4, "track_indexes": 1}),
+    ],
+)
+def test_bad_tool_arguments_return_invalid_argument(tools, tool, arguments) -> None:  # noqa: ANN001
+    ok, envelope, calls = _call(tools[tool], arguments)
+
+    assert not ok and calls == []
+    assert envelope["error"]["code"] == "INVALID_ARGUMENT"
+    assert envelope["error"]["hint"]
+
+
+def test_streaming_commands_are_not_tools(tools) -> None:  # noqa: ANN001
+    assert "session_events" not in tools and "session_watch" not in tools
+
+
+@pytest.mark.parametrize("limit", ["many", None, True, 0])
+def test_find_tool_rejects_a_bad_limit(tools, limit) -> None:  # noqa: ANN001
+    from mcp import types
+
+    server = create_server(list(tools.values()))
+    handler = server.request_handlers[types.CallToolRequest]
+
+    async def find() -> Any:
+        params = types.CallToolRequestParams(
+            name="ableton_find_tool", arguments={"query": "freeze", "limit": limit}
+        )
+        return await handler(types.CallToolRequest(method="tools/call", params=params))
+
+    result = anyio.run(find).root
+    assert result.isError
+
+
+def test_require_positive_int_reports_the_field() -> None:
+    from ableton_cli.errors import AppError
+    from ableton_cli.mcp_server.tools import require_positive_int
+
+    assert require_positive_int("limit", 3) == 3
+    with pytest.raises(AppError, match="limit must be an integer"):
+        require_positive_int("limit", None)

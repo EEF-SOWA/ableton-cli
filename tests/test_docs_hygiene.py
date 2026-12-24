@@ -15,6 +15,10 @@ ENVIRONMENT_INDEPENDENT_DOC_GLOBS = (
     "AGENTS.md",
     "README.md",
     "CONTRIBUTING.md",
+    "RELEASING.md",
+    "docs/reference.md",
+    "docs/mastering.md",
+    "docs/remix-mastering-workflow.md",
     "skills/ableton-cli/SKILL.md",
     "docs/skills/**/*.md",
     "docs/computer-use/**/*.md",
@@ -124,3 +128,18 @@ def test_computer_use_docs_are_linked_from_index() -> None:
     ]
 
     assert unlinked == []
+
+
+def test_release_smoke_tests_macos_before_publishing() -> None:
+    workflow = _read(REPO_ROOT / ".github" / "workflows" / "release.yml")
+    smoke = workflow.index("\n  smoke-macos:\n")
+    release = workflow.index("\n  release:\n")
+
+    assert "runs-on: macos-latest" in workflow[smoke:release]
+    assert "actions/download-artifact@" in workflow[smoke:release]
+    assert "needs: [check, build, smoke-macos]" in workflow[release:]
+    assert workflow.index("gh release create") > release
+
+
+def test_skill_does_not_send_agents_to_install_the_unpublished_analysis_plugin() -> None:
+    assert "do not try to install it" in _read(SKILL_DOC)
