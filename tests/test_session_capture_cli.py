@@ -133,3 +133,22 @@ def test_session_capture_rejects_non_positive_bars(runner, cli_app, monkeypatch)
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_session_capture_checks_the_qa_project_before_recording(
+    runner, cli_app, monkeypatch, tmp_path
+) -> None:
+    from ableton_cli.commands import session
+
+    recorded = []
+    monkeypatch.setattr(session, "get_client", lambda ctx: _FakeCaptureClient())
+    monkeypatch.setattr(session, "capture_session", lambda *a, **k: recorded.append(k) or {})
+    command = "session capture --track-index 0 --slot 0 --bars 4 --start 8 --qa-project"
+
+    result = runner.invoke(
+        cli_app, ["--output", "json", *command.split(), str(tmp_path / "missing.json")]
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "remix manifest not found" in json.loads(result.stdout)["error"]["message"]
+    assert recorded == []

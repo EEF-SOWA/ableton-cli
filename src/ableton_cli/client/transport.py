@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 from pathlib import Path
@@ -12,6 +13,13 @@ class JsonTransport(Protocol):
     def send(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
     def close(self) -> None: ...
+
+
+def close_client(client: object) -> None:
+    """Close a client's connection; test doubles without a transport are left alone."""
+    transport = getattr(client, "transport", None)
+    if transport is not None:
+        transport.close()
 
 
 #: Extra time the client waits on the socket beyond the logical request deadline
@@ -81,16 +89,15 @@ class TcpJsonlTransport:
         self._file = sock.makefile("rwb")
 
     def close(self) -> None:
+        # Closing flushes, which fails on a broken connection; there is nothing left to save.
         if self._file is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self._file.close()
-            finally:
-                self._file = None
+            self._file = None
         if self._sock is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self._sock.close()
-            finally:
-                self._sock = None
+            self._sock = None
 
     def send(self, payload: dict[str, Any]) -> dict[str, Any]:
         serialized = json.dumps(payload, separators=(",", ":")) + "\n"
@@ -138,6 +145,7 @@ class TcpJsonlTransport:
         try:
             decoded = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self.close()
             raise AppError(
                 error_code=ErrorCode.PROTOCOL_MALFORMED_JSON,
                 message="Received malformed JSON from Remote Script",
@@ -146,6 +154,7 @@ class TcpJsonlTransport:
             ) from exc
 
         if not isinstance(decoded, dict):
+            self.close()
             raise AppError(
                 error_code=ErrorCode.PROTOCOL_INVALID_RESPONSE,
                 message="Response must be a JSON object",
@@ -217,7 +226,15 @@ class ReplayTransport:
             )
 
         self._entries_by_key: dict[str, list[dict[str, Any]]] = {}
-        replay_lines = self.path.read_text(encoding="utf-8").splitlines()
+        try:
+            replay_lines = self.path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise AppError(
+                error_code=ErrorCode.INVALID_ARGUMENT,
+                message=f"Replay file could not be read: {self.path}",
+                hint="Provide a readable UTF-8 JSONL path to --replay.",
+                exit_code=ExitCode.INVALID_ARGUMENT,
+            ) from exc
         for line_number, raw_line in enumerate(replay_lines, start=1):
             if not raw_line.strip():
                 continue

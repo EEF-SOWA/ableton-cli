@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -40,19 +42,22 @@ def default_config_path() -> Path:
 
 
 def parse_env() -> dict[str, Any]:
+    # An empty auth_token or log_level is what "VAR= command" leaves behind; it means unset.
     return {
         "host": os.getenv(f"{ENV_PREFIX}HOST"),
         "port": os.getenv(f"{ENV_PREFIX}PORT"),
         "timeout_ms": os.getenv(f"{ENV_PREFIX}TIMEOUT_MS"),
-        "log_level": os.getenv(f"{ENV_PREFIX}LOG_LEVEL"),
+        "log_level": os.getenv(f"{ENV_PREFIX}LOG_LEVEL") or None,
         "log_file": os.getenv(f"{ENV_PREFIX}LOG_FILE"),
         "protocol_version": os.getenv(f"{ENV_PREFIX}PROTOCOL_VERSION"),
-        "auth_token": os.getenv(f"{ENV_PREFIX}AUTH_TOKEN"),
+        "auth_token": os.getenv(f"{ENV_PREFIX}AUTH_TOKEN") or None,
     }
 
 
 def _normalize_int(name: str, value: Any) -> int:
     try:
+        if isinstance(value, bool):
+            raise TypeError("a boolean is not an integer")
         return int(value)
     except (TypeError, ValueError) as exc:
         raise AppError(
@@ -80,11 +85,11 @@ def _load_file_values(path: Path) -> dict[str, Any]:
 
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (tomllib.TOMLDecodeError, OSError) as exc:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
         raise AppError(
             error_code=ErrorCode.CONFIG_INVALID,
             message=f"Failed to read config file: {path}",
-            hint="Check the TOML syntax and file permissions.",
+            hint="Check the TOML syntax, UTF-8 encoding and file permissions.",
             exit_code=ExitCode.CONFIG_INVALID,
         ) from exc
 
@@ -128,6 +133,26 @@ def _settings_from_merged(merged: dict[str, Any], *, resolved_path: Path) -> Set
         else None
     )
 
+    if auth_token is not None and not auth_token.strip():
+        raise AppError(
+            error_code=ErrorCode.CONFIG_INVALID,
+            message="auth_token must not be empty",
+            hint=(
+                f"Set or remove auth_token in {resolved_path}, or fix --auth-token or "
+                f"{ENV_PREFIX}AUTH_TOKEN if you use them."
+            ),
+            exit_code=ExitCode.CONFIG_INVALID,
+        )
+    if log_level.strip().upper() not in logging.getLevelNamesMapping():
+        raise AppError(
+            error_code=ErrorCode.CONFIG_INVALID,
+            message=f"Invalid log_level: {log_level!r}",
+            hint=(
+                f"Use DEBUG, INFO, WARNING, ERROR or CRITICAL for log_level in {resolved_path} "
+                f"or {ENV_PREFIX}LOG_LEVEL."
+            ),
+            exit_code=ExitCode.CONFIG_INVALID,
+        )
     if not host:
         raise AppError(
             error_code=ErrorCode.CONFIG_INVALID,
@@ -248,6 +273,34 @@ def render_default_config() -> str:
     )
 
 
+def _write_config_file(path: Path, content: str, *, private: bool) -> None:
+    """Replace the file in one step; ``private`` makes it readable by its owner only."""
+    # Resolved so a symlinked config keeps its link.
+    target = path.resolve()
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            # The mode is set while the file is still empty, so the token is never exposed.
+            temporary.touch(mode=0o600 if private else 0o666)
+            if private:
+                os.chmod(temporary, 0o600)
+            elif target.exists():
+                shutil.copymode(target, temporary)
+            temporary.write_text(content, encoding="utf-8")
+            os.replace(temporary, target)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        raise AppError(
+            error_code=ErrorCode.CONFIG_INVALID,
+            message=f"Failed to write config file: {path}",
+            hint="Check that the config directory exists and is writable.",
+            exit_code=ExitCode.CONFIG_INVALID,
+        ) from exc
+
+
 def init_config_file(path: Path, dry_run: bool = False) -> dict[str, Any]:
     content = render_default_config()
     existed = path.exists()
@@ -260,8 +313,7 @@ def init_config_file(path: Path, dry_run: bool = False) -> dict[str, Any]:
             exit_code=ExitCode.INVALID_ARGUMENT,
         )
     if not dry_run:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        _write_config_file(path, content, private=False)
 
     return {
         "path": str(path),
@@ -286,8 +338,9 @@ def update_config_value(path: Path, *, key: str, value: Any) -> dict[str, Any]:
     merged[key] = value
     settings = _settings_from_merged(merged, resolved_path=path)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_render_config_content(merged), encoding="utf-8")
+    _write_config_file(
+        path, _render_config_content(merged), private=settings.auth_token is not None
+    )
 
     return {
         "path": str(path),

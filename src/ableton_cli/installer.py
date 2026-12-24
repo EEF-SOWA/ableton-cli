@@ -59,6 +59,48 @@ def _select_target_roots(candidates: list[Path]) -> list[Path]:
     )
 
 
+def _new_backup_path(target_root: Path) -> Path:
+    timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    base = target_root.parent / REMOTE_SCRIPT_BACKUP_DIR_NAME
+    path = base / f"{REMOTE_SCRIPT_DIR_NAME}.backup-{timestamp}"
+    suffix = 0
+    while os.path.lexists(path):
+        suffix += 1
+        path = base / f"{REMOTE_SCRIPT_DIR_NAME}.backup-{timestamp}-{suffix}"
+    return path
+
+
+def _copy_remote_script(source: Path, target: Path, backup_path: Path | None) -> None:
+    """Install ``source``; on failure put ``backup_path`` back so Live keeps a working script."""
+    try:
+        shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        # The source ships no config, so an update would reset the port and token.
+        if backup_path is not None:
+            carried_config = backup_path / REMOTE_SCRIPT_CONFIG_FILENAME
+            if carried_config.exists():
+                shutil.copyfile(carried_config, target / REMOTE_SCRIPT_CONFIG_FILENAME)
+    except BaseException:
+        if target.exists():
+            shutil.rmtree(target)
+        if backup_path is not None:
+            shutil.move(str(backup_path), str(target))
+        raise
+
+
+def _install_failed(target: Path, backup_path: Path | None, exc: OSError) -> AppError:
+    details: dict[str, Any] = {"target": str(target), "error": str(exc)}
+    if backup_path is not None and os.path.lexists(backup_path):
+        # Only left there when putting the previous script back failed as well.
+        details["backup"] = str(backup_path)
+    return AppError(
+        error_code=ErrorCode.REMOTE_SCRIPT_NOT_INSTALLED,
+        message=f"Remote Script could not be installed: {target}",
+        hint="Check the permissions and free space of the Remote Scripts folder, then retry.",
+        exit_code=ExitCode.REMOTE_SCRIPT_NOT_DETECTED,
+        details=details,
+    )
+
+
 def install_remote_script(
     *,
     dry_run: bool,
@@ -86,27 +128,21 @@ def install_remote_script(
     for target_root in target_roots:
         target = target_root / REMOTE_SCRIPT_DIR_NAME
         backup_path: Path | None = None
-        if target.exists():
+        # lexists: a dangling symlink is in the way too.
+        if os.path.lexists(target):
             action = "update"
-            timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
-            backup_path = (
-                target_root.parent
-                / REMOTE_SCRIPT_BACKUP_DIR_NAME
-                / f"{REMOTE_SCRIPT_DIR_NAME}.backup-{timestamp}"
-            )
+            backup_path = _new_backup_path(target_root)
             backups.append(str(backup_path))
 
         if not dry_run:
-            target_root.mkdir(parents=True, exist_ok=True)
-            if target.exists() and backup_path is not None:
-                backup_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(target), str(backup_path))
-            shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            # The source ships no config, so an update would reset the port and token.
-            if backup_path is not None:
-                carried_config = backup_path / REMOTE_SCRIPT_CONFIG_FILENAME
-                if carried_config.exists():
-                    shutil.copyfile(carried_config, target / REMOTE_SCRIPT_CONFIG_FILENAME)
+            try:
+                target_root.mkdir(parents=True, exist_ok=True)
+                if backup_path is not None:
+                    backup_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(target), str(backup_path))
+                _copy_remote_script(source, target, backup_path)
+            except OSError as exc:
+                raise _install_failed(target, backup_path, exc) from exc
 
         targets.append(str(target))
 
@@ -217,6 +253,7 @@ def install_skill(
         cursor_home=cursor_home,
     )
     target_path = resolved_home / "skills" / SKILL_DIR_NAME / SKILL_FILE_NAME
+    _reject_skill_name_collisions(plugin_skills)
     action = _copy_skill(source, target_path, dry_run=dry_run)
     plugin_results = _plugin_skill_results(
         plugin_skills,
@@ -233,6 +270,26 @@ def install_skill(
         "home": str(resolved_home),
         "plugin_skills": plugin_results,
     }
+
+
+def _reject_skill_name_collisions(plugin_skills: Sequence[PluginSkill]) -> None:
+    """Two skills in one directory would silently overwrite each other's SKILL.md."""
+    # casefold: the default macOS and Windows file systems ignore case.
+    owners = {SKILL_DIR_NAME.casefold(): "ableton-cli"}
+    for skill in plugin_skills:
+        key = skill.path.name.casefold()
+        if key in owners:
+            raise AppError(
+                error_code=ErrorCode.PLUGIN_LOAD_FAILED,
+                message=(
+                    f"Skill directory {skill.path.name!r} of plugin '{skill.plugin}' is already "
+                    f"used by '{owners[key]}'"
+                ),
+                hint=f"Remove one of them: 'ableton-cli plugins uninstall {skill.plugin}'.",
+                exit_code=ExitCode.EXECUTION_FAILED,
+                details={"plugin": skill.plugin, "skill": skill.path.name},
+            )
+        owners[key] = skill.plugin
 
 
 def _plugin_skill_results(

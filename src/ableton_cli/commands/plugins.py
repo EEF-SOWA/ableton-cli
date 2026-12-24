@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 import typer
 
-from ..errors import AppError, ErrorCode, ExitCode, read_only_violation
+from ..errors import AppError, ErrorCode, ExitCode
 from ..plugins.environment import PluginEnvironment
 from ..plugins.github import PinnedSource, pin_source, run_subprocess
 from ..plugins.installer import (
@@ -32,11 +32,6 @@ def _listing(runtime: RuntimeContext) -> list[dict[str, Any]]:
     return plugin_listing(
         runtime.plugins, read_manifest(plugin_manifest_path()), PluginEnvironment()
     )
-
-
-def _guard_writable(runtime: RuntimeContext, command: str) -> None:
-    if runtime.read_only:
-        raise read_only_violation(command)
 
 
 def _pinned_args(
@@ -88,7 +83,6 @@ def plugins_install(
     holder: dict[str, PinnedSource] = {}
 
     def _run() -> dict[str, object]:
-        _guard_writable(get_runtime(ctx), "plugins install")
         return install_plugin(
             holder["pinned"],
             manifest_path=plugin_manifest_path(),
@@ -111,7 +105,6 @@ def plugins_update(ctx: typer.Context, name: NameArgument, ref: RefOption = None
     holder: dict[str, PinnedSource] = {}
 
     def _run() -> dict[str, object]:
-        _guard_writable(get_runtime(ctx), "plugins update")
         return update_plugin(
             name,
             holder["pinned"],
@@ -136,7 +129,6 @@ def plugins_update(ctx: typer.Context, name: NameArgument, ref: RefOption = None
 @plugins_app.command("uninstall")
 def plugins_uninstall(ctx: typer.Context, name: NameArgument) -> None:
     def _run() -> dict[str, object]:
-        _guard_writable(get_runtime(ctx), "plugins uninstall")
         return uninstall_plugin(
             name, manifest_path=plugin_manifest_path(), environment=PluginEnvironment()
         )
@@ -147,7 +139,6 @@ def plugins_uninstall(ctx: typer.Context, name: NameArgument) -> None:
 @plugins_app.command("sync")
 def plugins_sync(ctx: typer.Context) -> None:
     def _run() -> dict[str, object]:
-        _guard_writable(get_runtime(ctx), "plugins sync")
         return sync_plugins(manifest_path=plugin_manifest_path(), environment=PluginEnvironment())
 
     execute_command(ctx, command="plugins sync", args={}, action=_run)

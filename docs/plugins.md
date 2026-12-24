@@ -116,7 +116,7 @@ affected.
 | `load_failure` | Cause |
 | --- | --- |
 | `invalid_name` | the entry-point name does not match the naming rule (no stub is mounted) |
-| `reserved_name` | the name is a core command group (no stub is mounted) |
+| `reserved_name` | the name is a core command group or `ableton-cli` (no stub is mounted) |
 | `duplicate_name` | two installed distributions provide the same plugin name |
 | `import_failed` | importing the entry point raised |
 | `not_a_plugin` | the entry point is not a `Plugin` |

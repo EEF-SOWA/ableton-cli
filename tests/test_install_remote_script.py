@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import sys
+from datetime import datetime
 from pathlib import Path
 
+import pytest
+
+from ableton_cli.errors import AppError
 from ableton_cli.installer import (
     REMOTE_SCRIPT_BACKUP_DIR_NAME,
     REMOTE_SCRIPT_DIR_NAME,
@@ -162,3 +167,70 @@ def test_restart_live_dialog_wiring_forwards_the_recovery_choice(monkeypatch) ->
         waits
         == [(setup_commands.RECOVER_WAIT_SECONDS, setup_commands.RECOVER_FOLLOW_UP_SECONDS)] * 2
     )
+
+
+def _installed(monkeypatch, tmp_path: Path) -> tuple[Path, _PlatformPathsStub]:
+    source = tmp_path / "source" / REMOTE_SCRIPT_DIR_NAME
+    source.mkdir(parents=True)
+    (source / "__init__.py").write_text("new", encoding="utf-8")
+    installed = tmp_path / "ableton" / "Remote Scripts" / REMOTE_SCRIPT_DIR_NAME
+    installed.mkdir(parents=True)
+    (installed / "__init__.py").write_text("old", encoding="utf-8")
+    (installed / "remote_config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("ableton_cli.installer.remote_script_source_dir", lambda: source)
+    return installed, _PlatformPathsStub(candidates=[installed.parent])
+
+
+def test_backups_in_the_same_second_get_their_own_directory(monkeypatch, tmp_path: Path) -> None:
+    _, paths = _installed(monkeypatch, tmp_path)
+
+    class _FrozenClock:
+        @staticmethod
+        def now(_tz):  # noqa: ANN001, ANN205
+            return datetime(2026, 1, 1)
+
+    monkeypatch.setattr("ableton_cli.installer.datetime", _FrozenClock)
+    names = [
+        Path(install_remote_script(dry_run=False, yes=True, platform_paths=paths)["backup"])
+        for _ in range(3)
+    ]
+
+    assert [name.name.removeprefix(names[0].name) for name in names] == ["", "-1", "-2"]
+    assert all((name / "__init__.py").is_file() for name in names)
+
+
+@pytest.mark.parametrize("failing", ["copytree", "copyfile"])
+def test_a_failed_update_restores_the_previous_script(
+    monkeypatch, tmp_path: Path, failing: str
+) -> None:
+    installed, paths = _installed(monkeypatch, tmp_path)
+
+    def fail(_source, target, **_kwargs):  # noqa: ANN001, ANN003, ANN202
+        if failing == "copytree":
+            Path(target).mkdir()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(f"ableton_cli.installer.shutil.{failing}", fail)
+    with pytest.raises(AppError) as exc_info:
+        install_remote_script(dry_run=False, yes=True, platform_paths=paths)
+
+    assert exc_info.value.error_code == "REMOTE_SCRIPT_NOT_INSTALLED"
+    assert "disk full" in exc_info.value.details["error"]
+    assert "backup" not in exc_info.value.details
+
+    assert (installed / "__init__.py").read_text(encoding="utf-8") == "old"
+    assert (installed / "remote_config.json").is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need extra rights on Windows")
+def test_a_dangling_symlink_is_backed_up_and_replaced(monkeypatch, tmp_path: Path) -> None:
+    installed, paths = _installed(monkeypatch, tmp_path)
+    installed.rename(tmp_path / "elsewhere")
+    installed.symlink_to(tmp_path / "gone")
+
+    result = install_remote_script(dry_run=False, yes=True, platform_paths=paths)
+
+    assert result["action"] == "update"
+    assert Path(result["backup"]).is_symlink()
+    assert not installed.is_symlink()
+    assert (installed / "__init__.py").read_text(encoding="utf-8") == "new"

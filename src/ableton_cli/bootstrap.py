@@ -49,7 +49,12 @@ def build_runtime_context(
 
     settings = resolve_settings(cli_overrides=cli_overrides, config_path=config)
     platform_paths = build_platform_paths_for_current_os()
-    configure_logging(verbose=verbose, quiet=quiet, log_file=settings.log_file)
+    configure_logging(
+        verbose=verbose,
+        quiet=quiet,
+        log_file=settings.log_file,
+        log_level=settings.log_level,
+    )
 
     return RuntimeContext(
         settings=settings,

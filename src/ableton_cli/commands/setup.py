@@ -28,6 +28,7 @@ from ._validation import invalid_argument, require_non_empty_string
 
 config_app = typer.Typer(help="Configuration commands", no_args_is_help=True)
 
+_PLAIN_CONFIG_KEYS = frozenset({"host", "port", "timeout_ms", "protocol_version", "log_level"})
 RECOVER_WAIT_SECONDS = 45.0
 RECOVER_FOLLOW_UP_SECONDS = 15.0
 
@@ -136,10 +137,12 @@ def config_set(
         normalized_key, parsed_value = _parse_value(key, value)
         return update_config_value(config_path, key=normalized_key, value=parsed_value)
 
+    # An unknown key may be a misspelled auth_token, so only known plain keys show their value.
+    shown = key.strip().lower().replace("-", "_") in _PLAIN_CONFIG_KEYS
     execute_command(
         ctx,
         command="config set",
-        args={"key": key, "value": value},
+        args={"key": key, "value": value if shown else "***"},
         action=_run,
     )
 

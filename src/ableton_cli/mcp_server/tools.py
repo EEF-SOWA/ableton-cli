@@ -14,6 +14,7 @@ import click
 from typer.main import get_command
 
 from ..command_registry import COMMAND_DESCRIPTORS
+from ..errors import AppError, ErrorCode, ExitCode
 
 #: Shell setup, plugin management and streaming commands make no sense as tool calls.
 EXCLUDED_COMMANDS = frozenset(
@@ -28,6 +29,7 @@ EXCLUDED_COMMANDS = frozenset(
         "plugins sync",
         "plugins uninstall",
         "plugins update",
+        "session events",
         "session watch",
     }
 )
@@ -131,7 +133,9 @@ def build_tools(*, groups: frozenset[str] | None = None, read_only: bool = False
             continue
         if read_only and kind != "read":
             continue
-        params = tuple(p for p in command.params if p.name != "help" and p.expose_value)
+        # "confirm" is the only way to confirm a destructive tool, so its own --yes stays hidden.
+        hidden = {"help", "yes"} if kind == "destructive" else {"help"}
+        params = tuple(p for p in command.params if p.name not in hidden and p.expose_value)
         tools.append(
             ToolSpec(
                 name=name.replace(" ", "_").replace("-", "_"),
@@ -149,6 +153,34 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value)
 
 
+def invalid_argument(message: str, hint: str) -> AppError:
+    return AppError(
+        error_code=ErrorCode.INVALID_ARGUMENT,
+        message=message,
+        hint=hint,
+        exit_code=ExitCode.INVALID_ARGUMENT,
+    )
+
+
+def require_positive_int(name: str, value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise invalid_argument(
+            f"{name} must be an integer >= 1, got {value!r}", f"Pass {name} as a positive integer."
+        )
+    return value
+
+
+def _values(param: click.Parameter, value: Any) -> list[Any]:
+    if param.nargs != -1 and not param.multiple:
+        return [value]
+    if not isinstance(value, list):
+        raise invalid_argument(
+            f"{param.name} must be an array, got {type(value).__name__}",
+            f"Pass {param.name} as a JSON array.",
+        )
+    return value
+
+
 def command_argv(spec: ToolSpec, arguments: dict[str, Any]) -> list[str]:
     """The command line for one tool call: options, then a "--" separator and positionals."""
     options: list[str] = []
@@ -160,8 +192,7 @@ def command_argv(spec: ToolSpec, arguments: dict[str, Any]) -> list[str]:
         if value is None:
             continue
         if isinstance(param, click.Argument):
-            values = value if param.nargs == -1 else [value]
-            positionals.extend(_text(item) for item in values)
+            positionals.extend(_text(item) for item in _values(param, value))
             continue
         flag = next(opt for opt in param.opts if opt.startswith("--"))
         if param.is_flag:
@@ -170,7 +201,7 @@ def command_argv(spec: ToolSpec, arguments: dict[str, Any]) -> list[str]:
             elif param.secondary_opts:
                 options.append(param.secondary_opts[0])
             continue
-        for item in value if param.multiple else [value]:
+        for item in _values(param, value):
             options.extend([flag, _text(item)])
     # The separator keeps negative numbers such as -2 from being read as options.
     return [*spec.command, *options, "--", *positionals]

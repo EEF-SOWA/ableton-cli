@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ableton_cli.errors import AppError, ExitCode
-from ableton_cli.installer import SKILL_DIR_NAME, install_skill
+from ableton_cli.installer import SKILL_DIR_NAME, PluginSkill, install_skill
 
 
 class _PlatformPathsStub:
@@ -166,3 +166,21 @@ def test_install_skill_rejects_unknown_target(monkeypatch, tmp_path: Path) -> No
     assert exc_info.value.error_code == "INVALID_ARGUMENT"
     assert exc_info.value.exit_code == ExitCode.INVALID_ARGUMENT
     assert "cursor" in exc_info.value.message
+
+
+@pytest.mark.parametrize("names", [("demo-a", "Demo-A"), ("Ableton-CLI",)])
+def test_colliding_plugin_skills_are_refused_before_any_copy(tmp_path: Path, names) -> None:  # noqa: ANN001
+    skills = [PluginSkill(plugin=f"p{i}", path=tmp_path / name) for i, name in enumerate(names)]
+    home = tmp_path / "home"
+
+    with pytest.raises(AppError) as exc_info:
+        install_skill(
+            dry_run=False,
+            yes=True,
+            platform_paths=_stub_platform_paths(tmp_path),
+            codex_home=home,
+            plugin_skills=skills,
+        )
+
+    assert exc_info.value.error_code == "PLUGIN_LOAD_FAILED"
+    assert not home.exists()

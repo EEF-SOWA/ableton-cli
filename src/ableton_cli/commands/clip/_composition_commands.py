@@ -168,7 +168,7 @@ def _read_melody_file(path: Path | None) -> str:
     assert path is not None
     try:
         return path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise invalid_argument(
             message=f"melody file could not be read: {path}",
             hint="Pass a readable UTF-8 file path.",

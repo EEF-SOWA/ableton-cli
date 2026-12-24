@@ -334,7 +334,30 @@ def test_config_set_auth_token_writes_raw_value_and_masks_output(runner, cli_app
     assert payload["ok"] is True
     assert payload["result"]["key"] == "auth_token"
     assert payload["result"]["value"] == "***"
+    assert payload["args"]["value"] == "***"
+    assert "super-secret" not in result.stdout
     assert 'auth_token = "super-secret"' in config_path.read_text(encoding="utf-8")
+
+
+def test_config_set_masks_every_spelling_of_auth_token(runner, cli_app, tmp_path) -> None:
+    config = ["--config", str(tmp_path / "config.toml"), "--output", "json"]
+    for flags in ([], ["--plan"], ["--read-only"]):
+        result = runner.invoke(
+            cli_app, [*config, *flags, "config", "set", " Auth-Token ", "super-secret"]
+        )
+        assert json.loads(result.stdout)["args"]["value"] == "***"
+        assert "super-secret" not in result.output
+
+
+def test_config_set_masks_the_value_of_an_unknown_key(runner, cli_app, tmp_path) -> None:
+    config = ["--config", str(tmp_path / "config.toml"), "--output", "json", "config", "set"]
+
+    typo = runner.invoke(cli_app, [*config, "authtoken", "super-secret"])
+    port = runner.invoke(cli_app, [*config, "port", "9000"])
+
+    assert typo.exit_code == 2
+    assert "super-secret" not in typo.output
+    assert json.loads(port.stdout)["args"]["value"] == "9000"
 
 
 def test_config_show_masks_configured_auth_token(runner, cli_app, tmp_path) -> None:

@@ -9,7 +9,9 @@ import typer
 
 from ..capture import capture_direct, capture_mix, capture_session, capture_tracks
 from ..client.events import EventStream
+from ..client.transport import close_client
 from ..errors import AppError, read_only_violation
+from ..remix.manifest import load_manifest
 from ..runtime import emit_app_error, execute_command, get_client, get_runtime
 from ..session_diff import compute_session_diff
 from ..watch import WATCH_SCOPES, run_watch_loop
@@ -99,7 +101,7 @@ def _load_snapshot(path: str, *, source_name: str) -> dict[str, object]:
     snapshot_path = Path(path)
     try:
         raw = snapshot_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise invalid_argument(
             message=f"{source_name} file could not be read: {snapshot_path}",
             hint=f"Provide a readable UTF-8 JSON file for {source_name}.",
@@ -179,6 +181,9 @@ def session_capture(
         valid_start = require_non_negative_float(
             "start", start, hint="Use a non-negative --start value in beats."
         )
+        if qa_project is not None:
+            # QA runs after the take; a bad project must fail before anything is recorded.
+            load_manifest(qa_project)
         return capture_session(
             get_client(ctx),
             track=valid_track,
@@ -398,11 +403,7 @@ def session_watch(
         return
 
     runtime = get_runtime(ctx)
-    if (
-        runtime.plan
-        or runtime.dry_run
-        or (runtime.require_confirmation and not runtime.confirm_destructive)
-    ):
+    if runtime.plan or runtime.dry_run:
         execute_command(ctx, command="session watch", args=args, action=lambda: {})
         return
 
@@ -424,6 +425,8 @@ def session_watch(
         raise typer.Exit(code=0) from None
     except AppError as exc:
         emit_app_error(ctx, command="session watch", args=args, exc=exc)
+    finally:
+        close_client(client)
 
 
 KNOWN_EVENTS: tuple[str, ...] = (
@@ -445,6 +448,19 @@ def _validate_events(events: str | None) -> list[str]:
             hint=f"Use --events with any of: {', '.join(KNOWN_EVENTS)}.",
         )
     return names
+
+
+def _validate_event_limits(*, count: int | None, idle_timeout_ms: int | None) -> None:
+    if count is not None and count < 0:
+        raise invalid_argument(
+            message=f"count must be >= 0, got {count}",
+            hint="Use --count >= 0, or omit it to stream without a limit.",
+        )
+    if idle_timeout_ms is not None and idle_timeout_ms <= 0:
+        raise invalid_argument(
+            message=f"idle_timeout_ms must be > 0, got {idle_timeout_ms}",
+            hint="Use a positive --idle-timeout-ms, or omit it to wait without a limit.",
+        )
 
 
 def _open_event_stream(ctx: typer.Context, **kwargs: object) -> EventStream:
@@ -471,26 +487,16 @@ def session_events(
     """Stream events pushed by Live instead of polling for diffs."""
     args = {"events": events, "count": count, "idle_timeout_ms": idle_timeout_ms}
 
-    def _validate() -> dict[str, object]:
-        _validate_events(events)
-        return {}
-
     runtime = get_runtime(ctx)
-    if (
-        runtime.plan
-        or runtime.dry_run
-        or (runtime.require_confirmation and not runtime.confirm_destructive)
-    ):
-        execute_command(ctx, command="session events", args=args, action=_validate)
+    if runtime.plan or runtime.dry_run:
+        execute_command(ctx, command="session events", args=args, action=lambda: {})
         return
 
-    if events is not None and any(
-        name.strip() and name.strip() not in KNOWN_EVENTS for name in events.split(",")
-    ):
-        execute_command(ctx, command="session events", args=args, action=_validate)
-        return
-
-    selected = _validate_events(events)
+    try:
+        selected = _validate_events(events)
+        _validate_event_limits(count=count, idle_timeout_ms=idle_timeout_ms)
+    except AppError as exc:
+        emit_app_error(ctx, command="session events", args=args, exc=exc)
     stream = _open_event_stream(ctx, events=selected, idle_timeout_ms=idle_timeout_ms)
     try:
         stream.open()

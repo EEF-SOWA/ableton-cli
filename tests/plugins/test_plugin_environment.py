@@ -3,11 +3,14 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+from dataclasses import replace
 from importlib.metadata import EntryPoint, EntryPoints
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from ableton_cli.app_factory import create_app
 from ableton_cli.errors import AppError
 from ableton_cli.plugins.environment import PluginEnvironment
 from ableton_cli.plugins.github import GitHubSource
@@ -132,3 +135,18 @@ def test_probe_report_keeps_stdout_a_single_json_document(monkeypatch) -> None:
     payload = json.loads(stdout.getvalue())
     assert [(entry["name"], entry["state"]) for entry in payload["plugins"]] == [("demo", "loaded")]
     assert payload == json.loads(json.dumps(probe_report(sources), sort_keys=True))
+
+
+@pytest.mark.parametrize("name", ["ableton-cli", "clip"])
+def test_the_probe_and_the_host_refuse_the_same_reserved_names(name: str) -> None:
+    sources = (PluginSource(name=name, load=lambda: replace(DEMO, name=name)),)
+
+    (probed,) = probe_report(sources)["plugins"]
+    result = CliRunner().invoke(
+        create_app(plugin_sources=sources, env={}), ["--output", "json", "plugins", "list"]
+    )
+    (mounted,) = json.loads(result.stdout)["result"]["plugins"]
+
+    assert probed["state"] == mounted["state"] == "failed"
+    assert probed["error"] == mounted["error"]
+    assert probed["error"]["details"]["load_failure"] == "reserved_name"

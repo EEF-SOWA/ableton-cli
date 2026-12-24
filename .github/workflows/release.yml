@@ -6,7 +6,7 @@ on:
       - main
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -51,7 +51,7 @@ jobs:
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
-  release:
+  build:
     needs: check
     if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-latest
@@ -116,9 +116,61 @@ jobs:
           test -f "$REMOTE_SCRIPTS/AbletonCliRemote/command_backend_contract.py"
           ableton-cli --output json install-skill --target claude --dry-run --yes
 
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  smoke-macos:
+    needs: [check, build]
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Smoke test wheel install
+        run: |
+          uv tool install --from ./dist/*.whl ableton-cli
+          cd "$RUNNER_TEMP"
+          INSTALLED_VERSION="$(ableton-cli --version)"
+          echo "installed version: $INSTALLED_VERSION"
+          test "$INSTALLED_VERSION" = "$VERSION"
+          # Live's User Library is under ~/Music on macOS and ~/Ableton on Linux.
+          REMOTE_SCRIPTS="$HOME/Ableton/User Library/Remote Scripts"
+          if [ "$(uname)" = Darwin ]; then REMOTE_SCRIPTS="$HOME/Music/Ableton/User Library/Remote Scripts"; fi
+          mkdir -p "$REMOTE_SCRIPTS"
+          ableton-cli --output json install-remote-script --yes
+          test -f "$REMOTE_SCRIPTS/AbletonCliRemote/command_backend_contract.py"
+          ableton-cli --output json install-skill --target claude --dry-run --yes
+
+  release:
+    needs: [check, build, smoke-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          # No checkout here, so gh cannot infer the repository.
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release create "v$VERSION" dist/* \
             --title "v$VERSION" \

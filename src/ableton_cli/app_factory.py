@@ -12,10 +12,9 @@ import click
 import typer
 
 from .bootstrap import build_runtime_context
-from .command_registry import command_roots
 from .errors import AppError
 from .output import OutputMode, emit_human_error, emit_json, error_payload
-from .plugins.host import PluginSource, load_plugins
+from .plugins.host import PluginSource, load_plugins, reserved_plugin_names
 from .plugins.model import PluginLoadReport
 from .version import version_callback
 
@@ -291,7 +290,7 @@ def create_app(
         app,
         sources=plugin_sources,
         env=os.environ if env is None else env,
-        reserved_names=command_roots(),
+        reserved_names=reserved_plugin_names(),
     )
     app.callback()(_with_plugin_report(report))
     return app

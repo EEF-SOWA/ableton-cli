@@ -17,14 +17,13 @@ from typing import TextIO
 
 import typer
 
-from ..command_registry import command_roots
-from .host import PluginSource, discover_plugin_sources, mount_plugins
+from .host import PluginSource, discover_plugin_sources, mount_plugins, reserved_plugin_names
 from .model import PLUGIN_API_VERSION
 
 
 def probe_report(sources: Iterable[PluginSource]) -> dict[str, object]:
     with contextlib.redirect_stdout(io.StringIO()):
-        report = mount_plugins(typer.Typer(), sources, reserved_names=command_roots())
+        report = mount_plugins(typer.Typer(), sources, reserved_names=reserved_plugin_names())
     return {"api_version": PLUGIN_API_VERSION, "plugins": report.entries()}
 
 

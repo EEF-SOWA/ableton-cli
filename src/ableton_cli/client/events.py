@@ -13,6 +13,7 @@ it, so commands never queue behind pushed events.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import uuid
@@ -100,8 +101,24 @@ class EventStream:
                 exit_code=ExitCode.ABLETON_NOT_CONNECTED,
             ) from exc
         self._sock = sock
-        self._file = sock.makefile("rwb")
+        try:
+            self._file = sock.makefile("rwb")
+            self.subscribed = self._subscribe()
+            sock.settimeout(self._idle_timeout_s)
+        except TimeoutError as exc:
+            self.close()
+            raise AppError(
+                error_code=ErrorCode.TIMEOUT,
+                message="Timed out while subscribing to the event stream",
+                hint="Increase --timeout-ms or verify Ableton Remote Script responsiveness.",
+                exit_code=ExitCode.TIMEOUT,
+            ) from exc
+        except BaseException:
+            self.close()
+            raise
+        return self.subscribed
 
+    def _subscribe(self) -> list[str]:
         meta: dict[str, Any] = {}
         if self._settings.auth_token is not None:
             meta["auth_token"] = self._settings.auth_token
@@ -121,6 +138,12 @@ class EventStream:
                 "Remote endpoint closed the subscription without a response",
                 "Reinstall the Remote Script with 'ableton-cli install-remote-script --yes'.",
             )
+        if not isinstance(response, dict):
+            raise _protocol_error(
+                ErrorCode.PROTOCOL_INVALID_RESPONSE,
+                "Subscription response must be a JSON object",
+                "Return object payloads from Remote Script.",
+            )
         if not response.get("ok"):
             error = response.get("error")
             if isinstance(error, dict):
@@ -131,15 +154,22 @@ class EventStream:
                 "Update the Remote Script error handling.",
             )
         result = response.get("result") or {}
-        self.subscribed = list(result.get("subscribed", []))
-        sock.settimeout(self._idle_timeout_s)
-        return self.subscribed
+        if not isinstance(result, dict):
+            raise _protocol_error(
+                ErrorCode.PROTOCOL_INVALID_RESPONSE,
+                "Subscription result must be a JSON object",
+                "Return object payloads from Remote Script.",
+            )
+        return list(result.get("subscribed", []))
 
     def events(self, *, count: int | None = None) -> Iterator[dict[str, Any]]:
         """Yield pushed events, stopping after ``count`` (or forever)."""
         emitted = 0
         while count is None or emitted < count:
-            payload = self._read_line()
+            try:
+                payload = self._read_line()
+            except TimeoutError:
+                return
             if payload is None:
                 return
             yield parse_event_line(payload)
@@ -147,29 +177,38 @@ class EventStream:
 
     def close(self) -> None:
         if self._file is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self._file.close()
-            finally:
-                self._file = None
+            self._file = None
         if self._sock is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self._sock.close()
-            finally:
-                self._sock = None
+            self._sock = None
 
     def _write(self, payload: dict[str, Any]) -> None:
         if self._file is None:
             raise RuntimeError("Event stream is not open")
-        self._file.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
-        self._file.flush()
+        try:
+            self._file.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+            self._file.flush()
+        except TimeoutError:
+            raise
+        except OSError as exc:
+            raise AppError(
+                error_code=ErrorCode.ABLETON_NOT_REACHABLE,
+                message="Network error while subscribing to the event stream",
+                hint="Check that Ableton Live is still running.",
+                exit_code=ExitCode.ABLETON_NOT_CONNECTED,
+            ) from exc
 
-    def _read_line(self) -> dict[str, Any] | None:
+    def _read_line(self) -> Any | None:
+        """The next decoded line, or None at end of stream; TimeoutError is the caller's."""
         if self._file is None:
             raise RuntimeError("Event stream is not open")
         try:
             raw = self._file.readline()
         except TimeoutError:
-            return None
+            raise
         except OSError as exc:
             raise AppError(
                 error_code=ErrorCode.ABLETON_NOT_REACHABLE,

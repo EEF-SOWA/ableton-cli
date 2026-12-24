@@ -43,11 +43,16 @@ class _TransportBackend:
             idempotency_key=idempotency_key,
         )
         raw_response = self.transport.send(request.to_dict())
-        response = parse_response(
-            payload=raw_response,
-            expected_request_id=request.request_id,
-            expected_protocol=self._settings.protocol_version,
-        )
+        try:
+            response = parse_response(
+                payload=raw_response,
+                expected_request_id=request.request_id,
+                expected_protocol=self._settings.protocol_version,
+            )
+        except AppError:
+            # A mismatched response means the stream is out of step with our requests.
+            self.transport.close()
+            raise
 
         if response.ok:
             if response.result is None:

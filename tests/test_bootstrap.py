@@ -19,7 +19,7 @@ def test_build_runtime_context_resolves_dependencies_and_configures_logging(
         host="10.0.0.20",
         port=12345,
         timeout_ms=2500,
-        log_level="INFO",
+        log_level="WARNING",
         log_file="/tmp/resolved.log",
         protocol_version=7,
         config_path="/tmp/config.toml",
@@ -40,8 +40,8 @@ def test_build_runtime_context_resolves_dependencies_and_configures_logging(
     monkeypatch.setattr(
         bootstrap,
         "configure_logging",
-        lambda *, verbose, quiet, log_file: seen.update(
-            {"verbose": verbose, "quiet": quiet, "log_file": log_file}
+        lambda *, verbose, quiet, log_file, log_level: seen.update(
+            {"verbose": verbose, "quiet": quiet, "log_file": log_file, "log_level": log_level}
         ),
     )
 
@@ -86,6 +86,7 @@ def test_build_runtime_context_resolves_dependencies_and_configures_logging(
     assert seen["verbose"] is True
     assert seen["quiet"] is False
     assert seen["log_file"] == "/tmp/resolved.log"
+    assert seen["log_level"] == "WARNING"
 
 
 def test_build_runtime_context_propagates_bootstrap_errors(monkeypatch) -> None:

@@ -8,6 +8,7 @@ from typing import Any, NoReturn
 import typer
 
 from .client.ableton_client import AbletonClient
+from .client.transport import close_client
 from .command_registry import CommandDescriptor
 from .command_specs import command_spec_map
 from .compact import compact_payload
@@ -113,6 +114,28 @@ def enforce_destructive_confirmation(
     )
 
 
+#: Batch steps name remote commands, so the client's guard checks each step instead.
+_READ_ONLY_CHECKED_PER_STEP = frozenset({"batch run", "batch stream"})
+
+
+def enforce_read_only(
+    runtime: RuntimeContext,
+    command: str,
+    args: dict[str, Any],
+    descriptor: CommandDescriptor | None = None,
+) -> None:
+    if (
+        not runtime.read_only
+        or command in _READ_ONLY_CHECKED_PER_STEP
+        or args.get("dry_run") is True
+        or args.get("plan") is True
+    ):
+        return
+    spec = descriptor if descriptor is not None else _command_spec(command)
+    if spec.side_effect.kind != "read":
+        raise read_only_violation(command)
+
+
 def get_runtime(ctx: typer.Context) -> RuntimeContext:
     runtime = ctx.obj
     if not isinstance(runtime, RuntimeContext):
@@ -171,6 +194,10 @@ def execute_command(
     logger = logging.getLogger("ableton_cli")
 
     try:
+        if not (runtime.plan or runtime.dry_run):
+            # Before resolved_args: resolving may already reach the network.
+            enforce_read_only(runtime, command, args, descriptor)
+            enforce_destructive_confirmation(runtime, command, args, descriptor)
         payload_args = resolved_args() if resolved_args is not None else args
         if runtime.plan or runtime.dry_run:
             result = build_command_plan(
@@ -183,7 +210,6 @@ def execute_command(
                 emit_human_result(command, result, runtime.quiet)
             raise typer.Exit(ExitCode.SUCCESS.value)
 
-        enforce_destructive_confirmation(runtime, command, payload_args, descriptor)
         result = action()
         validate_command_contract(command=command, args=payload_args, result=result)
         payload = success_payload(command=command, args=payload_args, result=result)
@@ -212,3 +238,6 @@ def execute_command(
         else:
             emit_human_error(code, message, hint)
         raise typer.Exit(ExitCode.INTERNAL_ERROR.value) from exc
+    finally:
+        if runtime._client is not None:
+            close_client(runtime._client)
