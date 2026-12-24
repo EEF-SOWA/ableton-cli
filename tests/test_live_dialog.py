@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -319,3 +320,119 @@ def test_click_button_escapes_applescript_quotes_and_backslashes() -> None:
     click_button('Save "A" \\ Now', scripts.append)
 
     assert 'whose description is "Save \\"A\\" \\\\ Now"' in scripts[0]
+
+
+@pytest.mark.parametrize(
+    ("raised", "code"),
+    [
+        (FileNotFoundError("osascript"), "CONFIG_INVALID"),
+        (subprocess.TimeoutExpired("osascript", 15), "TIMEOUT"),
+        (PermissionError("osascript"), "INTERNAL_ERROR"),
+    ],
+)
+def test_helper_failures_become_app_errors(
+    monkeypatch: pytest.MonkeyPatch, raised: Exception, code: str
+) -> None:
+    from ableton_cli.live_dialog import _agent_desktop, _osascript
+    from ableton_cli.live_restart import _run, default_pgrep
+
+    def run(*_args: object, **_kwargs: object) -> None:
+        raise raised
+
+    monkeypatch.setattr("ableton_cli.live_dialog.subprocess.run", run)
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
+    calls = (
+        lambda: _osascript("x"),
+        lambda: _agent_desktop(["x"]),
+        lambda: _run(["open"]),
+        lambda: default_pgrep("Live"),
+        lambda: read_live_dialog(strict=True),
+    )
+    for call in calls:
+        with pytest.raises(AppError) as exc:
+            call()
+        assert exc.value.error_code == code
+    assert read_live_dialog() is None  # doctor's best-effort read
+
+
+def test_strict_read_and_click_wrap_script_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
+
+    def broken(_script: str) -> str:
+        raise OSError("Live got an error")
+
+    from ableton_cli.live_dialog import click_button
+
+    with pytest.raises(AppError, match="Could not read Live's window"):
+        read_live_dialog(broken, strict=True)
+    with pytest.raises(AppError, match="Could not click 'OK'"):
+        click_button("OK", broken)
+    with pytest.raises(AppError) as exc:
+        click_button("a\nb", lambda _s: "")
+    assert exc.value.error_code == "INVALID_ARGUMENT"
+
+
+def test_handle_dialogs_rides_out_an_unreadable_window_until_the_timeout() -> None:
+    from ableton_cli.errors import ErrorCode
+
+    failures = [AppError(error_code=ErrorCode.TIMEOUT, message="slow")]
+
+    def read() -> LiveDialog | None:
+        if failures:
+            raise failures.pop()
+        return None
+
+    ready = iter([False, True])
+    done = handle_dialogs(lambda: next(ready), timeout=60, read=read, sleep=lambda _s: None)
+    assert done == (True, [])
+
+    failures.append(AppError(error_code=ErrorCode.TIMEOUT, message="slow"))
+    with pytest.raises(AppError, match="slow"):
+        handle_dialogs(lambda: False, timeout=0, read=read, sleep=lambda _s: None)
+
+
+def test_require_frontmost_needs_live_in_front() -> None:
+    from ableton_cli.live_dialog import require_frontmost
+
+    require_frontmost(lambda _s: "true\n")
+    with pytest.raises(AppError, match="not the frontmost app"):
+        require_frontmost(lambda _s: "false\n")
+
+
+def test_a_dialog_whose_click_fails_is_still_recorded_once() -> None:
+    shown = [LiveDialog("Audio is disabled", ("OK",))]
+    attempts: list[str] = []
+
+    def click(label: str) -> None:
+        attempts.append(label)
+        if len(attempts) == 2:
+            shown.clear()  # the second click closes the dialog, then times out
+        raise AppError(error_code="TIMEOUT", message="slow")
+
+    done, handled = handle_dialogs(
+        lambda: True,
+        timeout=60,
+        read=lambda: shown[0] if shown else None,
+        click=click,
+        sleep=lambda _s: None,
+    )
+    assert done is True
+    assert handled == [
+        {
+            "text": "Audio is disabled",
+            "buttons": ["OK"],
+            "clicked": "OK",
+            "click_error": "slow",
+        }
+    ]
+
+
+def test_live_dialog_status_reports_an_unreadable_window(runner, cli_app, monkeypatch) -> None:  # noqa: ANN001
+    def broken(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(returncode=1, stdout="", stderr="Live got an error")
+
+    monkeypatch.setattr("ableton_cli.live_dialog.sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("ableton_cli.live_dialog.subprocess.run", broken)
+    result = runner.invoke(cli_app, ["--output", "json", "live-dialog", "status"])
+    assert result.exit_code == 20, result.stdout
+    assert "Could not read Live's window" in result.stdout

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from .errors import AppError, ErrorCode, ExitCode
@@ -37,12 +38,15 @@ def _invalid_argument(message: str, hint: str, **details: Any) -> AppError:
 
 
 def _positive_bpm(name: str, value: float) -> float:
-    bpm = float(value)
-    if bpm <= 0:
+    try:
+        bpm = float(value)
+    except TypeError, ValueError, OverflowError:
+        bpm = math.nan
+    if not math.isfinite(bpm) or bpm <= 0:
         raise _invalid_argument(
-            message=f"{name} must be greater than 0",
+            message=f"{name} must be a finite number greater than 0",
             hint=f"Pass a positive --{name.replace('_', '-')} value.",
-            value=bpm,
+            value=str(value),
         )
     return bpm
 

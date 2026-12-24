@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from .audio_analysis.io import wav_duration_sec
@@ -42,6 +42,17 @@ def _invalid_argument(message: str, hint: str, *, step: str, **details: Any) -> 
         exit_code=ExitCode.INVALID_ARGUMENT,
         details={"step": step, **details},
     )
+
+
+@contextmanager
+def _file_path_in_errors(file_path: str | None) -> Iterator[None]:
+    """Name the finished recording in any error raised here, so it is not lost."""
+    try:
+        yield
+    except AppError as error:
+        if file_path is not None:
+            error.details = {**(error.details or {}), "file_path": file_path}
+        raise
 
 
 def capture_session(
@@ -110,6 +121,7 @@ def capture_session(
         start=start,
         wait_fn=wait_fn,
         recorded_seconds_fn=recorded_seconds_fn,
+        was_armed=bool(track_info.get("arm")),
     )
     tempo = recording["tempo"]
     wait_seconds = recording["wait_seconds"]
@@ -136,7 +148,8 @@ def capture_session(
     }
 
     if qa_project is not None:
-        result["qa"] = run_mastering_qa(qa_project, render=file_path)
+        with _file_path_in_errors(file_path):
+            result["qa"] = run_mastering_qa(qa_project, render=file_path)
 
     return result
 
@@ -150,8 +163,12 @@ def _record_into_slot(
     start: float,
     wait_fn: Callable[[float], None],
     recorded_seconds_fn: Callable[[str], float],
+    was_armed: bool = False,
 ) -> dict[str, Any]:
-    """Arm ``track``, record ``bars`` into ``slot`` from ``start``, and measure where it began."""
+    """Arm ``track``, record ``bars`` into ``slot`` from ``start``, and measure where it began.
+
+    The track goes back to ``was_armed`` afterwards.
+    """
     track_ref = {"mode": "index", "index": track}
     song = client.song_info()
     tempo = float(song.get("tempo", 0.0))
@@ -172,10 +189,43 @@ def _record_into_slot(
             step="validate_start",
         )
 
+    try:
+        client.track_arm_set(track_ref, True)
+        recording = _record_armed(
+            client,
+            track=track,
+            slot=slot,
+            bars=bars,
+            start=start,
+            tempo=tempo,
+            beats_per_bar=beats_per_bar,
+            wait_fn=wait_fn,
+            recorded_seconds_fn=recorded_seconds_fn,
+        )
+    except BaseException:
+        with suppress(AppError):  # the original error matters more
+            client.track_arm_set(track_ref, was_armed)
+        raise
+    with _file_path_in_errors(recording["file_path"]):
+        client.track_arm_set(track_ref, was_armed)
+    return recording
+
+
+def _record_armed(
+    client: Any,
+    *,
+    track: int,
+    slot: int,
+    bars: float,
+    start: float,
+    tempo: float,
+    beats_per_bar: float,
+    wait_fn: Callable[[float], None],
+    recorded_seconds_fn: Callable[[str], float],
+) -> dict[str, Any]:
     # Live ignores a playhead moved while stopped, and firing a clip from a stopped
     # transport restarts the song at 0. So start playback, then move the playhead one
     # bar before start and fire: launch quantization begins the recording at start.
-    client.track_arm_set(track_ref, True)
     fired = False
     try:
         client.transport_play()
@@ -213,7 +263,9 @@ def _record_into_slot(
             step="read_file_path",
         )
 
-    recorded_start = round(stop_beat - recorded_seconds_fn(file_path) * tempo / 60.0, 3)
+    with _file_path_in_errors(file_path):
+        recorded_seconds = recorded_seconds_fn(file_path)
+    recorded_start = round(stop_beat - recorded_seconds * tempo / 60.0, 3)
     return {
         "tempo": tempo,
         "beats_per_bar": beats_per_bar,
@@ -239,18 +291,25 @@ def capture_tracks(
     names = _validate_capture_tracks(client, tracks)
     labels = _track_labels(tracks, names)
 
-    with _main_devices_bypassed(client, enabled=bypass_main_devices) as bypassed:
-        captures = [
-            {
-                "track_index": track,
-                "track_name": names[track],
-                "label": labels[track],
-                "file_path": _capture_soloed(
+    captures: list[dict[str, Any]] = []
+    try:
+        with _main_devices_bypassed(client, enabled=bypass_main_devices) as bypassed:
+            for track in tracks:
+                file_path = _capture_soloed(
                     client, track=track, bars=bars, start=start, wait_fn=wait_fn
-                ),
-            }
-            for track in tracks
-        ]
+                )
+                captures.append(
+                    {
+                        "track_index": track,
+                        "track_name": names[track],
+                        "label": labels[track],
+                        "file_path": file_path,
+                    }
+                )
+    except AppError as error:
+        if captures:
+            error.details = {**error.details, "captures": captures}
+        raise
 
     return {
         "start": start,
@@ -277,8 +336,16 @@ def capture_mix(
             step="check_solo",
             soloed_tracks=soloed,
         )
-    with _main_devices_bypassed(client, enabled=bypass_main_devices) as bypassed:
-        file_path = _capture_into_temporary_track(client, bars=bars, start=start, wait_fn=wait_fn)
+    file_path: str | None = None
+    try:
+        with _main_devices_bypassed(client, enabled=bypass_main_devices) as bypassed:
+            file_path = _capture_into_temporary_track(
+                client, bars=bars, start=start, wait_fn=wait_fn
+            )
+    except AppError as error:
+        if file_path is not None:
+            error.details = {**error.details, "file_path": file_path}
+        raise
     return {
         "start": start,
         "bars": bars,
@@ -323,6 +390,7 @@ def capture_direct(
         )
     temporary = int(client.create_audio_track(-1)["index"])
     temporary_ref = {"mode": "index", "index": temporary}
+    file_path: str | None = None
     try:
         # Keeps the copy out of the main output while the source is monitored.
         client.track_volume_set(temporary_ref, 0.0)
@@ -337,10 +405,9 @@ def capture_direct(
             wait_fn=wait_fn or time.sleep,
             recorded_seconds_fn=recorded_seconds_fn or wav_duration_sec,
         )
+        file_path = recording["file_path"]
     finally:
-        try:
-            client.track_arm_set(temporary_ref, False)
-        finally:
+        with _file_path_in_errors(file_path):
             client.tracks_delete(temporary)
     beats_per_bar = recording["beats_per_bar"]
     return {
@@ -372,15 +439,40 @@ def _main_devices_bypassed(client: Any, *, enabled: bool) -> Iterator[list[int]]
     """Turn off each active main device for the block, then turn them back on.
 
     A device is recorded as soon as it is off, so a failure part-way still restores it.
+    One device that cannot be turned back on does not stop the others.
     """
     bypassed: list[int] = []
     try:
         if enabled:
             _turn_off_active_main_devices(client, bypassed)
         yield bypassed
-    finally:
-        for index in bypassed:
+    except BaseException as error:
+        failures = _turn_on_main_devices(client, bypassed)
+        if failures and isinstance(error, AppError):
+            error.details = {**error.details, "restore_failures": failures}
+        elif failures:
+            error.add_note(f"main devices left off: {failures}")
+        raise
+    failures = _turn_on_main_devices(client, bypassed)
+    if failures:
+        raise AppError(
+            error_code=ErrorCode.INTERNAL_ERROR,
+            message=f"{len(failures)} main device(s) could not be turned back on",
+            hint="Turn the listed main track devices back on in Live.",
+            exit_code=ExitCode.EXECUTION_FAILED,
+            details={"step": "restore_main_devices", "restore_failures": failures},
+        )
+
+
+def _turn_on_main_devices(client: Any, indexes: list[int]) -> list[dict[str, Any]]:
+    """Turn every listed main device on; returns the ones that failed."""
+    failures = []
+    for index in indexes:
+        try:
             client.device_active_set(_MAIN_TRACK, {"mode": "index", "index": index}, True)
+        except AppError as error:
+            failures.append({"device_index": index, "error": error.message})
+    return failures
 
 
 def _turn_off_active_main_devices(client: Any, bypassed: list[int]) -> None:
@@ -454,10 +546,13 @@ def _capture_soloed(
 ) -> str:
     track_ref = {"mode": "index", "index": track}
     client.track_solo_set(track_ref, True)
+    file_path: str | None = None
     try:
-        return _capture_into_temporary_track(client, bars=bars, start=start, wait_fn=wait_fn)
+        file_path = _capture_into_temporary_track(client, bars=bars, start=start, wait_fn=wait_fn)
     finally:
-        client.track_solo_set(track_ref, False)
+        with _file_path_in_errors(file_path):
+            client.track_solo_set(track_ref, False)
+    return file_path
 
 
 def _capture_into_temporary_track(
@@ -468,6 +563,7 @@ def _capture_into_temporary_track(
     wait_fn: Callable[[float], None] | None,
 ) -> str:
     temporary = int(client.create_audio_track(-1)["index"])
+    file_path: str | None = None
     try:
         # The capture track's own output stays silent so it never feeds the resample.
         client.track_volume_set({"mode": "index", "index": temporary}, 0.0)
@@ -480,6 +576,8 @@ def _capture_into_temporary_track(
             set_routing=True,
             wait_fn=wait_fn,
         )
+        file_path = str(capture["file_path"])
     finally:
-        client.tracks_delete(temporary)
-    return str(capture["file_path"])
+        with _file_path_in_errors(file_path):
+            client.tracks_delete(temporary)
+    return file_path

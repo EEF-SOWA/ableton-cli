@@ -9,7 +9,7 @@ live_dialog_app = typer.Typer(help="Live blocking-dialog commands", no_args_is_h
 
 
 def _status() -> dict[str, object]:
-    dialog = read_live_dialog()
+    dialog = read_live_dialog(strict=True)
     return {"dialog": dialog.to_dict() if dialog else None}
 
 

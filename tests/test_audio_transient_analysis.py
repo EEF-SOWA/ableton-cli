@@ -227,3 +227,32 @@ def test_audio_transient_analyze_command_returns_stable_json_fields(
     assert analysis["bpm"] == 120.0  # type: ignore[index]
     assert analysis["analysis_version"] == "builtin_energy_flux_v1"  # type: ignore[index]
     assert analysis["slice_ranges"][0]["slice_start"] == 0.0  # type: ignore[index]
+
+
+def test_unreadable_wav_files_are_invalid_arguments(tmp_path: Path) -> None:
+    import struct
+
+    import pytest
+
+    from ableton_cli.audio_analysis.io import read_wav, wav_duration_sec
+    from ableton_cli.errors import AppError
+
+    def wav(tag: int, rate: int, bits: int) -> bytes:
+        fmt = struct.pack("<HHIIHH", tag, 1, rate, rate * bits // 8, bits // 8, bits)
+        data = b"\0" * 8
+        body = b"WAVEfmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", 8) + data
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    broken = {
+        "empty": b"",
+        "truncated": wav(1, 44100, 16)[:20],
+        "float32": wav(3, 44100, 32),
+        "zero_rate": wav(1, 0, 16),
+    }
+    for name, payload in broken.items():
+        path = tmp_path / f"{name}.wav"
+        path.write_bytes(payload)
+        for read in (read_wav, wav_duration_sec):
+            with pytest.raises(AppError) as exc:
+                read(path)
+            assert exc.value.error_code == "INVALID_ARGUMENT", name

@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlparse
 from .errors import AppError, ErrorCode, ExitCode
 from .live_dialog import (
     PROCESS_NAME,
+    LiveDialog,
     _agent_desktop,
     _escape_applescript_string,
     _is_assistive_denied,
@@ -26,10 +27,12 @@ from .live_dialog import (
     click_button,
     dialog_kind,
     handle_dialogs,
+    not_frontmost,
     read_live_dialog,
 )
 from .live_menu import click_menu
-from .live_restart import DEFAULT_APP, default_pgrep, restart_live
+from .live_restart import DEFAULT_APP, _run, default_pgrep, restart_live
+from .liveset.media import find_project_root
 
 SAVE_WAIT_SECONDS = 10.0
 RESTART_WAIT_SECONDS = 120.0
@@ -39,6 +42,8 @@ EXPORT_WAIT_SECONDS = 600.0
 
 _EXPORT_WINDOW = "Export Audio/Video"
 _SAVE_WINDOW = "Save"
+# A notice naming the save itself is a failed save even when it also matches a harmless notice.
+_SAVE_FAILURE_WORDS = ("save", "saving", "disk", "permission", "저장", "디스크", "권한")
 _CANCEL_LABELS = ("cancel", "취소")
 
 # `entire contents` must be stored first: iterating it inline silently finds nothing.
@@ -62,6 +67,7 @@ end tell
 _SAVE_PANEL_SCRIPT = """
 tell application "System Events" to tell process "{process}"
   set frontmost to true
+  if not frontmost then return "not_frontmost"
   key code 5 using {{command down, shift down}} -- G key: keystroke fails under a Korean input
   -- Reading AXFocusedUIElement here takes ~24s; the Go To sheet's field answers at once.
   repeat 20 times
@@ -72,6 +78,7 @@ tell application "System Events" to tell process "{process}"
   set f to text field 1 of sheet 1 of window "{window}"
   if (value of attribute "AXIdentifier" of f) is not "PathTextField" then return "no_path_field"
   set value of f to "{folder}"
+  if not frontmost then return "not_frontmost"
   key code 36
   delay 0.8
   set value of text field 1 of window "{window}" to "{name}"
@@ -153,8 +160,11 @@ def _is_open(
         return _matches_target_path(document_path(osascript), target)
     except OSError as error:
         if not _is_assistive_denied(error):
-            raise
-    windows = desktop(["list-windows", "--app", PROCESS_NAME])
+            raise _unreadable_set(error) from error
+    try:
+        windows = desktop(["list-windows", "--app", PROCESS_NAME])
+    except OSError as error:
+        raise _unreadable_set(error) from error
     return any(
         unicodedata.normalize("NFC", str(window["title"])) == target.stem for window in windows
     )
@@ -164,31 +174,48 @@ def save_set(
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Save the open Set to its own file, as File > Save Live Set does."""
+    """Save the open Set to its own file, as File > Save Live Set does.
+
+    Harmless notices are clicked away; any other dialog means the save is not certain."""
     _require_macos()
-    try:
-        path = document_path(osascript)
-    except OSError as error:
-        raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
+    path = _document(osascript)
     if path is None:
         raise _fail(
             "The open Set has never been saved, so it has no file to save to",
             "Save it once in Live (File > Save Live Set As...), then use 'live-set save'.",
         )
-    try:
-        osascript(_SAVE_SCRIPT)
-    except OSError as error:
-        raise _fail("Could not save Live's open Set", f"{error}. Is Live running?") from error
+    _run_script(osascript, _SAVE_SCRIPT, "Could not save Live's open Set")
     sleep(1.0)
-    _, dialogs = handle_dialogs(
-        lambda: True, timeout=SAVE_WAIT_SECONDS, sleep=sleep, **_ui(osascript)
+    ui = _ui(osascript)
+    settled, dialogs = handle_dialogs(
+        # Read again: an unreadable window is no proof that Live saved without a dialog.
+        lambda: ui["read"]() is None,
+        timeout=SAVE_WAIT_SECONDS,
+        sleep=sleep,
+        **ui,
     )
+    unexpected = [d for d in dialogs if not _is_harmless_notice(d)]
+    if unexpected or not settled:
+        shown = unexpected or dialogs
+        raise AppError(
+            error_code=ErrorCode.INTERNAL_ERROR,
+            message=f"Live showed a dialog while saving: {'; '.join(d['text'] for d in shown)!r}",
+            hint="The Set may not be saved. Check it in Live, then save again.",
+            exit_code=ExitCode.EXECUTION_FAILED,
+            details={"saved": False, "path": path, "dialogs": dialogs},
+        )
     return {"saved": True, "path": path, "dialogs": dialogs}
+
+
+def _is_harmless_notice(handled: dict[str, Any]) -> bool:
+    dialog = LiveDialog(message=handled["text"], buttons=tuple(handled["buttons"]))
+    text = dialog.message.lower()
+    return dialog_kind(dialog) == "dismiss" and not any(w in text for w in _SAVE_FAILURE_WORDS)
 
 
 def _ui(osascript: Callable[[str], str]) -> dict[str, Any]:
     return {
-        "read": lambda: read_live_dialog(osascript),
+        "read": lambda: read_live_dialog(osascript, strict=True),
         "click": lambda label: click_button(label, osascript),
     }
 
@@ -196,10 +223,7 @@ def _ui(osascript: Callable[[str], str]) -> dict[str, Any]:
 def hide_live(osascript: Callable[[str], str] = _osascript) -> dict[str, Any]:
     """Hide Ableton Live's windows via System Events without quitting."""
     _require_macos()
-    try:
-        outcome = osascript(_HIDE_SCRIPT).strip()
-    except OSError as error:
-        raise _fail("Could not hide Ableton Live", f"{error}. Is Live running?") from error
+    outcome = _run_script(osascript, _HIDE_SCRIPT, "Could not hide Ableton Live").strip()
     if outcome == "not_running":
         raise _fail(
             "Ableton Live is not running",
@@ -212,7 +236,7 @@ def hide_best_effort(osascript: Callable[[str], str] = _osascript) -> bool:
     """Best-effort hide Live after a headless launch or open; never fails the caller."""
     try:
         return osascript(_HIDE_SCRIPT).strip() == "hidden"
-    except OSError:
+    except AppError, OSError:
         return False
 
 
@@ -238,7 +262,11 @@ def _document(osascript: Callable[[str], str]) -> str | None:
     try:
         return document_path(osascript)
     except (OSError, subprocess.SubprocessError) as error:
-        raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
+        raise _unreadable_set(error) from error
+
+
+def _unreadable_set(error: Exception) -> AppError:
+    return _fail("Could not read Live's open Set", f"{error}. Is Live running?")
 
 
 def _window_exists(name: str, osascript: Callable[[str], str]) -> bool:
@@ -282,6 +310,7 @@ def new_destination(path: str, suffix: str | None = None) -> Path:
     """The resolved target of a GUI save or export; it must be new, in an existing folder."""
     target = Path(path)
     invalid = ErrorCode.INVALID_ARGUMENT
+    _escape_applescript_string(path)  # reject what the save panel cannot take before opening it
     if not target.is_absolute():
         raise _fail(
             f"Destination must be an absolute path: {path}",
@@ -313,6 +342,8 @@ def _fill_save_panel(target: Path, osascript: Callable[[str], str]) -> None:
         name=_escape_applescript_string(target.name),
     )
     outcome = _run_script(osascript, script, "Could not fill Live's Save panel").strip()
+    if outcome == "not_frontmost":
+        raise not_frontmost()
     if outcome != "saved":
         raise _fail(
             "Live's Save panel did not open its Go To field",
@@ -335,7 +366,10 @@ def new_set(
     sleep(1.0)
 
     def ready() -> bool:
-        dialog = read_live_dialog(osascript)
+        try:
+            dialog = read_live_dialog(osascript, strict=True)
+        except AppError:
+            return False  # Live's window is unreadable while it loads
         if dialog is None:
             return _document(osascript) is None and ping()
         if dialog_kind(dialog) != "unsaved":
@@ -377,11 +411,17 @@ def save_set_as(
     """File > Save Live Set As... to a new .als; the open Set must then be that file."""
     _require_macos()
     target = new_destination(path, ".als")
+    # Outside a Live project folder, Live saves into a new "<name> Project" folder.
+    in_project = target.parent / f"{target.stem} Project" / target.name
+    if in_project.exists() and find_project_root(target) is None:
+        raise _fail(
+            f"Destination already exists: {in_project}",
+            "Pass a new file name; Live's save panel would ask to replace it.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     click_menu("File", "Save Live Set As...", osascript, desktop)
     _wait_window(_SAVE_WINDOW, osascript, sleep)
     _fill_save_panel(target, osascript)
-    # Outside a Live project folder, Live saves into a new "<name> Project" folder.
-    in_project = target.parent / f"{target.stem} Project" / target.name
     saved: list[Path] = []
 
     def _saved() -> bool:
@@ -478,10 +518,10 @@ def open_set(
     path: str,
     *,
     unsaved: str = "fail",
-    recover: bool = False,
+    recover: bool | None = False,
     app: str = DEFAULT_APP,
     headless: bool = False,
-    run: Callable[[list[str]], None] | None = None,
+    run: Callable[[list[str]], None] = _run,
     osascript: Callable[[str], str] = _osascript,
     desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
     sleep: Callable[[float], None] = time.sleep,
@@ -498,11 +538,6 @@ def open_set(
             "Pass an existing .als file.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    if run is None:
-
-        def run(cmd: list[str]) -> None:
-            subprocess.run(cmd, check=True, capture_output=True, timeout=15)
-
     cmd = (
         ["open", "-g", "-j", "-a", app, str(target)]
         if headless
@@ -532,7 +567,7 @@ def start_set(
     app: str = DEFAULT_APP,
     headless: bool = False,
     pgrep: Callable[[str], list[int]] = default_pgrep,
-    run: Callable[[list[str]], None] | None = None,
+    run: Callable[[list[str]], None] = _run,
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
     open_file: Callable[..., dict[str, Any]] = open_set,
@@ -546,11 +581,6 @@ def start_set(
             "Pass an existing .als file to --path.",
             ErrorCode.INVALID_ARGUMENT,
         )
-    if run is None:
-
-        def run(cmd: list[str]) -> None:
-            subprocess.run(cmd, check=True, capture_output=True, timeout=15)
-
     already_running = bool(pgrep(app))
     if not already_running:
         cmd = ["open", "-g", "-j", "-a", app] if headless else ["open", "-a", app]
@@ -627,7 +657,8 @@ def restart_set(
     wait_seconds: float = RESTART_WAIT_SECONDS,
 ) -> dict[str, Any]:
     """Optionally save, quit and relaunch Live answering its dialogs, reopen the Set, and
-    wait until the Remote Script answers ping."""
+    wait until the Remote Script answers ping. Live is force-killed only with unsaved
+    "discard"; the recovery dialog that can follow is answered only with recover."""
     _require_macos()
     if path is not None and not _is_set_file(Path(path).expanduser()):
         raise _fail(
@@ -641,18 +672,28 @@ def restart_set(
         handled.extend(saved["dialogs"])
         target = path or saved["path"]
     else:
-        try:
-            target = path or document_path(osascript)
-        except OSError as error:
-            raise _fail("Could not read Live's open Set", f"{error}. Is Live running?") from error
+        target = path or _document(osascript)
     policy: dict[str, Any] = {"recover": recover, "unsaved": unsaved, **_ui(osascript)}
+
+    def quit_dialogs() -> None:
+        try:
+            answer_dialog(handled, **policy)
+        except AppError as error:
+            # Live's window goes away while it quits; the grace period bounds the retries.
+            if error.error_code == ErrorCode.CONFIRMATION_REQUIRED:
+                raise
+
     restart_kwargs: dict[str, Any] = {
         "app": app,
-        "quit_dialogs": lambda: answer_dialog(handled, **policy),
+        "quit_dialogs": quit_dialogs,
+        "allow_force_kill": unsaved == "discard",
     }
     if headless:
         restart_kwargs["headless"] = True
     restarted = restart(**restart_kwargs)
+    if restarted["force_killed"] and not recover:
+        # The kill itself caused the recovery dialog: declining it would discard the user's work.
+        policy["recover"] = None
 
     def wait_ready() -> None:
         ready, _ = handle_dialogs(
@@ -674,7 +715,7 @@ def restart_set(
     if target is not None:
         open_kwargs: dict[str, Any] = {
             "unsaved": unsaved,
-            "recover": recover,
+            "recover": policy["recover"],
             "app": app,
             "osascript": osascript,
             "sleep": sleep,

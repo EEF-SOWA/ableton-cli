@@ -9,12 +9,11 @@ so the source set is never modified and a failure leaves no partial output.
 from __future__ import annotations
 
 import gzip
-import os
-import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ..errors import AppError, ErrorCode, ExitCode
+from .atomic_file import write_atomic
 from .document import LiveSetDocument
 from .integrity import check_integrity, integrity_failed
 
@@ -60,11 +59,4 @@ def save_live_set(document: LiveSetDocument, out: Path) -> None:
     require_new_output(document.path, out)
     _require_integrity(document)
     payload = _XML_DECLARATION + ET.tostring(document.root, encoding="unicode").encode("utf-8")
-    descriptor, temporary = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as handle:
-            handle.write(payload)
-        os.replace(temporary, out)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    write_atomic(out, gzip.compress(payload))

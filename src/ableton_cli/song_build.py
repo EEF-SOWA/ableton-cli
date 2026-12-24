@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import tomllib
 from collections.abc import Callable, Sequence
@@ -22,7 +23,7 @@ class SongBuildError(ValueError):
 def load_song_spec(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise SongBuildError(f"song spec could not be read: {path}") from exc
     try:
         payload = tomllib.loads(raw) if path.suffix.lower() == ".toml" else json.loads(raw)
@@ -31,6 +32,30 @@ def load_song_spec(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SongBuildError("song spec must decode to an object")
     return payload
+
+
+def _number(value: Any, what: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise SongBuildError(f"{what} must be a number, got {value!r}") from exc
+    if not math.isfinite(number):
+        raise SongBuildError(f"{what} must be finite, got {value!r}")
+    return number
+
+
+def _clip_length(target_key: str, clip_spec: dict[str, Any]) -> float:
+    length = _number(clip_spec.get("length", 4.0), f"clip {target_key!r} length")
+    if length <= 0:
+        raise SongBuildError(f"clip {target_key!r} length must be > 0, got {length}")
+    return length
+
+
+def _items(spec: dict[str, Any], name: str) -> list[Any]:
+    value = spec.get(name) or []
+    if not isinstance(value, list):
+        raise SongBuildError(f"{name} must be an array, got {value!r}")
+    return value
 
 
 _NOTE_SOURCES = ("notes", "pattern", "progression")
@@ -46,21 +71,23 @@ def _clip_seed(target_key: str) -> int:
 
 def _compile_clip_notes(target_key: str, clip_spec: dict[str, Any]) -> list[dict[str, Any]]:
     if "notes" in clip_spec:
+        if not isinstance(clip_spec["notes"], list):
+            raise SongBuildError(f"clip {target_key!r} notes must be an array")
         # The remote requires mute on every note; the spec may leave it out like _notes_match does.
         return [
             {**note, "mute": bool(note.get("mute", False))} if isinstance(note, dict) else note
             for note in clip_spec["notes"]
         ]
-    length = float(clip_spec.get("length", 4.0))
+    length = _clip_length(target_key, clip_spec)
     if "pattern" in clip_spec:
         try:
             node = parse_pattern(str(clip_spec["pattern"]))
             return compile_pattern(
                 node,
                 pattern_length=length,
-                default_velocity=int(clip_spec.get("velocity", 100)),
-                gate=float(clip_spec.get("gate", 1.0)),
-                cycles=int(clip_spec.get("cycles", 1)),
+                default_velocity=int(_number(clip_spec.get("velocity", 100), "velocity")),
+                gate=_number(clip_spec.get("gate", 1.0), "gate"),
+                cycles=int(_number(clip_spec.get("cycles", 1), "cycles")),
                 rng=random.Random(_clip_seed(target_key)),
             )
         except (PatternSyntaxError, ValueError) as exc:
@@ -70,11 +97,14 @@ def _compile_clip_notes(target_key: str, clip_spec: dict[str, Any]) -> list[dict
             chords = parse_progression(str(clip_spec["progression"]), key=clip_spec.get("key"))
             return progression_notes(
                 chords,
-                beats_per_chord=float(clip_spec.get("bars_per_chord", 1.0)) * 4.0,
+                beats_per_chord=_number(clip_spec.get("bars_per_chord", 1.0), "bars_per_chord")
+                * 4.0,
                 voicing=str(clip_spec.get("voicing", "close")),
                 rhythm=clip_spec.get("rhythm"),
             )
-        except HarmonyError as exc:
+        except SongBuildError:
+            raise
+        except (HarmonyError, TypeError, ValueError, AttributeError) as exc:
             raise SongBuildError(f"invalid clip progression: {exc}") from exc
     return []
 
@@ -151,6 +181,8 @@ def _plan_tracks(
     duplicates = {name for name in names if names.count(name) > 1}
     next_index = len(existing_tracks)
     for entry in spec_tracks:
+        if not isinstance(entry, dict):
+            raise SongBuildError(f"each track entry must be an object, got {entry!r}")
         name = str(entry.get("name", "")).strip()
         if name in duplicates:
             raise SongBuildError(
@@ -210,6 +242,15 @@ def _plan_scenes(
 
 
 _NOTE_TOLERANCE = 1e-4
+_NUMERIC_NOTE_FIELDS = (
+    "start_time",
+    "pitch",
+    "duration",
+    "velocity",
+    "release_velocity",
+    "probability",
+    "velocity_deviation",
+)
 
 
 def _notes_match(compiled: Sequence[dict[str, Any]], existing: Sequence[dict[str, Any]]) -> bool:
@@ -244,8 +285,15 @@ def _validate_notes_within_length(
     target_key: str, notes: Sequence[dict[str, Any]], length: float
 ) -> None:
     for index, note in enumerate(notes):
-        if "start_time" not in note:
-            raise SongBuildError(f"clip {target_key!r} notes[{index}] missing start_time")
+        where = f"clip {target_key!r} notes[{index}]"
+        if not isinstance(note, dict):
+            raise SongBuildError(f"{where} must be an object, got {note!r}")
+        for field in ("start_time", "pitch", "duration"):
+            if field not in note:
+                raise SongBuildError(f"{where} missing {field}")
+        for field in _NUMERIC_NOTE_FIELDS:
+            if field in note:
+                _number(note[field], f"{where} {field}")
         start = float(note["start_time"])
         if start < 0 or start >= length:
             raise SongBuildError(
@@ -314,7 +362,9 @@ def _plan_single_clip(
     if scene_name not in scene_indices:
         raise SongBuildError(f"unknown scene in clips: {scene_name!r}")
     t_idx, s_idx = track_indices[track_name], scene_indices[scene_name]
-    length = float(clip_spec.get("length", 4.0))
+    if not isinstance(clip_spec, dict):
+        raise SongBuildError(f"clip {target_key!r} must be an object, got {clip_spec!r}")
+    length = _clip_length(target_key, clip_spec)
     has_notes = any(source in clip_spec for source in _NOTE_SOURCES)
     notes = _compile_clip_notes(target_key, clip_spec)
     _validate_notes_within_length(target_key, notes, length)
@@ -411,7 +461,9 @@ def _plan_tempo(
     raw = spec.get("tempo")
     if raw is None:
         return
-    target_tempo = float(raw)
+    target_tempo = _number(raw, "tempo")
+    if target_tempo <= 0:
+        raise SongBuildError(f"tempo must be > 0, got {target_tempo}")
     current_tempo = float(song_info.get("tempo", 0.0))
     if abs(current_tempo - target_tempo) > 1e-6:
         steps.append({"name": "set_tempo", "args": {"tempo": target_tempo}, "label": "set tempo"})
@@ -434,8 +486,8 @@ def compile_song_build_plan(
     _plan_key(spec, scale_payload, steps, changes)
     existing_tracks = list(tracks_payload.get("tracks") or [])
     existing_scenes = list(scenes_payload.get("scenes") or [])
-    track_indices = _plan_tracks(list(spec.get("tracks") or []), existing_tracks, steps, changes)
-    scene_indices = _plan_scenes(list(spec.get("scenes") or []), existing_scenes, steps, changes)
+    track_indices = _plan_tracks(_items(spec, "tracks"), existing_tracks, steps, changes)
+    scene_indices = _plan_scenes(_items(spec, "scenes"), existing_scenes, steps, changes)
     scene_indices = {
         **{str(scene.get("name", "")): idx for idx, scene in enumerate(existing_scenes)},
         **scene_indices,

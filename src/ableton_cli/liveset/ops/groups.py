@@ -97,6 +97,11 @@ def _validate_group_targets(
                 f"track {idx} is already inside group {gid}",
                 "Select ungrouped tracks.",
             )
+    if indices != list(range(indices[0], indices[-1] + 1)):
+        raise _invalid(
+            f"tracks to group must be next to each other, got {indices}",
+            "Live groups only adjacent tracks. Pass consecutive --track-index values.",
+        )
 
 
 def _assign_group_id(
@@ -130,7 +135,7 @@ def create_group(
         raise _invalid("group name must not be empty", "Pass a non-empty --name.")
     if not track_indices:
         raise _invalid("at least one --track-index is required", "Pass --track-index.")
-    unique_indices = list(dict.fromkeys(track_indices))
+    unique_indices = sorted(set(track_indices))
     tracks_el = require(document, document.live_set, "Tracks", where="")
     all_tracks = list(tracks_el)
     regular = [tr for tr in all_tracks if tr.tag in REGULAR_TRACK_TAGS]

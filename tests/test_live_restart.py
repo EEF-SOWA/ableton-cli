@@ -179,3 +179,24 @@ def test_restart_live_headless_launches_in_background() -> None:
 
     assert cmds == [["open", "-g", "-j", "-a", "Live"]]
     assert result["force_killed"] is False
+
+
+def test_restart_live_never_kills_when_force_kill_is_not_allowed() -> None:
+    import pytest
+
+    from ableton_cli.errors import AppError, ExitCode
+
+    cmds: list[list[str]] = []
+    with pytest.raises(AppError) as exc:
+        restart_live(
+            app="Live",
+            grace_seconds=0.0,
+            pgrep=lambda _name: [123],
+            run=cmds.append,
+            sleep=lambda _s: None,
+            allow_force_kill=False,
+        )
+
+    assert cmds == [_QUIT_LIVE]
+    assert exc.value.error_code == "TIMEOUT"
+    assert exc.value.exit_code == ExitCode.TIMEOUT

@@ -156,7 +156,7 @@ def test_restart_saves_quits_answers_dialogs_reopens_and_waits_for_ping(tmp_path
             return ""
         return state["dialog"]
 
-    def restart(*, app: str, quit_dialogs) -> dict[str, object]:
+    def restart(*, app: str, quit_dialogs, allow_force_kill: bool) -> dict[str, object]:
         events.append("quit")
         state["dialog"] = "T|Save changes to 'Idea'?\nB|Yes\nB|No\nB|Cancel\n"
         quit_dialogs()
@@ -531,3 +531,137 @@ def test_new_set_waits_for_an_untitled_set_and_ping() -> None:
         "created": True,
         "via": "gui",
     }
+
+
+@pytest.mark.parametrize(
+    ("unsaved", "allowed"), [("fail", False), ("save", False), ("discard", True)]
+)
+def test_restart_allows_a_force_kill_only_when_discarding(unsaved: str, allowed: bool) -> None:
+    seen: list[object] = []
+
+    def restart(**kwargs: object) -> dict[str, object]:
+        seen.append(kwargs["allow_force_kill"])
+        return {"force_killed": False}
+
+    restart_set(
+        ping=lambda: True,
+        unsaved=unsaved,
+        osascript=lambda _s: "",
+        sleep=lambda _s: None,
+        restart=restart,
+    )
+    assert seen == [allowed]
+
+
+def test_restart_leaves_the_recovery_dialog_alone_after_a_force_kill() -> None:
+    state = {"dialog": ""}
+    clicks: list[str] = []
+
+    def osascript(script: str) -> str:
+        if "description is" in script:
+            clicks.append(script)
+        return state["dialog"] if "static text" in script else ""
+
+    def restart(**_kwargs: object) -> dict[str, object]:
+        state["dialog"] = "T|Live unexpectedly quit. Recover your work?\nB|No\nB|Yes\n"
+        return {"force_killed": True}
+
+    with pytest.raises(AppError) as exc:
+        restart_set(
+            ping=lambda: True,
+            unsaved="discard",
+            osascript=osascript,
+            sleep=lambda _s: None,
+            restart=restart,
+        )
+    assert exc.value.error_code == "CONFIRMATION_REQUIRED"
+    assert clicks == []
+
+
+@_posix_tmp_path
+def test_save_set_as_refuses_an_existing_set_in_the_new_project_folder(tmp_path: Path) -> None:
+    (tmp_path / "Idea Project").mkdir()
+    (tmp_path / "Idea Project" / "Idea.als").write_bytes(b"x")
+    live = _FakeLive()
+    for bad in (str(tmp_path / "Idea.als"), str(tmp_path / "a\nb.als")):
+        with pytest.raises(AppError) as exc:
+            save_set_as(bad, osascript=live, sleep=lambda _s: None)
+        assert exc.value.error_code == "INVALID_ARGUMENT"
+    assert live.scripts == []
+
+
+def _save_with_dialog(text: str) -> dict[str, object]:
+    state = {"dialog": f"T|{text}\nB|OK\n"}
+
+    def osascript(script: str) -> str:
+        if "AXDocument" in script:
+            return "file:///tmp/a.als\n"
+        if "description is" in script:
+            state["dialog"] = ""
+        return state["dialog"] if "static text" in script else ""
+
+    return save_set(osascript, sleep=lambda _s: None)
+
+
+def test_save_reports_an_error_dialog_instead_of_success() -> None:
+    assert _save_with_dialog("Audio is disabled")["saved"] is True
+    for text in ("The document could not be saved.", "Disk is missing", "Something odd"):
+        with pytest.raises(AppError) as exc:
+            _save_with_dialog(text)
+        assert text in exc.value.message
+        assert exc.value.details["saved"] is False
+        assert exc.value.exit_code == ExitCode.EXECUTION_FAILED
+
+
+def test_save_fails_when_the_dialog_check_cannot_read_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ableton_cli.live_set.SAVE_WAIT_SECONDS", 0.0)
+
+    def osascript(script: str) -> str:
+        if "static text" in script:
+            raise OSError("no window")
+        return "file:///tmp/a.als\n"
+
+    with pytest.raises(AppError, match="Could not read Live's window"):
+        save_set(osascript, sleep=lambda _s: None)
+
+
+def test_save_panel_stops_when_live_loses_the_front(tmp_path: Path) -> None:
+    live = _FakeLive()
+    live.on_menu["Save Live Set As..."] = lambda: live.windows.add("Save")
+
+    def osascript(script: str) -> str:
+        return "not_frontmost\n" if "PathTextField" in script else live(script)
+
+    with pytest.raises(AppError, match="not the frontmost app"):
+        save_set_as(str(tmp_path / "Idea.als"), osascript=osascript, sleep=lambda _s: None)
+
+
+def test_save_fails_when_clicking_the_error_dialog_away_times_out() -> None:
+    state = {"dialog": "T|The document could not be saved.\nB|OK\n"}
+
+    def osascript(script: str) -> str:
+        if "AXDocument" in script:
+            return "file:///tmp/a.als\n"
+        if "description is" in script:
+            state["dialog"] = ""
+            raise AppError(error_code="TIMEOUT", message="slow")
+        return state["dialog"] if "static text" in script else ""
+
+    with pytest.raises(AppError, match="could not be saved") as exc:
+        save_set(osascript, sleep=lambda _s: None)
+    assert exc.value.details["saved"] is False
+
+
+@_posix_tmp_path
+def test_save_set_as_inside_a_live_project_ignores_a_nested_project(tmp_path: Path) -> None:
+    (tmp_path / "Ableton Project Info").mkdir()
+    folder = tmp_path / "Drafts"
+    (folder / "Idea Project").mkdir(parents=True)
+    (folder / "Idea Project" / "Idea.als").write_bytes(b"x")
+    live = _FakeLive()
+    live.on_menu["Save Live Set As..."] = lambda: live.windows.add("Save")
+    live.on_save = lambda saved, name: setattr(live, "doc", f"file://{saved}/{name}\n")
+    target = str(folder.resolve() / "Idea.als")
+    assert save_set_as(target, osascript=live, sleep=lambda _s: None)["path"] == target

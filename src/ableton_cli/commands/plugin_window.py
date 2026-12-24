@@ -4,7 +4,8 @@ from typing import Annotated
 
 import typer
 
-from ..plugin_window import DEFAULT_APP, open_plugin_window, toggle_plugin_window
+from ..live_restart import DEFAULT_APP
+from ..plugin_window import open_plugin_window, toggle_plugin_window
 from ..runtime import execute_command, get_client, get_runtime
 from ._validation import invalid_argument, require_device_index, require_track_index
 

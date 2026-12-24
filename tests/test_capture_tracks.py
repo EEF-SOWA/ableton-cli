@@ -297,3 +297,36 @@ def test_session_capture_mix_is_blocked_in_read_only_mode(runner, cli_app) -> No
 
     assert result.exit_code == 20, result.stdout
     assert '"code": "READ_ONLY_VIOLATION"' in result.stdout
+
+
+def test_capture_mix_restores_every_device_and_reports_the_ones_that_fail(monkeypatch) -> None:  # noqa: ANN001
+    from ableton_cli.capture import _main_devices_bypassed
+
+    class _Client:
+        def __init__(self) -> None:
+            self.turned_on: list[int] = []
+
+        def master_devices_list(self):  # noqa: ANN202
+            return {"devices": [{"index": 0}, {"index": 1}, {"index": 2}]}
+
+        def device_active_get(self, _track, _device):  # noqa: ANN001, ANN202
+            return {"active": True}
+
+        def device_active_set(self, _track, device, value):  # noqa: ANN001, ANN202
+            if value and device["index"] != 2:
+                raise AppError(error_code="TIMEOUT", message="busy")
+            if value:
+                self.turned_on.append(device["index"])
+
+    client = _Client()
+    with pytest.raises(AppError) as excinfo:
+        with _main_devices_bypassed(client, enabled=True):
+            pass
+    assert client.turned_on == [2]
+    failures = excinfo.value.details["restore_failures"]
+    assert [f["device_index"] for f in failures] == [0, 1]
+
+    with pytest.raises(AppError, match="capture failed") as excinfo:
+        with _main_devices_bypassed(client, enabled=True):
+            raise AppError(error_code="TIMEOUT", message="capture failed")
+    assert len(excinfo.value.details["restore_failures"]) == 2

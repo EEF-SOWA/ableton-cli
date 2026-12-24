@@ -15,9 +15,10 @@ from collections.abc import Callable
 from typing import Any
 
 from .errors import AppError, ErrorCode, ExitCode
+from .live_dialog import PROCESS_NAME, require_frontmost
+from .live_restart import DEFAULT_APP
 from .screenshot import WindowInfo, list_onscreen_windows
 
-DEFAULT_APP = "Ableton Live 12 Suite"
 _KEY_P = 35  # kVK_ANSI_P
 _COMMAND_OPTION = (1 << 20) | (1 << 19)
 _POLL_SECONDS = 0.25
@@ -37,6 +38,7 @@ def _activate(app: str) -> None:
 
 
 def _post_command_option_p() -> None:
+    require_frontmost()
     cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
     cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
     cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
@@ -53,7 +55,10 @@ def _post_command_option_p() -> None:
 
 def _is_open(windows: list[WindowInfo], device: str) -> bool:
     needle = device.casefold()
-    return any(needle in window.title.casefold() for window in windows)
+    # Only Live's own windows: a browser tab can carry the same name.
+    return any(
+        window.owner == PROCESS_NAME and needle in window.title.casefold() for window in windows
+    )
 
 
 def _wait_open(
@@ -77,6 +82,13 @@ def toggle_plugin_window(
     platform: str = sys.platform,
 ) -> dict[str, Any]:
     """Toggle the selected device's plug-in window; the device must be selected in Live."""
+    if not device.strip():
+        raise AppError(
+            error_code=ErrorCode.INVALID_ARGUMENT,
+            message="device must not be empty",
+            hint="Pass the device name shown in the plug-in window title to --device.",
+            exit_code=ExitCode.INVALID_ARGUMENT,
+        )
     if platform != "darwin":
         raise AppError(
             error_code=ErrorCode.UNSUPPORTED_OS,

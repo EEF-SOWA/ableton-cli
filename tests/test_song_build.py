@@ -469,3 +469,49 @@ def test_compile_song_build_plan_defaults_mute_on_spec_notes() -> None:
     plan = _compile(spec)
     (step,) = [s for s in plan["steps"] if s["name"] == "replace_clip_notes"]
     assert step["args"]["notes"][0]["mute"] is False
+
+
+_NOTE = {"pitch": 60, "start_time": 0.0, "duration": 1.0}
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"tempo": "fast"},
+        {"tempo": float("nan")},
+        {"tempo": 0},
+        {"tracks": 5},
+        {"tracks": ["Bass"]},
+        {"scenes": "Intro"},
+        {"clips": {"Bass/Intro": 5}},
+        {"clips": {"Bass/Intro": {"length": "x"}}},
+        {"clips": {"Bass/Intro": {"length": float("inf")}}},
+        {"clips": {"Bass/Intro": {"length": 0}}},
+        {"clips": {"Bass/Intro": {"notes": 5}}},
+        {"clips": {"Bass/Intro": {"notes": [5]}}},
+        {"clips": {"Bass/Intro": {"notes": [{**_NOTE, "start_time": None}]}}},
+        {"clips": {"Bass/Intro": {"notes": [{"start_time": 0.0}]}}},
+        {"clips": {"Bass/Intro": {"notes": [{**_NOTE, "duration": float("nan")}]}}},
+        {"clips": {"Bass/Intro": {"pattern": "c4", "velocity": []}}},
+        {"clips": {"Bass/Intro": {"progression": "i", "key": "C minor", "bars_per_chord": "x"}}},
+        {"clips": {"Bass/Intro": {"progression": "i", "key": "C minor", "rhythm": 5}}},
+    ],
+)
+def test_bad_spec_values_are_song_build_errors(spec: dict) -> None:
+    base = {"tracks": [{"name": "Bass"}], "scenes": ["Intro"]}
+    with pytest.raises(SongBuildError):
+        compile_song_build_plan(
+            {**base, **spec},
+            song_info={"tempo": 120.0},
+            tracks_payload={"tracks": []},
+            scenes_payload={"scenes": []},
+        )
+
+
+def test_a_song_spec_that_is_not_utf8_is_a_song_build_error(tmp_path: Path) -> None:
+    from ableton_cli.song_build import load_song_spec
+
+    path = tmp_path / "song.json"
+    path.write_bytes('{"name": "é"}'.encode("latin-1"))
+    with pytest.raises(SongBuildError, match="could not be read"):
+        load_song_spec(path)

@@ -208,6 +208,13 @@ def capture_screenshot(
             hint="Retry the capture, or close the screen-sharing session that may block it.",
             exit_code=ExitCode.TIMEOUT,
         ) from exc
+    except FileNotFoundError as exc:
+        raise AppError(
+            error_code=ErrorCode.CONFIG_INVALID,
+            message="screencapture was not found",
+            hint="Verify that /usr/sbin/screencapture exists and is on PATH.",
+            exit_code=ExitCode.CONFIG_INVALID,
+        ) from exc
     except OSError as exc:
         raise AppError(
             error_code=ErrorCode.INTERNAL_ERROR,

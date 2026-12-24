@@ -9,6 +9,7 @@ pattern into a clip.
 
 from __future__ import annotations
 
+import math
 import random
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,13 @@ def _validated_bars(bars: int) -> int:
 def _section_bars(manifest: dict[str, Any], section: str) -> int:
     for entry in manifest.get("sections", []):
         if entry.get("name") == section:
-            return int(entry["end_bar"]) - int(entry["start_bar"]) + 1
+            try:
+                return int(entry["end_bar"]) - int(entry["start_bar"]) + 1
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise remix_error(
+                    message=f"section {section!r} has no valid start_bar and end_bar",
+                    hint="Import it again with 'ableton-cli audio sections import'.",
+                ) from exc
     known = sorted(str(entry.get("name")) for entry in manifest.get("sections", []))
     raise remix_error(
         message=f"unknown section: {section!r}",
@@ -258,9 +265,9 @@ def generate_chords(
     manifest_path = resolve_manifest_path(project)
     manifest = load_manifest(manifest_path)
     resolved_key = resolve_key(manifest, key)
-    if bars_per_chord <= 0:
+    if not math.isfinite(bars_per_chord) or bars_per_chord <= 0:
         raise remix_error(
-            message=f"bars_per_chord must be > 0, got {bars_per_chord}",
+            message=f"bars_per_chord must be a finite number > 0, got {bars_per_chord}",
             hint="Use --bars-per-chord > 0.",
         )
     chords = _parsed_progression(progression, resolved_key)
