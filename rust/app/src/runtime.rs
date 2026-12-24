@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::cli_surface;
 use crate::client::AbletonClient;
-use crate::command_registry;
+use crate::command_registry::{self, SideEffectKind};
 use crate::commands::{self, Executed};
 use crate::compact::{self, LARGE_ARRAY_THRESHOLD};
 use crate::completion;
@@ -392,6 +392,22 @@ fn build_command_plan(
     })))
 }
 
+fn enforce_read_only(runtime: &Runtime, command: &str, args: &Value) -> Result<(), Stop> {
+    if !runtime.read_only
+        || args.get("dry_run") == Some(&Value::Bool(true))
+        || args.get("plan") == Some(&Value::Bool(true))
+        // The client checks each batch step, so batches of reads still run.
+        || matches!(command, "batch run" | "batch stream")
+    {
+        return Ok(());
+    }
+    let spec = command_registry::descriptor_for(command).ok_or(Stop::Fallback)?;
+    if spec.side_effect.kind == SideEffectKind::Read {
+        return Ok(());
+    }
+    Err(AppError::read_only_violation(spec.remote_command.unwrap_or(command)).into())
+}
+
 fn enforce_destructive_confirmation(
     runtime: &Runtime,
     command: &str,
@@ -477,7 +493,9 @@ pub fn execute_command_resolved(
         return Some(ExitCode::SUCCESS);
     }
 
-    if let Err(stop) = enforce_destructive_confirmation(runtime, command, &payload_args) {
+    if let Err(stop) = enforce_read_only(runtime, command, &payload_args)
+        .and_then(|()| enforce_destructive_confirmation(runtime, command, &payload_args))
+    {
         return match stop {
             Stop::Error(error) => Some(report_error(command, raw_args, &error, runtime.output)),
             Stop::Fallback => Some(report_error(
@@ -687,5 +705,69 @@ mod tests {
         assert!(parse_headless_env_value(Some("TRUE")).ok().unwrap());
         assert!(parse_headless_env_value(Some("yes")).ok().unwrap());
         assert!(parse_headless_env_value(Some("maybe")).is_err());
+    }
+
+    fn runtime(line: &str) -> Runtime {
+        let args = words(&format!("--config missing/config.toml --quiet {line} ping"));
+        let (root, _) = parse_root(&args).unwrap();
+        bootstrap(root).ok().unwrap()
+    }
+
+    /// Whether `execute_command` ran the action, and the exit code it returned.
+    fn dispatch(runtime: &Runtime, command: &str, args: Value) -> (bool, ExitCode) {
+        let mut ran = false;
+        let code = execute_command(runtime, command, args, || {
+            ran = true;
+            Ok(Executed {
+                result: Default::default(),
+                human: None,
+            })
+        });
+        (ran, code.unwrap())
+    }
+
+    #[test]
+    fn read_only_blocks_write_commands_before_their_action() {
+        let runtime = runtime("--read-only");
+        for command in [
+            "live-dialog recover",
+            "live-set open",
+            "screenshot",
+            "plugin-window toggle",
+            "remix init",
+            "audio render",
+        ] {
+            let Err(Stop::Error(error)) = enforce_read_only(&runtime, command, &json!({})) else {
+                panic!("{command} is not blocked");
+            };
+            assert_eq!(error.code, "READ_ONLY_VIOLATION", "{command}");
+            let (ran, code) = dispatch(&runtime, command, json!({ "dry_run": false }));
+            assert!(!ran, "{command}");
+            assert_eq!(code, ExitCode::from(20), "{command}");
+        }
+    }
+
+    #[test]
+    fn read_only_allows_reads_previews_and_batches() {
+        let read_only = runtime("--read-only");
+        for (command, args) in [
+            ("remix qa", json!({})),
+            ("remix inspect", json!({})),
+            ("live-dialog status", json!({})),
+            ("tracks list", json!({})),
+            ("remix apply", json!({ "dry_run": true })),
+            ("song build", json!({ "plan": true })),
+            ("batch run", json!({})),
+        ] {
+            let (ran, code) = dispatch(&read_only, command, args);
+            assert!(ran, "{command}");
+            assert_eq!(code, ExitCode::SUCCESS, "{command}");
+        }
+        for flag in ["--dry-run", "--plan"] {
+            let preview = runtime(&format!("--read-only {flag}"));
+            let (ran, code) = dispatch(&preview, "live-dialog recover", json!({}));
+            assert!(!ran, "{flag}");
+            assert_eq!(code, ExitCode::SUCCESS, "{flag}");
+        }
     }
 }

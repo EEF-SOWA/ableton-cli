@@ -12,6 +12,11 @@ timeout_ms = 150
 log_level = "INFO"
 protocol_version = 3
 EOF
+# `example-107`/`example-108` were recorded updating an installed skill.
+for agent in .claude .cursor; do
+  mkdir -p "$ISO_HOME/$agent/skills/ableton-cli"
+  echo placeholder > "$ISO_HOME/$agent/skills/ableton-cli/SKILL.md"
+done
 if [ "$(uname)" != Darwin ]; then
   mkdir -p "$ISO_HOME/.config/ableton-cli"
   cp "$CFG_DIR/config.toml" "$ISO_HOME/.config/ableton-cli/config.toml"

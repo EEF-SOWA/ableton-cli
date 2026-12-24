@@ -30,6 +30,12 @@ fn ensure_isolated_home() {
         "host = \"127.0.0.1\"\nport = 19999\ntimeout_ms = 150\nlog_level = \"INFO\"\nprotocol_version = 3\n",
     )
     .expect("write isolated config.toml");
+    // `example-107`/`example-108` were recorded updating an installed skill.
+    for agent in [".claude", ".cursor"] {
+        let skill_dir = Path::new(ISO_HOME).join(agent).join("skills/ableton-cli");
+        fs::create_dir_all(&skill_dir).expect("create isolated skill dir");
+        fs::write(skill_dir.join("SKILL.md"), "placeholder\n").expect("write placeholder skill");
+    }
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) {
