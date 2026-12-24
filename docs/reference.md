@@ -65,7 +65,7 @@ ableton-cli arrangement clip delete 0 --start 0 --end 16
 ableton-cli arrangement from-session --scenes "0:24,1:48"
 ableton-cli arrangement locator list
 ableton-cli arrangement locator add 32 Chorus   # renames an existing locator at that beat
-ableton-cli arrangement locator delete 0
+ableton-cli arrangement locator delete 0         # stop playback before adding or deleting
 ableton-cli clip fire 0 0
 ableton-cli scenes list
 ableton-cli browser search drift --item-type loadable
@@ -352,6 +352,7 @@ ableton-cli install-remote-script --yes
   `ABLETON_CLI_REMOTE_HOST`, `ABLETON_CLI_REMOTE_PORT`, `ABLETON_CLI_REMOTE_AUTH_TOKEN`.
   Invalid values (empty host, out-of-range port, non-string token) fail explicitly instead of
   falling back to defaults.
+  A host other than `127.0.0.1` or `localhost` is refused unless `auth_token` is set.
 
   ```json
   {
@@ -429,6 +430,11 @@ A step that fails with `TIMEOUT` and is not retried reports
 - `null` — no structured answer reached the CLI; assume it may have been applied
 
 ### Batch step failures
+
+The remote `execute_batch` command (used by `song build` and `remix`) checks every step name
+before the first step runs, and groups the batch into one undo step in Live unless it contains
+`song_undo`, `song_redo` or `song_undo_step`. `batch run` and `batch stream` send each step as
+its own command, so neither applies to them.
 
 By default a batch stops at the first failing step and keeps that step's error
 code (and therefore its exit code). `error.details` always locates the failure:

@@ -18,6 +18,7 @@ of silently shadowing a command.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 from .command_backend_contract import CommandBackend
@@ -60,6 +61,10 @@ class LiveBackend:
         self.context = LiveBackendContext(control_surface)
         self.services: BackendServices = build_services(self.context)
         self._bind_command_surface()
+
+    def undo_step(self) -> AbstractContextManager[None]:
+        """One undo step around several commands; used by ``execute_batch``."""
+        return self.context._undo_step()
 
     def _bind_command_surface(self) -> None:
         provided: dict[str, Callable[..., Any]] = {

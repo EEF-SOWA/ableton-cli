@@ -51,6 +51,31 @@ def _make_surface(
     return control_surface_module.AbletonCliRemoteSurface(object())
 
 
+def _execute(
+    surface: control_surface_module.AbletonCliRemoteSurface,
+    name: str,
+    args: dict[str, Any],
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Run one request on a socket-like thread while this thread plays Live's display ticks."""
+    outcome: dict[str, Any] = {}
+
+    def _worker() -> None:
+        try:
+            outcome["result"] = surface._execute_command_from_server_thread(name, args, meta)
+        except Exception as exc:  # noqa: BLE001
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_worker)
+    worker.start()
+    while worker.is_alive():
+        surface.update_display()
+        worker.join(timeout=0.001)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
+
+
 def test_timed_out_request_not_executed_by_later_drain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -61,9 +86,6 @@ def test_timed_out_request_not_executed_by_later_drain(
         lambda _backend, name, args: calls.append(name) or {"ok": True},
     )
     surface = _make_surface(monkeypatch)
-    # Prevent the (synchronous, in tests) drain from running before the wait
-    # below actually times out.
-    monkeypatch.setattr(surface, "_schedule_drain", lambda: None)
 
     try:
         with pytest.raises(CommandExecutionError) as excinfo:
@@ -86,7 +108,6 @@ def test_timeout_error_details_include_may_have_executed_bool(
         lambda _backend, name, args: {"ok": True},
     )
     surface = _make_surface(monkeypatch)
-    monkeypatch.setattr(surface, "_schedule_drain", lambda: None)
 
     try:
         with pytest.raises(CommandExecutionError) as excinfo:
@@ -186,7 +207,8 @@ def test_retry_after_timeout_with_the_same_key_does_not_apply_twice(
         surface._drain_requests()
         assert calls == ["add_notes_to_clip"]
 
-        result = surface._execute_command_from_server_thread(
+        result = _execute(
+            surface,
             "add_notes_to_clip",
             {"notes": []},
             {"request_timeout_ms": 1000, "idempotency_key": "step-key"},
@@ -209,7 +231,8 @@ def test_retry_after_timeout_without_a_key_still_applies_twice(
     try:
         surface._drain_requests()
 
-        surface._execute_command_from_server_thread(
+        _execute(
+            surface,
             "add_notes_to_clip",
             {"notes": []},
             {"request_timeout_ms": 1000},

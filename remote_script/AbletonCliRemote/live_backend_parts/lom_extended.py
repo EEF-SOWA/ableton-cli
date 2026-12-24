@@ -609,6 +609,17 @@ class LiveBackendLomExtendedMixin:
     ) -> dict[str, Any]:
         rack = self._ctx._device_at(track, device)
         self._ctx.services.device_racks._require_rack_device(rack)
+        methods = {
+            "store": "store_variation",
+            "recall": "recall_selected_variation",
+            "delete": "delete_selected_variation",
+        }
+        if action not in methods:
+            raise _invalid_argument(
+                message="action must be store, recall or delete", hint="Pass one of those actions."
+            )
+        if action != "store" and index is None:
+            raise _invalid_argument(message=f"{action} needs an index", hint="Pass index.")
         if index is not None:
             count = int(getattr(rack, "variation_count", 0))
             if not 0 <= index < count:
@@ -617,15 +628,6 @@ class LiveBackendLomExtendedMixin:
                     hint="Store a variation first.",
                 )
             rack.selected_variation_index = index
-        methods = {
-            "store": "store_variation",
-            "recall": "recall_selected_variation",
-            "delete": "delete_selected_variation",
-        }
-        if action not in methods:
-            raise _invalid_argument(message="action must be store, recall or delete", hint="")
-        if action != "store" and index is None:
-            raise _invalid_argument(message=f"{action} needs an index", hint="Pass index.")
         getattr(rack, methods[action])()
         return {
             "device": device,
@@ -658,26 +660,32 @@ class LiveBackendLomExtendedMixin:
         clip: int | None,
         device: Any | None,
     ) -> dict[str, Any]:
+        if track is None and scene is None:
+            raise _invalid_argument(message="Nothing to select", hint="Pass track and/or scene.")
+        # Every target is resolved before the first one is selected.
+        scene_obj = self._ctx._scene_at(scene) if scene is not None else None
+        track_obj = slot = device_obj = None
+        if track is not None:
+            track_obj = self._ctx._track_at(track)
+            slot = self._ctx._clip_slot_at(track, clip) if clip is not None else None
+            device_obj = self._ctx._device_at(track, device) if device is not None else None
+
         view = self._ctx._song().view
         selected: dict[str, Any] = {}
-        if scene is not None:
-            view.selected_scene = self._ctx._scene_at(scene)
+        if scene_obj is not None:
+            view.selected_scene = scene_obj
             selected["scene"] = scene
-        if track is not None:
-            target = self._ctx._track_at(track)
-            view.selected_track = target
+        if track_obj is not None:
+            view.selected_track = track_obj
             selected["track"] = self._ctx._track_field(track)
-            if clip is not None:
-                slot = self._ctx._clip_slot_at(track, clip)
-                view.highlighted_clip_slot = slot
-                selected["clip"] = clip
-                if slot.has_clip and hasattr(view, "detail_clip"):
-                    view.detail_clip = slot.clip
-            if device is not None:
-                view.select_device(self._ctx._device_at(track, device))
-                selected["device"] = device
-        if not selected:
-            raise _invalid_argument(message="Nothing to select", hint="Pass track and/or scene.")
+        if slot is not None:
+            view.highlighted_clip_slot = slot
+            selected["clip"] = clip
+            if slot.has_clip and hasattr(view, "detail_clip"):
+                view.detail_clip = slot.clip
+        if device_obj is not None:
+            view.select_device(device_obj)
+            selected["device"] = device
         return {"selected": selected}
 
     def view_show(self, view_name: str) -> dict[str, Any]:

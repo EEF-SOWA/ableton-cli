@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
@@ -231,14 +232,9 @@ class LiveBackendDeviceSharedMixin:
                 message=f"Parameter bounds are unavailable at index {parameter}",
                 hint="Choose a parameter with numeric min/max bounds.",
             )
-        if value < minimum or value > maximum:
-            raise _invalid_argument(
-                message=f"value must be between {minimum} and {maximum}",
-                hint="Use a value within the reported parameter range.",
-            )
 
         before = float(getattr(target_parameter, "value", 0.0))
-        target_parameter.value = float(value)
+        self._set_parameter_in_range(target_parameter, value)
         after = float(getattr(target_parameter, "value", 0.0))
         return {
             "track": track,
@@ -267,6 +263,22 @@ class LiveBackendDeviceSharedMixin:
             "is_quantized": serialized_parameter["is_quantized"],
         }
 
+    def _set_parameter_in_range(self, parameter: Any, value: float) -> None:
+        minimum = self._ctx._safe_float(getattr(parameter, "min", None))
+        maximum = self._ctx._safe_float(getattr(parameter, "max", None))
+        clamped = float(value)
+        if minimum is not None:
+            clamped = max(clamped, minimum)
+        if maximum is not None:
+            clamped = min(clamped, maximum)
+        # Live's bounds are float32: a maximum shown as 0.95 is really 0.949999988.
+        if not math.isclose(value, clamped, rel_tol=1e-6, abs_tol=1e-6):
+            raise _invalid_argument(
+                message=f"value must be between {minimum} and {maximum}",
+                hint="Use a value within the reported parameter range.",
+            )
+        parameter.value = clamped
+
     def set_device_parameter(
         self,
         track: int,
@@ -275,7 +287,7 @@ class LiveBackendDeviceSharedMixin:
         value: float,
     ) -> dict[str, Any]:
         target_param = self._ctx._parameter_at(track, device, parameter)
-        target_param.value = float(value)
+        self._set_parameter_in_range(target_param, value)
         parameter_stable_ref = self._ctx._parameter_stable_ref_for(
             target_param, track, device, parameter
         )
@@ -294,7 +306,7 @@ class LiveBackendDeviceSharedMixin:
 
     def _set_master_parameter(self, device: int, parameter: int, value: float) -> dict[str, Any]:
         target_parameter = self._master_parameter_at(device, parameter)
-        target_parameter.value = float(value)
+        self._set_parameter_in_range(target_parameter, value)
         return {
             "device": device,
             "parameter": parameter,

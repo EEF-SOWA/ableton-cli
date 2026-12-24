@@ -21,7 +21,17 @@ class LiveBackendBrowserLoadMixin:
     track), and note/length/groove import into the destination clip.
     """
 
-    def _resolve_load_target_track(self, *, track: int, target_track_mode: str) -> tuple[Any, int]:
+    @staticmethod
+    def _require_clip_slot_in_range(clip_slot: int, slot_count: int) -> None:
+        if clip_slot < 0 or clip_slot >= slot_count:
+            raise _invalid_argument(
+                message=f"clip_slot out of range: {clip_slot}",
+                hint="Use a valid clip slot index for the target track.",
+            )
+
+    def _resolve_load_target_track(
+        self, *, track: int, target_track_mode: str, clip_slot: int | None
+    ) -> tuple[Any, int]:
         if target_track_mode not in _ALLOWED_TARGET_TRACK_MODES:
             raise _invalid_argument(
                 message=(
@@ -33,9 +43,14 @@ class LiveBackendBrowserLoadMixin:
         if target_track_mode != "new":
             return self._ctx._track_at(track), track
 
+        if not isinstance(track, int):
+            raise _invalid_argument(
+                message="target_track_mode=new cannot target a return track",
+                hint="Use target_track_mode auto or existing for return tracks.",
+            )
         song = self._ctx._song()
         tracks = list(getattr(song, "tracks", []))
-        if track > len(tracks):
+        if track < 0 or track > len(tracks):
             raise _invalid_argument(
                 message=f"track out of range: {track}",
                 hint="Use a non-negative insertion index up to the current track count.",
@@ -46,6 +61,9 @@ class LiveBackendBrowserLoadMixin:
                 message="Track creation API is not available in Live API",
                 hint="Use target_track_mode auto or existing instead.",
             )
+        if clip_slot is not None:
+            # A new track gets one clip slot per scene.
+            self._require_clip_slot_in_range(clip_slot, len(list(getattr(song, "scenes", []))))
         create_midi_track(track)
         return self._ctx._track_at(track), track
 
@@ -76,16 +94,11 @@ class LiveBackendBrowserLoadMixin:
     ) -> int | None:
         if clip_slot is None:
             return None
+        slots = list(getattr(target_track, "clip_slots", []))
+        self._require_clip_slot_in_range(clip_slot, len(slots))
         # Browser loads only land in the highlighted clip slot while Session view is shown;
         # in Arrangement view they silently go nowhere.
         self._focus_session_view_for_load()
-
-        slots = list(getattr(target_track, "clip_slots", []))
-        if clip_slot < 0 or clip_slot >= len(slots):
-            raise _invalid_argument(
-                message=f"clip_slot out of range: {clip_slot}",
-                hint="Use a valid clip slot index for the target track.",
-            )
 
         view = getattr(song, "view", None)
         if view is None:
@@ -310,29 +323,31 @@ class LiveBackendBrowserLoadMixin:
         target_clip: Any,
         notes_mode: str,
     ) -> int:
-        source_notes = list(self._ctx.services.clip_notes._clip_notes_extended(source_clip))
-        if notes_mode == "replace":
-            existing_notes = list(self._ctx.services.clip_notes._clip_notes_extended(target_clip))
-            note_ids_to_remove = [int(note["note_id"]) for note in existing_notes]
-            remove_notes_by_id = getattr(target_clip, "remove_notes_by_id", None)
-            if note_ids_to_remove and callable(remove_notes_by_id):
-                remove_notes_by_id(note_ids_to_remove)
-        elif notes_mode != "append":
+        if notes_mode not in {"replace", "append"}:
             raise _invalid_argument(
                 message=f"notes_mode must be one of replace/append, got {notes_mode}",
                 hint="Use notes_mode replace or append.",
             )
-
-        set_notes = getattr(target_clip, "set_notes", None)
-        if not callable(set_notes):
+        clip_notes = self._ctx.services.clip_notes
+        source_notes = clip_notes._clip_notes_extended(source_clip)
+        add_new_notes, specs = clip_notes._prepare_note_write(target_clip, source_notes)
+        note_ids_to_remove = (
+            [int(note["note_id"]) for note in clip_notes._clip_notes_extended(target_clip)]
+            if notes_mode == "replace"
+            else []
+        )
+        remove_notes_by_id = getattr(target_clip, "remove_notes_by_id", None)
+        if note_ids_to_remove and not callable(remove_notes_by_id):
             raise _not_supported_by_live_api(
-                message="Clip note write API is not available in Live API",
-                hint="Use a Live version exposing clip.set_notes for MIDI clips.",
+                message="Clip note remove API is not available in Live API",
+                hint="Use a Live version exposing clip.remove_notes_by_id, or notes_mode append.",
             )
-        note_payload = self._clip_note_tuples(source_notes)
-        if note_payload:
-            set_notes(note_payload)
-        return len(note_payload)
+        with self._ctx._undo_step():
+            if note_ids_to_remove:
+                remove_notes_by_id(note_ids_to_remove)
+            if specs:
+                add_new_notes(specs)
+        return len(specs)
 
     @staticmethod
     def _import_clip_length(*, source_clip: Any, target_clip: Any) -> bool:
@@ -878,6 +893,12 @@ class LiveBackendBrowserLoadMixin:
             target, resolved_track = self._resolve_load_target_track(
                 track=track,
                 target_track_mode=target_track_mode,
+                clip_slot=clip_slot,
+            )
+        if clip_slot is not None:
+            # Checked before the track selection moves.
+            self._require_clip_slot_in_range(
+                clip_slot, len(list(getattr(target, "clip_slots", [])))
             )
         track_name_before = str(getattr(target, "name", "")) if preserve_track_name else None
         self._select_track_for_load(song=song, target_track=target)

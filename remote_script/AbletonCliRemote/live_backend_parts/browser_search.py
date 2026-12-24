@@ -168,11 +168,7 @@ class LiveBackendBrowserSearchMixin:
                 hint="Provide only one kit selector.",
             )
 
-        self.load_instrument_or_effect(track, uri=rack_uri, path=None)
-
-        selected_item: dict[str, Any]
-        resolved_kit_uri: str
-        resolved_kit_path: str | None
+        # Resolve the kit first: a bad selector must not leave an empty rack on the track.
         if kit_uri is not None:
             item = self._find_browser_item_by_uri(kit_uri)
             if item is None:
@@ -180,16 +176,13 @@ class LiveBackendBrowserSearchMixin:
                     message=f"Browser item with URI '{kit_uri}' not found",
                     hint="Inspect browser tree/items and choose a valid kit URI.",
                 )
-            resolved_path = self._item_path_by_uri(kit_uri)
-            selected_item = self._serialize_browser_item(item, path=resolved_path)
+            selected_item = self._serialize_browser_item(item, path=self._item_path_by_uri(kit_uri))
             if not selected_item["is_loadable"]:
                 raise _invalid_argument(
                     message=f"Browser item with URI '{kit_uri}' is not loadable",
                     hint="Select a loadable drum kit URI.",
                 )
-            self.load_instrument_or_effect(track, uri=kit_uri, path=None)
             resolved_kit_uri = kit_uri
-            resolved_kit_path = selected_item["path"]
         else:
             assert kit_path is not None
             item = self._resolve_browser_path(kit_path)
@@ -200,14 +193,15 @@ class LiveBackendBrowserSearchMixin:
                     hint="Select a loadable drum kit path.",
                 )
             resolved_kit_uri = str(selected_item["uri"])
-            resolved_kit_path = kit_path
-            self.load_instrument_or_effect(track, uri=resolved_kit_uri, path=None)
+
+        self.load_instrument_or_effect(track, uri=rack_uri, path=None)
+        self.load_instrument_or_effect(track, uri=resolved_kit_uri, path=None)
 
         return {
             "track": track,
             "loaded": True,
             "rack_uri": rack_uri,
-            "kit_uri": str(resolved_kit_uri),
-            "kit_path": resolved_kit_path,
+            "kit_uri": resolved_kit_uri,
+            "kit_path": selected_item["path"],
             "kit_name": str(selected_item["name"]),
         }

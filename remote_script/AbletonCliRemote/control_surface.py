@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import inspect
+import json
 import queue
 import threading
 import time
@@ -37,13 +39,13 @@ except Exception:  # pragma: no cover - only used outside Ableton for local chec
 
 #: Time a single drain tick may spend on Live's main thread before yielding.
 #:
-#: ``_drain_requests`` runs from ``schedule_message`` on the same thread that
+#: ``_drain_requests`` runs from ``update_display`` on the same thread that
 #: renders Live's UI and services audio, and ``MAX_PENDING_COMMANDS`` lets 512
 #: requests queue up — an unbounded drain would run all 512 Live API operations
 #: inside one tick and freeze the UI or drop audio. 5 ms is about a third of a
 #: 60 Hz frame: long enough that an ordinary burst clears in one or two ticks,
 #: short enough to stay imperceptible. Requests past the budget are not
-#: dropped; the existing reschedule path picks them up on the next tick.
+#: dropped; the next ``update_display`` tick picks them up.
 DRAIN_BUDGET_S = 0.005
 
 
@@ -59,6 +61,11 @@ IDEMPOTENCY_CACHE_SIZE = 256
 IDEMPOTENT_REPLAY_FIELD = "idempotent_replay"
 
 
+#: Longest accepted request_timeout_ms (24 h). ``Event.wait`` raises
+#: OverflowError past a platform limit, about 49 days on Windows.
+MAX_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000
+
+
 @dataclass(slots=True)
 class _CommandRequest:
     name: str
@@ -71,14 +78,31 @@ class _CommandRequest:
     lock: threading.Lock = field(default_factory=threading.Lock)
     cancelled: bool = False
     executing: bool = False
+    fingerprint: str | None = None
+
+    def __post_init__(self) -> None:
+        # Hashed here, on the socket thread, so large args do not stall Live's main thread.
+        if self.idempotency_key is not None:
+            payload = json.dumps([self.name, self.args], sort_keys=True)
+            self.fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(slots=True)
 class _CachedResponse:
     """A completed dispatch, kept so a retry can replay it instead of rerunning."""
 
+    fingerprint: str | None = None
     result: dict[str, Any] | None = None
     error: CommandError | None = None
+
+
+def _shutting_down_error() -> CommandError:
+    # REMOTE_BUSY tells clients the command never ran, so a retry is safe.
+    return CommandError(
+        code=RemoteErrorCode.REMOTE_BUSY.value,
+        message="Remote Script is shutting down",
+        hint="Retry once Ableton Live has reloaded the Remote Script.",
+    )
 
 
 def _as_command_error(error: Exception) -> CommandError:
@@ -119,9 +143,9 @@ class AbletonCliRemoteSurface(_ControlSurface):
         super().__init__(c_instance)
         self._backend = LiveBackend(self)
         self._queue: queue.Queue[_CommandRequest] = queue.Queue()
-        self._drain_lock = threading.Lock()
-        self._drain_scheduled = False
-        self._deferred_active = False
+        self._disconnected = False
+        # The multi-tick command in progress, if any; it holds the queue until it ends.
+        self._deferred: tuple[_CommandRequest, Generator[None, None, dict[str, Any]]] | None = None
         # Read and written only from `_drain_requests`, i.e. only on Live's
         # main thread, which serializes dispatch — so no lock is needed and no
         # request can observe another one mid-flight under the same key.
@@ -140,7 +164,12 @@ class AbletonCliRemoteSurface(_ControlSurface):
             event_subscriber=self._subscribe_from_server_thread,
             event_unsubscriber=self._event_broker.unsubscribe,
         )
-        self._command_server.start()
+        try:
+            self._command_server.start()
+        except Exception:
+            # Live drops this half-built surface, so nothing else would remove the listeners.
+            self._event_source.detach()
+            raise
 
     @property
     def available_events(self) -> tuple[str, ...]:
@@ -200,7 +229,7 @@ class AbletonCliRemoteSurface(_ControlSurface):
         raw_timeout = meta.get("request_timeout_ms", self.DEFAULT_COMMAND_WAIT_TIMEOUT_MS)
         try:
             timeout_ms = int(raw_timeout)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise CommandExecutionError(
                 code="INVALID_ARGUMENT",
                 message=f"request_timeout_ms must be an integer, got {raw_timeout!r}",
@@ -212,12 +241,21 @@ class AbletonCliRemoteSurface(_ControlSurface):
                 message=f"request_timeout_ms must be positive, got {timeout_ms}",
                 hint="Provide request_timeout_ms > 0 in request meta.",
             )
+        if timeout_ms > MAX_REQUEST_TIMEOUT_MS:
+            raise CommandExecutionError(
+                code="INVALID_ARGUMENT",
+                message=f"request_timeout_ms must be at most {MAX_REQUEST_TIMEOUT_MS}",
+                hint="Lower request_timeout_ms in request meta.",
+            )
         return timeout_ms
 
     def _execute_command_from_server_thread(
         self, name: str, args: dict[str, Any], meta: dict[str, Any]
     ) -> dict[str, Any]:
         self._require_auth(meta)
+        if self._disconnected:
+            error = _shutting_down_error()
+            raise CommandExecutionError(code=error.code, message=error.message, hint=error.hint)
         if self._queue.qsize() >= self.MAX_PENDING_COMMANDS:
             raise CommandExecutionError(
                 code="REMOTE_BUSY",
@@ -234,7 +272,9 @@ class AbletonCliRemoteSurface(_ControlSurface):
             idempotency_key=meta.get("idempotency_key"),
         )
         self._queue.put(request)
-        self._schedule_drain()
+        if self._disconnected:
+            # Checked after the put, so a request racing disconnect() is never left waiting.
+            self._fail_pending_requests()
         if not request.event.wait(timeout=timeout_ms / 1000):
             may_have_executed = _mark_request_timed_out(request)
             raise CommandExecutionError(
@@ -263,45 +303,38 @@ class AbletonCliRemoteSurface(_ControlSurface):
 
         return request.result or {}
 
-    def _schedule_drain(self) -> None:
-        with self._drain_lock:
-            if self._drain_scheduled:
-                return
-            self._drain_scheduled = True
-        self.schedule_message(0, self._scheduled_drain)
-
-    def _scheduled_drain(self) -> None:
-        try:
-            self._drain_requests(budget_s=DRAIN_BUDGET_S)
-        finally:
-            with self._drain_lock:
-                self._drain_scheduled = False
-                needs_reschedule = not self._queue.empty() and not self._deferred_active
-        if needs_reschedule:
-            self._schedule_drain()
-
     def _remember_response(self, request: _CommandRequest) -> None:
         key = request.idempotency_key
         if key is None:
             return
         if request.error is not None:
-            entry = _CachedResponse(error=_as_command_error(request.error))
+            entry = _CachedResponse(request.fingerprint, error=_as_command_error(request.error))
         else:
-            entry = _CachedResponse(result=request.result)
+            entry = _CachedResponse(request.fingerprint, result=request.result)
         self._response_cache.pop(key, None)
         self._response_cache[key] = entry
         while len(self._response_cache) > IDEMPOTENCY_CACHE_SIZE:
             self._response_cache.popitem(last=False)
 
     def _replay_cached_response(self, request: _CommandRequest) -> bool:
-        """Answer from the cache when this key already ran. Returns True on a hit."""
+        """Answer from the cache when this key already ran. Returns True on a hit.
+
+        A key reused for a different command is answered with an error, never
+        with the other command's response.
+        """
         key = request.idempotency_key
         if key is None:
             return False
         entry = self._response_cache.get(key)
         if entry is None:
             return False
-        if entry.error is not None:
+        if entry.fingerprint != request.fingerprint:
+            request.error = CommandError(
+                code=RemoteErrorCode.INVALID_ARGUMENT.value,
+                message="idempotency_key was already used for a different command or args",
+                hint="Use a new idempotency_key for each distinct command.",
+            )
+        elif entry.error is not None:
             request.error = CommandError(
                 code=entry.error.code,
                 message=entry.error.message,
@@ -320,7 +353,7 @@ class AbletonCliRemoteSurface(_ControlSurface):
         leave Live in a half-applied state — and at least one request is always
         processed, so an unusually small budget cannot starve the queue.
         """
-        if self._deferred_active:
+        if self._deferred is not None:
             return
         deadline = None if budget_s is None else time.monotonic() + budget_s
         dispatched = 0
@@ -354,7 +387,7 @@ class AbletonCliRemoteSurface(_ControlSurface):
             if inspect.isgenerator(result):
                 # A multi-tick command (e.g. locators): resume it on later ticks and hold
                 # the queue meanwhile so no other command runs between its steps.
-                self._deferred_active = True
+                self._deferred = (request, result)
                 self._advance_deferred(request, result)
                 return
             request.result = result
@@ -370,6 +403,8 @@ class AbletonCliRemoteSurface(_ControlSurface):
     def _advance_deferred(
         self, request: _CommandRequest, steps: Generator[None, None, dict[str, Any]]
     ) -> None:
+        if self._disconnected:
+            return
         try:
             next(steps)
         except StopIteration as stop:
@@ -379,19 +414,48 @@ class AbletonCliRemoteSurface(_ControlSurface):
         else:
             self.schedule_message(1, lambda: self._advance_deferred(request, steps))
             return
-        self._deferred_active = False
+        self._deferred = None
         self._finish_request(request)
-        self._schedule_drain()
+
+    def _fail_pending_requests(self) -> None:
+        while True:
+            try:
+                request = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            request.error = _shutting_down_error()
+            request.event.set()
+
+    def _abort_deferred(self) -> None:
+        if self._deferred is None:
+            return
+        request, steps = self._deferred
+        self._deferred = None
+        try:
+            # Runs the generator's cleanup, e.g. restoring the playhead.
+            steps.close()
+        except Exception:  # noqa: BLE001 - Live may already be tearing down
+            pass
+        request.error = CommandError(
+            code=RemoteErrorCode.INTERNAL_ERROR.value,
+            message=f"{request.name} was interrupted: Remote Script is shutting down",
+            hint="Check the set in Live before retrying; the command may be partly applied.",
+            details={"may_have_executed": True},
+        )
+        request.event.set()
 
     def update_display(self) -> None:
         super().update_display()
+        # The only place queued commands run: Live calls this on its main thread every tick.
+        self._drain_requests(budget_s=DRAIN_BUDGET_S)
 
     def disconnect(self) -> None:
+        self._disconnected = True
+        # Stopped first, so handlers close their connections once the errors below are sent.
         self._command_server.stop()
+        # Queued commands must not change the set while Live tears it down.
+        self._abort_deferred()
+        self._fail_pending_requests()
         self._event_source.detach()
         self._event_broker.close()
-        # Shutting down: no UI or audio left to protect, so drain everything.
-        self._drain_requests(budget_s=None)
-        with self._drain_lock:
-            self._drain_scheduled = False
         super().disconnect()

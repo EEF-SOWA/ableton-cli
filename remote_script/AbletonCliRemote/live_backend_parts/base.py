@@ -51,16 +51,6 @@ def _not_supported_by_live_api(message: str, hint: str) -> CommandError:
     )
 
 
-@contextmanager
-def _undo_step(song: Any) -> Iterator[None]:
-    # Multi-write emulations revert with a single Undo in Live.
-    song.begin_undo_step()
-    try:
-        yield
-    finally:
-        song.end_undo_step()
-
-
 class LiveBackendContext:
     """State and Live-API helpers shared by every backend service.
 
@@ -77,6 +67,7 @@ class LiveBackendContext:
     def __init__(self, control_surface: Any) -> None:
         self._control_surface = control_surface
         self._browser_search_index_cache: dict[str, list[dict[str, Any]]] = {}
+        self._undo_step_open = False
         self._stable_ref_counter = 0
         self._stable_ref_by_locator: dict[Any, str] = {}
         self._stable_ref_by_object: dict[Any, str] = {}
@@ -86,18 +77,6 @@ class LiveBackendContext:
 
     def bind_services(self, services: Any) -> None:
         self.services = services
-
-    def _ensure_stable_ref_state(self) -> None:
-        if not hasattr(self, "_stable_ref_counter"):
-            self._stable_ref_counter = 0
-        if not hasattr(self, "_stable_ref_by_locator"):
-            self._stable_ref_by_locator = {}
-        if not hasattr(self, "_stable_ref_by_object"):
-            self._stable_ref_by_object = {}
-        if not hasattr(self, "_stable_ref_by_live_ptr"):
-            self._stable_ref_by_live_ptr = {}
-        if not hasattr(self, "_stable_ref_entries"):
-            self._stable_ref_entries = {}
 
     @staticmethod
     def _unwrap_live_object(target: Any) -> Any:
@@ -153,6 +132,25 @@ class LiveBackendContext:
 
     def _song(self) -> Any:
         return self._control_surface.song()
+
+    @contextmanager
+    def _undo_step(self) -> Iterator[None]:
+        """Make every write inside revert with a single Undo in Live.
+
+        Live's undo steps do not nest: an inner end would close the outer step,
+        so only the outermost caller opens and closes one.
+        """
+        if self._undo_step_open:
+            yield
+            return
+        song = self._song()
+        song.begin_undo_step()
+        self._undo_step_open = True
+        try:
+            yield
+        finally:
+            self._undo_step_open = False
+            song.end_undo_step()
 
     def _application(self) -> Any:
         app = self._control_surface.application()
@@ -284,7 +282,6 @@ class LiveBackendContext:
         return parameters[parameter]
 
     def _next_stable_ref(self, kind: str) -> str:
-        self._ensure_stable_ref_state()
         self._stable_ref_counter += 1
         return f"{kind}:{self._stable_ref_counter}"
 
@@ -342,7 +339,6 @@ class LiveBackendContext:
         *,
         locator: tuple[Any, ...] | None = None,
     ) -> str:
-        self._ensure_stable_ref_state()
         canonical_target = self._unwrap_live_object(target)
         # A ref follows its Live object. Only an object without ``_live_ptr``
         # cannot be recognised again, and falls back to its position.
@@ -466,7 +462,6 @@ class LiveBackendContext:
         candidates: list[tuple[int, Any]],
         locator_matcher: Callable[[tuple[Any, ...]], DeviceLocator | None] | None = None,
     ) -> DeviceLocator:
-        self._ensure_stable_ref_state()
         entry = self._stable_ref_entries.get(stable_ref)
         if entry is None or entry["kind"] != kind:
             raise _invalid_argument(

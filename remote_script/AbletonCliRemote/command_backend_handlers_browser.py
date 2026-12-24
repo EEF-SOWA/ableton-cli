@@ -116,25 +116,14 @@ def _handle_get_browser_categories(backend: CommandBackend, args: dict[str, Any]
     return backend.get_browser_categories(category_type)
 
 
-def _validate_item_type(item_type: str) -> str:
-    if item_type not in _ALLOWED_ITEM_TYPES:
-        raise ValueError(item_type)
-    return item_type
-
-
 def _parse_item_type(args: dict[str, Any], *, default: str) -> str:
     parsed = _non_empty_string("item_type", args.get("item_type", default))
-    try:
-        return _validate_item_type(parsed)
-    except ValueError as exc:
-        raise _invalid_item_type(parsed) from exc
-
-
-def _invalid_item_type(item_type: str) -> Exception:
-    return _invalid_argument(
-        message=f"item_type must be one of all/folder/device/loadable, got {item_type}",
-        hint="Use a supported item type.",
-    )
+    if parsed not in _ALLOWED_ITEM_TYPES:
+        raise _invalid_argument(
+            message=f"item_type must be one of all/folder/device/loadable, got {parsed}",
+            hint="Use a supported item type.",
+        )
+    return parsed
 
 
 def _handle_get_browser_items(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:

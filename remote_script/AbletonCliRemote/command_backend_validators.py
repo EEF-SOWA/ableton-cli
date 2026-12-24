@@ -41,8 +41,10 @@ def _invalid_argument(message: str, hint: str) -> CommandError:
 
 def _as_int(name: str, value: Any) -> int:
     try:
+        if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+            raise ValueError(value)
         return int(value)
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError) as exc:
         raise _invalid_argument(
             message=f"{name} must be an integer",
             hint=f"Pass a valid integer for '{name}'.",
@@ -283,12 +285,7 @@ def _clip_quantize_grid(value: Any) -> float:
                 hint="Use a value like '1/16' or 0.25 beats.",
             )
         if "/" in raw:
-            numerator_raw, separator, denominator_raw = raw.partition("/")
-            if not separator:
-                raise _invalid_argument(
-                    message="grid must use a valid fraction format",
-                    hint="Use a value like '1/16'.",
-                )
+            numerator_raw, _, denominator_raw = raw.partition("/")
             try:
                 numerator = int(numerator_raw.strip())
                 denominator = int(denominator_raw.strip())
@@ -452,13 +449,6 @@ def _require_note_mapping(*, index: int, note: Any) -> dict[str, Any]:
 
 def _validate_note_keys(*, index: int, note: dict[str, Any]) -> None:
     keys = set(note.keys())
-    if not _NOTE_OPTIONAL_KEYS:
-        if keys != _NOTE_REQUIRED_KEYS:
-            raise _invalid_argument(
-                message=f"notes[{index}] must include exactly {sorted(_NOTE_REQUIRED_KEYS)}",
-                hint="Provide all required note fields and no extra keys.",
-            )
-        return
     missing = _NOTE_REQUIRED_KEYS - keys
     unknown = keys - _NOTE_ALL_KEYS
     if missing or unknown:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import selectors
 import socketserver
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +23,13 @@ IDEMPOTENCY_KEY_MAX_LENGTH = 128
 #: How long a streaming connection waits for the next event before checking
 #: whether the server is shutting down.
 _EVENT_POLL_INTERVAL_S = 0.25
+
+#: Longest accepted request line. The largest real payloads, batches and note
+#: lists with tens of thousands of notes, stay in the low megabytes.
+MAX_LINE_BYTES = 10 * 1024 * 1024
+
+#: How long an oversized request's remaining bytes are discarded for before closing.
+_DISCARD_TIMEOUT_S = 1.0
 
 EventSubscriber = Callable[[dict[str, Any], dict[str, Any]], Subscription]
 
@@ -180,7 +189,8 @@ def _validate_idempotency_key(meta: dict[str, Any]) -> None:
 
 
 class _CommandTCPServer(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second process bind a port that is already in use.
+    allow_reuse_address = sys.platform != "win32"
     # server_close() runs on Live's main thread at disconnect; joining handlers blocked in
     # readline() or waiting on that same thread would hang Live.
     daemon_threads = True
@@ -202,8 +212,11 @@ class _CommandTCPServer(socketserver.ThreadingTCPServer):
 class _Handler(socketserver.StreamRequestHandler):
     def handle(self) -> None:
         while True:
-            raw = self.rfile.readline()
+            raw = self.rfile.readline(MAX_LINE_BYTES + 1)
             if not raw:
+                return
+            if len(raw) > MAX_LINE_BYTES:
+                self._reject_oversized_line(raw)
                 return
 
             keep_open, response, subscription = self._handle_line(raw)
@@ -211,8 +224,40 @@ class _Handler(socketserver.StreamRequestHandler):
             if subscription is not None:
                 self._stream_events(subscription)
                 return
-            if not keep_open:
+            if not keep_open or self._stopping():
                 return
+
+    def _stopping(self) -> bool:
+        stopping = getattr(self.server, "stopping", None)
+        return stopping is not None and stopping.is_set()
+
+    def _reject_oversized_line(self, raw: bytes) -> None:
+        self._write_response(
+            _error(
+                request_id="unknown",
+                code=RemoteErrorCode.INVALID_ARGUMENT.value,
+                message=f"Request line exceeds {MAX_LINE_BYTES} bytes",
+                hint="Split the request into smaller commands or batches.",
+            )
+        )
+        # Closing with unread bytes resets the connection, which can drop the response above.
+        self.connection.settimeout(_DISCARD_TIMEOUT_S)
+        discarded = 0
+        try:
+            while raw and not raw.endswith(b"\n") and discarded < MAX_LINE_BYTES:
+                raw = self.rfile.readline(65536)
+                discarded += len(raw)
+        except OSError:
+            return
+
+    def _client_closed(self) -> bool:
+        # selectors, not select.select: the latter rejects descriptors >= 1024.
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.connection, selectors.EVENT_READ)
+            if not selector.select(timeout=0):
+                return False
+        # Consumed, not peeked: a stream reads no more requests, and unread bytes would hide EOF.
+        return not self.connection.recv(4096)
 
     def _stream_events(self, subscription: Subscription) -> None:
         """Serve events until the client goes away or the server stops.
@@ -222,11 +267,12 @@ class _Handler(socketserver.StreamRequestHandler):
         while the socket is busy pushing.
         """
         server = self.server
-        stopping = getattr(server, "stopping", None)
         try:
-            while stopping is None or not stopping.is_set():
+            while not self._stopping():
                 received = subscription.get(timeout=_EVENT_POLL_INTERVAL_S)
                 if received is None:
+                    if self._client_closed():
+                        return
                     continue
                 event, dropped = received
                 self._write_response(
@@ -313,7 +359,18 @@ class _Handler(socketserver.StreamRequestHandler):
         return True, response, subscription
 
     def _write_response(self, payload: dict[str, Any]) -> None:
-        self.wfile.write((json.dumps(payload) + "\n").encode("utf-8"))
+        try:
+            line = json.dumps(payload, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            line = json.dumps(
+                _error(
+                    request_id=str(payload.get("request_id", "unknown")),
+                    code=RemoteErrorCode.INTERNAL_ERROR.value,
+                    message=f"Remote response is not valid JSON: {exc}",
+                    hint="The command may have been applied; check Live before retrying.",
+                )
+            )
+        self.wfile.write((line + "\n").encode("utf-8"))
         self.wfile.flush()
 
 
