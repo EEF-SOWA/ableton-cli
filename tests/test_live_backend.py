@@ -11,14 +11,21 @@ from typing import Any
 import pytest
 
 from remote_script.AbletonCliRemote.command_backend import CommandError, RemoteErrorCode
-from remote_script.AbletonCliRemote.effect_specs import standard_parameter_alias_map
+from remote_script.AbletonCliRemote.effect_specs import (
+    detect_effect_type,
+    standard_parameter_alias_map,
+)
 from remote_script.AbletonCliRemote.live_backend import LiveBackend
+from remote_script.AbletonCliRemote.live_backend_parts import (
+    browser_search_index as browser_search_index_module,
+)
 from remote_script.AbletonCliRemote.live_backend_parts import (
     clip_notes as clip_notes_module,
 )
 from remote_script.AbletonCliRemote.live_backend_parts import (
     song_transport as song_transport_module,
 )
+from remote_script.AbletonCliRemote.synth_specs import detect_synth_type
 
 
 @dataclass(slots=True)
@@ -3190,6 +3197,12 @@ def _live_12_3_surface() -> _SurfaceStub:
     return surface
 
 
+def _sample_file(tmp_path: Path) -> str:
+    path = tmp_path / "source.wav"
+    path.touch()
+    return str(path)
+
+
 def _slice_layout(drum_rack: Any) -> list[tuple[int, str, int, int]]:
     layout = []
     for chain in drum_rack.chains:
@@ -3198,14 +3211,17 @@ def _slice_layout(drum_rack: Any) -> list[tuple[int, str, int, int]]:
     return layout
 
 
-def test_live_backend_clip_cut_to_drum_rack_creates_target_track_and_loads_slices() -> None:
+def test_live_backend_clip_cut_to_drum_rack_creates_target_track_and_loads_slices(
+    tmp_path: Path,
+) -> None:
+    source = _sample_file(tmp_path)
     surface = _live_12_3_surface()
     _set_audio_source_clip(
         surface.song(),
         track=1,
         clip=0,
         length=4.0,
-        file_path="/tmp/Bass Loop.wav",
+        file_path=source,
     )
     backend = LiveBackend(surface)
 
@@ -3231,10 +3247,10 @@ def test_live_backend_clip_cut_to_drum_rack_creates_target_track_and_loads_slice
     drum_rack = surface.song().tracks[result["target_track"]].devices[-1]
     assert isinstance(drum_rack, _DrumRack)
     assert _slice_layout(drum_rack) == [
-        (36, "/tmp/Bass Loop.wav", 0, 120_000),
-        (37, "/tmp/Bass Loop.wav", 120_000, 240_000),
-        (38, "/tmp/Bass Loop.wav", 240_000, 360_000),
-        (39, "/tmp/Bass Loop.wav", 360_000, 479_999),
+        (36, source, 0, 120_000),
+        (37, source, 120_000, 240_000),
+        (38, source, 240_000, 360_000),
+        (39, source, 360_000, 479_999),
     ]
     assert result["assignments"][1] == {
         "pad": 1,
@@ -3246,7 +3262,10 @@ def test_live_backend_clip_cut_to_drum_rack_creates_target_track_and_loads_slice
     }
 
 
-def test_live_backend_clip_cut_to_drum_rack_reuses_existing_drum_rack() -> None:
+def test_live_backend_clip_cut_to_drum_rack_reuses_existing_drum_rack(
+    tmp_path: Path,
+) -> None:
+    source = _sample_file(tmp_path)
     surface = _SurfaceStub()
     rack = _DrumRack()
     surface.song().tracks[0].devices.append(rack)  # type: ignore[arg-type]
@@ -3257,7 +3276,7 @@ def test_live_backend_clip_cut_to_drum_rack_reuses_existing_drum_rack() -> None:
         source_clip=None,
         source_uri=None,
         source_path=None,
-        source_file="/tmp/source.wav",
+        source_file=source,
         source_file_duration_beats=8.0,
         target_track=0,
         grid=4.0,
@@ -3297,7 +3316,10 @@ def test_live_backend_clip_cut_to_drum_rack_rejects_browser_source() -> None:
     assert exc_info.value.details == {"reason": "not_supported_by_live_api"}
 
 
-def test_live_backend_clip_cut_to_drum_rack_uses_file_slice_ranges_for_slices_and_trigger() -> None:
+def test_live_backend_clip_cut_to_drum_rack_uses_file_slice_ranges_for_slices_and_trigger(
+    tmp_path: Path,
+) -> None:
+    source = _sample_file(tmp_path)
     surface = _live_12_3_surface()
     backend = LiveBackend(surface)
 
@@ -3306,7 +3328,7 @@ def test_live_backend_clip_cut_to_drum_rack_uses_file_slice_ranges_for_slices_an
         source_clip=None,
         source_uri=None,
         source_path=None,
-        source_file="/tmp/source.wav",
+        source_file=source,
         source_file_duration_beats=8.0,
         target_track=0,
         grid=None,
@@ -3321,15 +3343,15 @@ def test_live_backend_clip_cut_to_drum_rack_uses_file_slice_ranges_for_slices_an
     )
 
     assert result["source_mode"] == "file"
-    assert result["source_file"] == "/tmp/source.wav"
+    assert result["source_file"] == source
     assert result["source_file_duration_beats"] == 8.0
     assert result["range_start"] == 1.0
     assert result["range_end"] == 5.0
     drum_rack = surface.song().tracks[0].devices[-1]
     # 480,000 frames over 8 beats -> 60,000 frames per beat.
     assert _slice_layout(drum_rack) == [
-        (38, "/tmp/source.wav", 60_000, 135_000),
-        (39, "/tmp/source.wav", 180_000, 300_000),
+        (38, source, 60_000, 135_000),
+        (39, source, 180_000, 300_000),
     ]
     trigger_notes = backend.get_clip_notes(
         track=0,
@@ -5207,3 +5229,381 @@ def test_live_backend_create_clip_rejects_an_audio_track() -> None:
 
     assert exc_info.value.code == "INVALID_ARGUMENT"
     assert not backend.context._clip_slot_at(1, 0).has_clip
+
+
+def _cut_file(backend: LiveBackend, source_file: str, **overrides: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "source_track": None,
+        "source_clip": None,
+        "source_uri": None,
+        "source_path": None,
+        "source_file": source_file,
+        "source_file_duration_beats": 8.0,
+        "target_track": None,
+        "grid": 4.0,
+        "slice_count": None,
+        "slice_ranges": None,
+        "start_pad": 0,
+        "create_trigger_clip": False,
+        "trigger_clip_slot": None,
+        **overrides,
+    }
+    return backend.clip_cut_to_drum_rack(**args)
+
+
+def test_clip_cut_to_drum_rack_rejects_a_missing_file_before_creating_a_track(
+    tmp_path: Path,
+) -> None:
+    surface = _live_12_3_surface()
+    song = surface.song()
+    track_count = len(song.tracks)
+
+    with pytest.raises(CommandError) as exc_info:
+        _cut_file(LiveBackend(surface), str(tmp_path / "gone.wav"))
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert len(song.tracks) == track_count
+    assert song.undo_steps_begun == 0
+
+
+def test_clip_cut_to_drum_rack_is_one_undo_step(tmp_path: Path) -> None:
+    surface = _live_12_3_surface()
+
+    _cut_file(LiveBackend(surface), _sample_file(tmp_path))
+
+    song = surface.song()
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_clip_duplicate_checks_every_destination_before_copying() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    slots = song.tracks[0].clip_slots
+    slots.append(_ClipSlot())
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+    backend.create_clip(0, 2, 4.0)
+
+    for destinations in ([1, 2], [1, 9], [1, 1], [1, 0]):
+        with pytest.raises(CommandError) as exc_info:
+            backend.clip_duplicate(0, 0, dst_clips=destinations)
+        assert exc_info.value.code == "INVALID_ARGUMENT"
+        assert not slots[1].has_clip
+
+
+def test_clip_duplicate_keeps_extended_note_fields_and_color() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+    extended = {"probability": 0.5, "velocity_deviation": 12.0, "release_velocity": 30}
+    backend.add_notes_to_clip(0, 0, [{**_note(), **extended}])
+    backend.clip_color_set(0, 0, 255)
+
+    backend.clip_duplicate(0, 0, dst_clip=1)
+
+    copied = backend.get_clip_notes(0, 1, None, None, None)["notes"][0]
+    assert {key: copied[key] for key in extended} == extended
+    assert backend.clip_color_get(0, 1)["color"] == 255
+    assert surface.song().undo_steps_begun == surface.song().undo_steps_ended == 1
+
+
+def _failing_spec_factory(**_kwargs: Any) -> Any:
+    raise ValueError("Live rejected the note")
+
+
+@pytest.mark.parametrize("missing_api", [True, False])
+def test_replace_clip_notes_keeps_the_old_notes_when_the_new_ones_cannot_be_written(
+    monkeypatch: pytest.MonkeyPatch, missing_api: bool
+) -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+    backend.add_notes_to_clip(0, 0, [_note()])
+    if missing_api:
+        surface.song().tracks[0].clip_slots[0].clip.add_new_notes = None
+    else:
+        monkeypatch.setattr(
+            clip_notes_module, "midi_note_specification_class", lambda: _failing_spec_factory
+        )
+
+    with pytest.raises((CommandError, ValueError)):
+        backend.replace_clip_notes(0, 0, [_note()], None, None, None)
+
+    assert backend.get_clip_notes(0, 0, None, None, None)["note_count"] == 1
+
+
+def test_replace_arrangement_notes_keeps_the_old_notes_when_specs_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = LiveBackend(_SurfaceStub())
+    backend.arrangement_clip_create(0, 0.0, 4.0, None, [_note()])
+    monkeypatch.setattr(
+        clip_notes_module, "midi_note_specification_class", lambda: _failing_spec_factory
+    )
+
+    with pytest.raises(ValueError):
+        backend.arrangement_clip_notes_replace(0, 0, [_note()], None, None, None)
+
+    assert backend.arrangement_clip_notes_get(0, 0, None, None, None)["note_count"] == 1
+
+
+def test_note_replace_with_no_notes_clears_in_one_undo_step() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+    backend.add_notes_to_clip(0, 0, [_note()])
+
+    def _reject_empty(specs: tuple[Any, ...]) -> None:
+        raise AssertionError(f"add_new_notes called with {specs}")
+
+    song.tracks[0].clip_slots[0].clip.add_new_notes = _reject_empty
+
+    assert backend.add_notes_to_clip(0, 0, [])["note_count"] == 0
+    replaced = backend.replace_clip_notes(0, 0, [], None, None, None)
+
+    assert (replaced["cleared_count"], replaced["added_count"]) == (1, 0)
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_import_clip_notes_keeps_target_notes_when_they_cannot_be_removed() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    for clip in (0, 1):
+        backend.create_clip(0, clip, 4.0)
+        backend.add_notes_to_clip(0, clip, [{**_note(), "probability": 0.25}])
+    source, target = (slot.clip for slot in surface.song().tracks[0].clip_slots)
+    browser = backend.context.services.browser
+
+    target.remove_notes_by_id = None
+    with pytest.raises(CommandError):
+        browser._import_clip_notes(source_clip=source, target_clip=target, notes_mode="replace")
+    assert len(target._notes) == 1
+
+    del target.remove_notes_by_id
+    browser._import_clip_notes(source_clip=source, target_clip=target, notes_mode="replace")
+    assert [note.probability for note in target._notes] == [0.25]
+
+
+def test_arrangement_from_session_checks_every_scene_first_and_is_one_undo_step() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+
+    for bad_scene in ({"scene": 99, "duration_beats": 4.0}, {"scene": 1, "duration_beats": 0}):
+        with pytest.raises(CommandError):
+            backend.arrangement_from_session([{"scene": 0, "duration_beats": 4.0}, bad_scene])
+        assert song.tracks[0].arrangement_clips == []
+
+    backend.arrangement_from_session([{"scene": 0, "duration_beats": 4.0}])
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_locator_changes_are_rejected_while_playing() -> None:
+    backend, song = _locator_backend(_CuePoint(8.0, "Drop"))
+    song.is_playing = True
+
+    for steps in (backend.locator_add(16.0, "New"), backend.locator_delete(0)):
+        with pytest.raises(CommandError) as exc_info:
+            _run(steps)
+        assert exc_info.value.code == "INVALID_ARGUMENT"
+        assert "playing" in exc_info.value.message
+    assert [cue.time for cue in song.cue_points] == [8.0]
+    assert song.current_song_time == 4.0
+
+    # Renaming an existing locator does not touch the playhead.
+    assert _run(backend.locator_add(8.0, "Renamed"))["name"] == "Renamed"
+
+
+def test_locator_add_stops_when_playback_starts_during_the_settle_ticks() -> None:
+    backend, song = _locator_backend()
+    steps = backend.locator_add(16.0, "New")
+    next(steps)
+    song.is_playing = True
+
+    with pytest.raises(CommandError):
+        _run(steps)
+    assert song.cue_points == []
+
+
+def test_load_drum_kit_rejects_a_bad_kit_before_loading_the_rack() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    device_count = len(surface.song().tracks[0].devices)
+
+    for kit in (
+        {"kit_uri": "kit:gone", "kit_path": None},
+        {"kit_uri": "folder:kits", "kit_path": None},
+        {"kit_uri": None, "kit_path": "drums/Kits"},
+    ):
+        with pytest.raises(CommandError):
+            backend.load_drum_kit(0, "rack:drums", **kit)
+    assert len(surface.song().tracks[0].devices) == device_count
+
+
+@pytest.mark.parametrize(
+    ("track", "clip_slot"), [(0, 9), (-1, None), (("return", 0), None)], ids=str
+)
+def test_load_onto_a_new_track_validates_before_creating_it(
+    track: Any, clip_slot: int | None
+) -> None:
+    surface = _SurfaceStub()
+    track_count = len(surface.song().tracks)
+
+    with pytest.raises(CommandError) as exc_info:
+        LiveBackend(surface).load_instrument_or_effect(
+            track, "inst:synth", None, target_track_mode="new", clip_slot=clip_slot
+        )
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    assert len(surface.song().tracks) == track_count
+
+
+def test_load_with_a_bad_clip_slot_leaves_the_selection_alone() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+
+    with pytest.raises(CommandError):
+        LiveBackend(surface).load_instrument_or_effect(1, "inst:synth", None, clip_slot=9)
+
+    assert song.view.selected_track is song.tracks[0]
+
+
+def test_arrangement_clip_create_validates_before_changing_the_view() -> None:
+    surface = _SurfaceStub()
+    focused: list[str] = []
+    surface.application().view.focus_view = focused.append
+
+    with pytest.raises(CommandError):
+        LiveBackend(surface).arrangement_clip_create(0, 0.0, 4.0, "/tmp/a.wav")
+
+    assert focused == []
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.1])
+def test_device_parameter_set_rejects_values_outside_the_range(value: float) -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+
+    with pytest.raises(CommandError) as exc_info:
+        backend.set_device_parameter(0, 0, 0, value)
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+    with pytest.raises(CommandError):
+        backend.context.services.devices._set_master_parameter(0, 0, value)
+
+    assert song.tracks[0].devices[0].parameters[0].value == 0.0
+    assert song.master_track.devices[0].parameters[0].value == 0.0
+
+
+def test_rack_variation_validates_the_action_before_selecting() -> None:
+    surface = _SurfaceStub()
+    rack = _DrumRack()
+    rack.variation_count = 2  # type: ignore[attr-defined]
+    rack.selected_variation_index = 0  # type: ignore[attr-defined]
+    surface.song().tracks[0].devices[0] = rack  # type: ignore[call-overload]
+
+    with pytest.raises(CommandError):
+        LiveBackend(surface).rack_variation(0, 0, "explode", 1)
+
+    assert rack.selected_variation_index == 0  # type: ignore[attr-defined]
+
+
+def test_view_select_resolves_every_target_before_selecting() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    before = (song.view.selected_track, song.view.selected_scene)
+    backend = LiveBackend(surface)
+
+    for args in ((99, 1, None, None), (1, 1, 99, None), (1, 1, None, 99), (None, None, 0, None)):
+        with pytest.raises(CommandError):
+            backend.view_select(*args)
+
+    assert (song.view.selected_track, song.view.selected_scene) == before
+
+
+def test_clip_envelope_set_checks_an_existing_envelope_before_clearing_it() -> None:
+    surface = _SurfaceStub()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+    clip = surface.song().tracks[0].clip_slots[0].clip
+    cleared: list[Any] = []
+    clip.automation_envelope = lambda _parameter: object()  # no create_event API
+    clip.clear_envelope = cleared.append
+    clip.create_automation_envelope = lambda _parameter: None
+    point = [{"time": 0.0, "value": 0.5}]
+
+    with pytest.raises(CommandError):
+        backend.clip_envelope_set(0, 0, 0, 0, point, "replace")
+    assert cleared == []
+
+    # With no envelope to inspect, a failed write can still be reverted with one undo.
+    clip.automation_envelope = lambda _parameter: None
+    with pytest.raises(CommandError):
+        backend.clip_envelope_set(0, 0, 0, 0, point, "replace")
+    assert surface.song().undo_steps_begun == surface.song().undo_steps_ended == 1
+
+
+def test_device_type_detection_prefers_the_class_over_a_renamed_device() -> None:
+    renamed_effect = _Device("My Limiter", "Reverb", [], class_display_name="Reverb")
+    renamed_synth = _Device("Drift copy", "InstrumentVector", [], class_display_name="Wavetable")
+
+    assert detect_effect_type(renamed_effect) == "reverb"
+    assert detect_synth_type(renamed_synth) == "wavetable"
+    assert detect_synth_type(_Device("Meld", "PluginDevice", [])) == "meld"
+
+
+def test_browser_search_cache_drops_the_least_recently_used_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(browser_search_index_module, "_MAX_CACHED_SEARCH_INDEXES", 2)
+    backend = LiveBackend(_SurfaceStub())
+
+    for path in ("drums", "sounds", "drums", "instruments"):
+        backend.search_browser_items("a", path, "all", 10, 0, False, False)
+
+    assert list(backend.context._browser_search_index_cache) == ["path:drums", "path:instruments"]
+
+
+def test_undo_steps_do_not_nest_and_respect_one_the_user_opened() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    backend = LiveBackend(surface)
+    backend.create_clip(0, 0, 4.0)
+
+    with backend.undo_step():
+        backend.replace_clip_notes(0, 0, [_note()], None, None, None)
+        assert (song.undo_steps_begun, song.undo_steps_ended) == (1, 0)
+    assert song.undo_steps_ended == 1
+
+    backend.song_undo_step("begin")
+    backend.replace_clip_notes(0, 0, [_note()], None, None, None)
+    assert (song.undo_steps_begun, song.undo_steps_ended) == (2, 1)
+    backend.song_undo_step("end")
+    backend.replace_clip_notes(0, 0, [_note()], None, None, None)
+    assert (song.undo_steps_begun, song.undo_steps_ended) == (3, 3)
+
+
+def test_clip_gain_search_is_one_undo_step() -> None:
+    surface = _SurfaceStub()
+    song = surface.song()
+    song.tracks[1].clip_slots[0].create_audio_clip("/tmp/loop.wav")
+
+    LiveBackend(surface).clip_gain_set(1, 0, -6.0)
+
+    assert song.undo_steps_begun == song.undo_steps_ended == 1
+
+
+def test_device_parameter_set_accepts_a_rounded_float32_bound() -> None:
+    surface = _SurfaceStub()
+    float32_max = 0.949999988079071
+    parameter = _Parameter("Gain", 0.0, max=float32_max)
+    surface.song().tracks[0].devices[0].parameters[0] = parameter
+    backend = LiveBackend(surface)
+
+    backend.set_device_parameter(0, 0, 0, 0.95)
+    assert parameter.value == float32_max
+
+    with pytest.raises(CommandError):
+        backend.set_device_parameter(0, 0, 0, 0.9501)

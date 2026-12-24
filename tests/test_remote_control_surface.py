@@ -50,12 +50,37 @@ def _make_surface(
     return control_surface_module.AbletonCliRemoteSurface(object())
 
 
+def _execute(
+    surface: control_surface_module.AbletonCliRemoteSurface,
+    name: str,
+    args: dict[str, Any],
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Run one request on a socket-like thread while this thread plays Live's display ticks."""
+    outcome: dict[str, Any] = {}
+
+    def _worker() -> None:
+        try:
+            outcome["result"] = surface._execute_command_from_server_thread(name, args, meta)
+        except Exception as exc:  # noqa: BLE001
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_worker)
+    worker.start()
+    while worker.is_alive():
+        surface.update_display()
+        worker.join(timeout=0.001)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
+
+
 def test_surface_starts_command_server_with_configured_host_and_port(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     surface = _make_surface(
         monkeypatch,
-        remote_config=RemoteConfig(host="0.0.0.0", port=9999, auth_token=None),
+        remote_config=RemoteConfig(host="0.0.0.0", port=9999, auth_token="secret"),
     )
 
     try:
@@ -137,7 +162,8 @@ def test_surface_allows_command_with_matching_auth_token(
     )
 
     try:
-        result = surface._execute_command_from_server_thread(
+        result = _execute(
+            surface,
             "song_info",
             {},
             {"request_timeout_ms": 100, "auth_token": "expected-token"},
@@ -148,72 +174,31 @@ def test_surface_allows_command_with_matching_auth_token(
     assert result == {"handled": "song_info", "args": {}}
 
 
-def test_surface_processes_commands_without_update_display(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        control_surface_module,
-        "dispatch_command",
-        lambda _backend, name, args: {"handled": name, "args": args},
-    )
+def test_update_display_runs_queued_commands_on_the_main_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    threads: list[threading.Thread] = []
+
+    def _dispatch(_backend: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        threads.append(threading.current_thread())
+        return {"handled": name, "args": args}
+
+    monkeypatch.setattr(control_surface_module, "dispatch_command", _dispatch)
     surface = _make_surface(monkeypatch)
 
+    def _schedule_message(_delay: int, _callback: Callable[[], None]) -> None:
+        raise AssertionError("schedule_message must not be used to start a command")
+
+    surface.schedule_message = _schedule_message  # type: ignore[method-assign]
     try:
-        result = surface._execute_command_from_server_thread(
-            "song_info",
-            {"include_devices": True},
-            {"request_timeout_ms": 100},
+        result = _execute(
+            surface, "song_info", {"include_devices": True}, {"request_timeout_ms": 1000}
         )
     finally:
         surface.disconnect()
 
     assert result == {"handled": "song_info", "args": {"include_devices": True}}
-
-
-def test_surface_scheduled_drain_keeps_request_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    executed: list[str] = []
-    monkeypatch.setattr(
-        control_surface_module,
-        "dispatch_command",
-        lambda _backend, name, _args: executed.append(name) or {"name": name},
-    )
-    surface = _make_surface(monkeypatch)
-    scheduled_callbacks: list[Callable[[], None]] = []
-
-    def _schedule_message(_delay: int, callback: Callable[[], None]) -> None:
-        scheduled_callbacks.append(callback)
-
-    surface.schedule_message = _schedule_message  # type: ignore[method-assign]
-
-    results: list[dict[str, Any]] = []
-    errors: list[Exception] = []
-
-    def _worker(name: str) -> None:
-        try:
-            results.append(
-                surface._execute_command_from_server_thread(
-                    name,
-                    {},
-                    {"request_timeout_ms": 300},
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(exc)
-
-    first = threading.Thread(target=_worker, args=("first",))
-    second = threading.Thread(target=_worker, args=("second",))
-    first.start()
-    second.start()
-
-    time.sleep(0.02)
-    assert len(scheduled_callbacks) == 1
-    scheduled_callbacks[0]()
-
-    first.join(timeout=1)
-    second.join(timeout=1)
-    surface.disconnect()
-
-    assert errors == []
-    assert executed == ["first", "second"]
-    assert sorted(entry["name"] for entry in results) == ["first", "second"]
+    assert threads == [threading.current_thread()]
 
 
 def test_surface_keeps_remote_busy_guard(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -238,14 +223,13 @@ def test_surface_keeps_remote_busy_guard(monkeypatch: pytest.MonkeyPatch) -> Non
     assert exc_info.value.code == "REMOTE_BUSY"
 
 
-def test_surface_keeps_timeout_when_drain_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_surface_times_out_when_live_never_ticks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         control_surface_module,
         "dispatch_command",
         lambda _backend, name, _args: {"name": name},
     )
     surface = _make_surface(monkeypatch)
-    surface.schedule_message = lambda _delay, _callback: None  # type: ignore[method-assign]
 
     try:
         with pytest.raises(CommandExecutionError) as exc_info:
@@ -272,10 +256,9 @@ class _FakeClock:
 
 def _install_drain_harness(
     monkeypatch: pytest.MonkeyPatch,
-    surface: control_surface_module.AbletonCliRemoteSurface,
     *,
     seconds_per_command: float,
-) -> tuple[_FakeClock, list[str], list[Callable[[], None]]]:
+) -> tuple[_FakeClock, list[str]]:
     clock = _FakeClock()
     executed: list[str] = []
 
@@ -286,12 +269,7 @@ def _install_drain_harness(
 
     monkeypatch.setattr(control_surface_module, "time", clock)
     monkeypatch.setattr(control_surface_module, "dispatch_command", _dispatch)
-
-    scheduled: list[Callable[[], None]] = []
-    surface.schedule_message = lambda _delay, callback: scheduled.append(  # type: ignore[method-assign]
-        callback
-    )
-    return clock, executed, scheduled
+    return clock, executed
 
 
 def _enqueue(
@@ -307,67 +285,21 @@ def _enqueue(
     return request
 
 
-def test_scheduled_drain_stops_at_the_main_thread_budget(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_update_display_spreads_a_backlog_over_ticks(monkeypatch: pytest.MonkeyPatch) -> None:
     surface = _make_surface(monkeypatch)
     monkeypatch.setattr(control_surface_module, "DRAIN_BUDGET_S", 0.005)
-    _clock, executed, scheduled = _install_drain_harness(
-        monkeypatch, surface, seconds_per_command=0.004
-    )
-    for index in range(5):
-        _enqueue(surface, f"command-{index}")
+    _clock, executed = _install_drain_harness(monkeypatch, seconds_per_command=0.004)
+    names = [f"command-{index}" for index in range(5)]
+    requests = [_enqueue(surface, name) for name in names]
 
-    surface._scheduled_drain()
+    progress = []
+    for _ in range(3):
+        surface.update_display()
+        progress.append(len(executed))
 
-    assert executed == ["command-0", "command-1"]
-    assert not surface._queue.empty()
-
-
-def test_budget_overflow_is_rescheduled_until_every_request_completes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    surface = _make_surface(monkeypatch)
-    monkeypatch.setattr(control_surface_module, "DRAIN_BUDGET_S", 0.005)
-    clock, executed, scheduled = _install_drain_harness(
-        monkeypatch, surface, seconds_per_command=0.004
-    )
-    requests = [_enqueue(surface, f"command-{index}") for index in range(5)]
-
-    surface._scheduled_drain()
-    while scheduled:
-        callback = scheduled.pop(0)
-        clock.now = 0.0
-        callback()
-
-    assert executed == [f"command-{index}" for index in range(5)]
+    assert progress == [2, 4, 5]
+    assert executed == names
     assert all(request.event.is_set() for request in requests)
-    assert surface._queue.empty()
-
-
-def test_budget_overflow_resets_the_drain_scheduled_flag(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    surface = _make_surface(monkeypatch)
-    monkeypatch.setattr(control_surface_module, "DRAIN_BUDGET_S", 0.005)
-    clock, _executed, scheduled = _install_drain_harness(
-        monkeypatch, surface, seconds_per_command=0.004
-    )
-    for index in range(5):
-        _enqueue(surface, f"command-{index}")
-
-    surface._scheduled_drain()
-
-    # The flag was released and immediately re-taken by the pending reschedule.
-    assert len(scheduled) == 1
-    assert surface._drain_scheduled is True
-
-    while scheduled:
-        callback = scheduled.pop(0)
-        clock.now = 0.0
-        callback()
-
-    assert surface._drain_scheduled is False
 
 
 def test_exhausted_budget_still_dispatches_one_request(
@@ -375,31 +307,127 @@ def test_exhausted_budget_still_dispatches_one_request(
 ) -> None:
     surface = _make_surface(monkeypatch)
     monkeypatch.setattr(control_surface_module, "DRAIN_BUDGET_S", 0.0)
-    _clock, executed, _scheduled = _install_drain_harness(
-        monkeypatch, surface, seconds_per_command=0.004
-    )
+    _clock, executed = _install_drain_harness(monkeypatch, seconds_per_command=0.004)
     for index in range(3):
         _enqueue(surface, f"command-{index}")
 
-    surface._scheduled_drain()
+    surface.update_display()
 
     assert executed == ["command-0"]
 
 
-def test_disconnect_drains_the_queue_regardless_of_budget(
+def test_disconnect_fails_the_backlog_instead_of_running_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     surface = _make_surface(monkeypatch)
-    monkeypatch.setattr(control_surface_module, "DRAIN_BUDGET_S", 0.0)
-    _clock, executed, _scheduled = _install_drain_harness(
-        monkeypatch, surface, seconds_per_command=0.004
-    )
-    for index in range(5):
-        _enqueue(surface, f"command-{index}")
+    _clock, executed = _install_drain_harness(monkeypatch, seconds_per_command=0.0)
+    requests = [_enqueue(surface, f"command-{index}") for index in range(5)]
 
     surface.disconnect()
 
-    assert executed == [f"command-{index}" for index in range(5)]
+    assert executed == []
+    assert surface._queue.empty()
+    assert all(request.event.is_set() for request in requests)
+    assert {request.error.code for request in requests} == {"REMOTE_BUSY"}  # type: ignore[union-attr]
+
+
+def test_commands_after_disconnect_fail_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    surface = _make_surface(monkeypatch)
+    surface.disconnect()
+
+    started = time.monotonic()
+    with pytest.raises(CommandExecutionError) as exc_info:
+        surface._execute_command_from_server_thread("song_info", {}, {})
+
+    assert exc_info.value.code == "REMOTE_BUSY"
+    assert time.monotonic() - started < 1.0
+
+
+def test_request_racing_disconnect_is_not_left_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    surface = _make_surface(monkeypatch)
+    put = surface._queue.put
+
+    def _put_after_disconnect(request: Any) -> None:
+        surface.disconnect()
+        put(request)
+
+    monkeypatch.setattr(surface._queue, "put", _put_after_disconnect)
+
+    with pytest.raises(CommandExecutionError) as exc_info:
+        surface._execute_command_from_server_thread("song_info", {}, {"request_timeout_ms": 2000})
+
+    assert exc_info.value.code == "REMOTE_BUSY"
+
+
+def test_disconnect_closes_a_multi_tick_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    log: list[str] = []
+
+    def _dispatch(_backend: Any, _name: str, _args: dict[str, Any]) -> Any:
+        def steps():  # noqa: ANN202
+            try:
+                yield
+                log.append("resumed")
+            finally:
+                log.append("cleaned up")
+
+        return steps()
+
+    monkeypatch.setattr(control_surface_module, "dispatch_command", _dispatch)
+    surface = _make_surface(monkeypatch)
+    ticks: list[Callable[[], None]] = []
+    surface.schedule_message = lambda _d, callback: ticks.append(callback)  # type: ignore[method-assign]
+    request = _enqueue(surface, "locator_add")
+    surface.update_display()
+
+    surface.disconnect()
+    ticks.pop()()  # a callback Live still delivers after disconnect
+
+    assert log == ["cleaned up"]
+    assert request.event.is_set()
+    assert request.error.code == "INTERNAL_ERROR"  # type: ignore[union-attr]
+    assert request.error.details == {"may_have_executed": True}  # type: ignore[union-attr]
+
+
+def test_failed_server_start_detaches_the_song_listeners(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class _EventSourceStub:
+        def __init__(self, *_args: Any) -> None:
+            pass
+
+        def attach(self) -> tuple[str, ...]:
+            calls.append("attach")
+            return ()
+
+        def detach(self) -> None:
+            calls.append("detach")
+
+    def _start(_self: Any) -> None:
+        raise OSError("port in use")
+
+    monkeypatch.setattr(control_surface_module, "LiveEventSource", _EventSourceStub)
+    monkeypatch.setattr(_CommandServerStub, "start", _start)
+
+    with pytest.raises(OSError, match="port in use"):
+        _make_surface(monkeypatch)
+
+    assert calls == ["attach", "detach"]
+
+
+@pytest.mark.parametrize(
+    "timeout", [float("inf"), float("nan"), 10**30, 24 * 60 * 60 * 1000 + 1, 0, "soon"]
+)
+def test_unusable_request_timeout_is_rejected_before_queuing(
+    monkeypatch: pytest.MonkeyPatch, timeout: object
+) -> None:
+    surface = _make_surface(monkeypatch)
+
+    with pytest.raises(CommandExecutionError) as exc_info:
+        surface._execute_command_from_server_thread(
+            "song_info", {}, {"request_timeout_ms": timeout}
+        )
+
+    assert exc_info.value.code == "INVALID_ARGUMENT"
     assert surface._queue.empty()
 
 
@@ -407,10 +435,11 @@ def _enqueue_keyed(
     surface: control_surface_module.AbletonCliRemoteSurface,
     name: str,
     key: str | None,
+    args: dict[str, Any] | None = None,
 ) -> control_surface_module._CommandRequest:
     request = control_surface_module._CommandRequest(
         name=name,
-        args={},
+        args=args or {},
         timeout_ms=1000,
         event=threading.Event(),
         idempotency_key=key,
@@ -444,6 +473,26 @@ def test_repeating_an_idempotency_key_replays_instead_of_dispatching(
     assert dispatched == ["song_info"]
     assert first.result == {"tempo": 120.0}
     assert second.result == {"tempo": 120.0, "idempotent_replay": True}
+
+
+@pytest.mark.parametrize(
+    ("name", "args"), [("transport_stop", {"bpm": 120}), ("transport_tempo_set", {"bpm": 90})]
+)
+def test_idempotency_key_reused_for_another_command_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, args: dict[str, Any]
+) -> None:
+    surface = _make_surface(monkeypatch)
+    dispatched = _count_dispatches(monkeypatch, {"tempo": 120.0})
+
+    _enqueue_keyed(surface, "transport_tempo_set", "key-1", {"bpm": 120})
+    reused = _enqueue_keyed(surface, name, "key-1", args)
+    retried = _enqueue_keyed(surface, "transport_tempo_set", "key-1", {"bpm": 120})
+    surface._drain_requests()
+
+    assert dispatched == ["transport_tempo_set"]
+    assert reused.result is None
+    assert reused.error.code == "INVALID_ARGUMENT"  # type: ignore[union-attr]
+    assert retried.result == {"tempo": 120.0, "idempotent_replay": True}
 
 
 def test_requests_without_a_key_are_always_dispatched(
@@ -535,7 +584,8 @@ def test_surface_compares_non_ascii_auth_token(monkeypatch: pytest.MonkeyPatch) 
     )
 
     try:
-        result = surface._execute_command_from_server_thread(
+        result = _execute(
+            surface,
             "song_info",
             {},
             {"request_timeout_ms": 100, "auth_token": "비밀-토큰"},

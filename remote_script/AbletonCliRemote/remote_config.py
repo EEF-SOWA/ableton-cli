@@ -9,6 +9,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 CONFIG_FILENAME = "remote_config.json"
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
 _ENV_HOST = "ABLETON_CLI_REMOTE_HOST"
 _ENV_PORT = "ABLETON_CLI_REMOTE_PORT"
 _ENV_AUTH_TOKEN = "ABLETON_CLI_REMOTE_AUTH_TOKEN"
@@ -94,6 +96,8 @@ def load_remote_config(package_dir: Path | None = None) -> RemoteConfig:
 
     Precedence: environment variables > packaged remote_config.json > defaults.
 
+    A non-loopback host is accepted only together with an auth_token.
+
     Invalid values (empty host, out-of-range port, non-string/empty auth_token,
     malformed JSON, or unknown config keys) fail explicitly with ValueError
     rather than silently falling back to defaults.
@@ -109,5 +113,11 @@ def load_remote_config(package_dir: Path | None = None) -> RemoteConfig:
     host = _validate_host(merged.get("host", DEFAULT_HOST))
     port = _validate_port(merged.get("port", DEFAULT_PORT))
     auth_token = _validate_auth_token(merged.get("auth_token"))
+
+    if host not in _LOOPBACK_HOSTS and auth_token is None:
+        raise ValueError(
+            f"host {host!r} is reachable from the network and requires an auth_token; "
+            f"set auth_token or use {DEFAULT_HOST}"
+        )
 
     return RemoteConfig(host=host, port=port, auth_token=auth_token)

@@ -5,6 +5,7 @@ from typing import Any
 
 from ..command_backend import NOTE_PITCH_MAX, CommandError
 from .base import _invalid_argument, _not_supported_by_live_api
+from .tracks_clips import require_audio_file
 
 
 class LiveBackendTracksCutToDrumRackMixin:
@@ -560,34 +561,37 @@ class LiveBackendTracksCutToDrumRackMixin:
                     message=f"clip out of range: {trigger_clip_slot}",
                     hint="Use a valid clip slot index for the target track.",
                 )
-        resolved_target_track, track_obj, created_target_track = self._resolve_target_track_for_cut(
-            target_track=target_track,
-        )
-        drum_rack_index, drum_rack, created_drum_rack = self._ensure_drum_rack_for_cut(
-            target_track=resolved_target_track,
-            track_obj=track_obj,
-        )
-        assignments = self._assign_cut_slices_to_drum_rack(
-            drum_rack=drum_rack,
-            source_info=source_info,
-            slice_ranges=resolved_slice_ranges,
-            start_pad=start_pad,
-        )
-
+        require_audio_file(source_info["source_ref"])
         trigger_payload = {
             "trigger_clip_created": False,
             "trigger_clip_slot": None,
             "trigger_note_count": 0,
         }
-        if create_trigger_clip:
-            assert trigger_clip_slot is not None
-            trigger_payload = self._create_trigger_clip_for_cut(
-                target_track=resolved_target_track,
-                trigger_clip_slot=trigger_clip_slot,
-                assignments=assignments,
-                range_start=range_start,
-                source_length=max(range_end - range_start, 0.000001),
+        with self._ctx._undo_step():
+            resolved_target_track, track_obj, created_target_track = (
+                self._resolve_target_track_for_cut(
+                    target_track=target_track,
+                )
             )
+            drum_rack_index, drum_rack, created_drum_rack = self._ensure_drum_rack_for_cut(
+                target_track=resolved_target_track,
+                track_obj=track_obj,
+            )
+            assignments = self._assign_cut_slices_to_drum_rack(
+                drum_rack=drum_rack,
+                source_info=source_info,
+                slice_ranges=resolved_slice_ranges,
+                start_pad=start_pad,
+            )
+            if create_trigger_clip:
+                assert trigger_clip_slot is not None
+                trigger_payload = self._create_trigger_clip_for_cut(
+                    target_track=resolved_target_track,
+                    trigger_clip_slot=trigger_clip_slot,
+                    assignments=assignments,
+                    range_start=range_start,
+                    source_length=max(range_end - range_start, 0.000001),
+                )
 
         return {
             "source_mode": source_info["source_mode"],

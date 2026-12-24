@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..command_backend import CommandError
-from .base import _invalid_argument, _not_supported_by_live_api, _undo_step
+from .base import _invalid_argument, _not_supported_by_live_api
 
 _MAX_COLOR = 0xFFFFFF
 
@@ -868,7 +868,8 @@ class LiveBackendTracksClipsMixin:
 
     def clip_gain_set(self, track: int, clip: int, db: float) -> dict[str, Any]:
         clip_obj = self._require_session_clip(track, clip, action="updating clip gain")
-        shown = set_clip_gain_db(clip_obj, float(db))
+        with self._ctx._undo_step():
+            shown = set_clip_gain_db(clip_obj, float(db))
         return {"track": track, "clip": clip, "gain_db": shown, "gain": float(clip_obj.gain)}
 
     def clip_transpose_set(self, track: int, clip: int, semitones: int) -> dict[str, Any]:
@@ -893,7 +894,7 @@ class LiveBackendTracksClipsMixin:
             create_audio_clip(audio_path)
             return slot.clip if slot.has_clip else None
 
-        with _undo_step(self._ctx._song()):
+        with self._ctx._undo_step():
             slot.delete_clip()
             new_clip = create_replacement_audio_clip(recreate, audio_path)
             restored, not_restored = self._restore_audio_clip_props(new_clip, snapshot)
@@ -959,50 +960,6 @@ class LiveBackendTracksClipsMixin:
             return math.isclose(float(actual), expected, abs_tol=1e-6)
         return actual == expected
 
-    def _duplicate_clip_to_destination(
-        self,
-        *,
-        track: int,
-        destination_clip: int,
-        source_clip: Any,
-        source_length: float,
-        live_notes: list[tuple[int, float, float, int, bool]],
-    ) -> None:
-        destination_slot = self._ctx._clip_slot_at(track, destination_clip)
-        if destination_slot.has_clip:
-            raise _invalid_argument(
-                message=f"Destination clip slot already has a clip: {destination_clip}",
-                hint="Use empty destination clip slots.",
-            )
-
-        destination_slot.create_clip(source_length)
-        if not destination_slot.has_clip:
-            raise CommandError(
-                code="INTERNAL_ERROR",
-                message="Clip duplication did not create destination clip",
-                hint="Retry and check Ableton logs.",
-            )
-        destination_clip_obj = destination_slot.clip
-        assert destination_clip_obj is not None
-        if live_notes:
-            destination_clip_obj.set_notes(tuple(live_notes))
-        destination_clip_obj.name = str(getattr(source_clip, "name", ""))
-
-    def _duplicate_audio_clip(self, track: int, source_slot: Any, destination: int) -> None:
-        destination_slot = self._ctx._clip_slot_at(track, destination)
-        if destination_slot.has_clip:
-            raise _invalid_argument(
-                message=f"Destination clip slot already has a clip: {destination}",
-                hint="Use empty destination clip slots.",
-            )
-        duplicate_to = getattr(source_slot, "duplicate_clip_to", None)
-        if not callable(duplicate_to):
-            raise _not_supported_by_live_api(
-                message="Audio clip duplication needs ClipSlot.duplicate_clip_to",
-                hint="Use a Live version exposing ClipSlot.duplicate_clip_to.",
-            )
-        duplicate_to(destination_slot)
-
     def clip_duplicate(
         self,
         track: int,
@@ -1037,21 +994,17 @@ class LiveBackendTracksClipsMixin:
                 hint="Duplicate only clips with positive length.",
             )
 
-        # Audio clips have no notes to rebuild a copy from; Live copies them slot to slot.
-        is_audio = bool(getattr(source_clip, "is_audio_clip", False))
-        source_notes = (
-            [] if is_audio else self._ctx.services.clip_notes._clip_notes_extended(source_clip)
-        )
-        live_notes = [
-            (
-                int(note["pitch"]),
-                float(note["start_time"]),
-                float(note["duration"]),
-                int(note["velocity"]),
-                bool(note["mute"]),
+        duplicate_to = getattr(source_slot, "duplicate_clip_to", None)
+        if not callable(duplicate_to):
+            raise _not_supported_by_live_api(
+                message="Clip duplication needs ClipSlot.duplicate_clip_to",
+                hint="Use a Live version exposing ClipSlot.duplicate_clip_to.",
             )
-            for note in source_notes
-        ]
+        note_count = (
+            0
+            if bool(getattr(source_clip, "is_audio_clip", False))
+            else len(self._ctx.services.clip_notes._clip_note_objects(source_clip))
+        )
         destination_clips = [dst_clip] if dst_clip is not None else list(dst_clips or [])
         if not destination_clips:
             raise _invalid_argument(
@@ -1059,6 +1012,7 @@ class LiveBackendTracksClipsMixin:
                 hint="Pass at least one destination clip index.",
             )
         seen: set[int] = set()
+        destination_slots: list[Any] = []
         for destination in destination_clips:
             if destination == src_clip:
                 raise _invalid_argument(
@@ -1071,16 +1025,18 @@ class LiveBackendTracksClipsMixin:
                     hint="Remove duplicate destination clip indexes.",
                 )
             seen.add(destination)
-            if is_audio:
-                self._duplicate_audio_clip(track, source_slot, destination)
-                continue
-            self._duplicate_clip_to_destination(
-                track=track,
-                destination_clip=destination,
-                source_clip=source_clip,
-                source_length=source_length,
-                live_notes=live_notes,
-            )
+            destination_slot = self._ctx._clip_slot_at(track, destination)
+            if destination_slot.has_clip:
+                raise _invalid_argument(
+                    message=f"Destination clip slot already has a clip: {destination}",
+                    hint="Use empty destination clip slots.",
+                )
+            destination_slots.append(destination_slot)
+
+        with self._ctx._undo_step():
+            for destination_slot in destination_slots:
+                # Live copies everything: extended note fields, loop, color, name and envelopes.
+                duplicate_to(destination_slot)
 
         if len(destination_clips) == 1:
             return {
@@ -1088,7 +1044,7 @@ class LiveBackendTracksClipsMixin:
                 "src_clip": src_clip,
                 "dst_clip": destination_clips[0],
                 "duplicated": True,
-                "note_count": len(live_notes),
+                "note_count": note_count,
             }
         return {
             "track": track,
@@ -1096,5 +1052,5 @@ class LiveBackendTracksClipsMixin:
             "dst_clips": destination_clips,
             "duplicated": True,
             "duplicated_count": len(destination_clips),
-            "note_count": len(live_notes),
+            "note_count": note_count,
         }

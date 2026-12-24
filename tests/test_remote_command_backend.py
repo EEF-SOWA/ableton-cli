@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import inspect
+from contextlib import contextmanager
+
 import pytest
 
 from ableton_cli.capabilities import required_remote_commands
@@ -8,12 +11,14 @@ from remote_script.AbletonCliRemote.command_backend import (
     RemoteErrorCode,
     dispatch_command,
 )
+from remote_script.AbletonCliRemote.command_backend_handlers_batch import MULTI_TICK_COMMANDS
 from remote_script.AbletonCliRemote.command_backend_validators import (
     _as_float,
     _as_int,
     _parameter_ref,
     _track_ref,
 )
+from remote_script.AbletonCliRemote.live_backend_parts import services as services_module
 
 
 def _track_selector(index: int) -> dict[str, object]:
@@ -2882,3 +2887,98 @@ def test_dispatch_execute_batch_reports_invalid_clip_gain_db_as_invalid_argument
     assert exc_info.value.code == "BATCH_STEP_FAILED"
     assert exc_info.value.details is not None
     assert exc_info.value.details["failed_error"]["code"] == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("value", [1.9, True, False, "1.5", None])
+def test_remote_as_int_rejects_non_integers(value: object) -> None:
+    with pytest.raises(CommandError) as exc_info:
+        _as_int("value", value)
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("value", [3, 3.0, "3"])
+def test_remote_as_int_accepts_whole_numbers(value: object) -> None:
+    assert _as_int("value", value) == 3
+
+
+@pytest.mark.parametrize("color", [{}, {"color": 1.5}, {"color": "red"}])
+def test_clip_color_set_rejects_a_missing_or_bad_color(color: dict[str, object]) -> None:
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(_BackendStub(), "clip_color_set", {"track": 0, "clip": 0, **color})
+    assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+class _BatchBackend(_BackendStub):
+    def __init__(self) -> None:
+        self.log: list[str] = []
+
+    @contextmanager
+    def undo_step(self):  # noqa: ANN201
+        self.log.append("begin")
+        try:
+            yield
+        finally:
+            self.log.append("end")
+
+    def transport_play(self):  # noqa: ANN201
+        self.log.append("play")
+        return {}
+
+    def song_undo(self):  # noqa: ANN201
+        self.log.append("undo")
+        return {}
+
+
+@pytest.mark.parametrize("bad_name", ["no_such_command", "locator_add", "locator_delete"])
+def test_execute_batch_rejects_an_unrunnable_step_before_running_any(bad_name: str) -> None:
+    backend = _BatchBackend()
+
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(
+            backend, "execute_batch", {"steps": [{"name": "transport_play"}, {"name": bad_name}]}
+        )
+
+    details = exc_info.value.details
+    assert exc_info.value.code == "BATCH_STEP_FAILED"
+    assert details is not None
+    assert (details["failed_step_index"], details["failed_step_name"]) == (1, bad_name)
+    assert details["failed_error"]["code"] == "INVALID_ARGUMENT"
+    assert details["results"] == []
+    assert backend.log == []
+
+
+def test_execute_batch_runs_in_one_undo_step_even_when_a_step_fails() -> None:
+    backend = _BatchBackend()
+    play = {"name": "transport_play"}
+    dispatch_command(backend, "execute_batch", {"steps": [play, play]})
+    assert backend.log == ["begin", "play", "play", "end"]
+
+    backend.log.clear()
+    with pytest.raises(CommandError):
+        dispatch_command(
+            backend, "execute_batch", {"steps": [play, {"name": "clip_color_set", "args": {}}]}
+        )
+    assert backend.log == ["begin", "play", "end"]
+
+
+def test_execute_batch_leaves_undo_commands_outside_an_undo_step() -> None:
+    backend = _BatchBackend()
+    dispatch_command(
+        backend, "execute_batch", {"steps": [{"name": "transport_play"}, {"name": "song_undo"}]}
+    )
+    assert backend.log == ["play", "undo"]
+
+
+def test_multi_tick_commands_lists_every_generator_backend_method() -> None:
+    services = [
+        cls
+        for _, cls in inspect.getmembers(services_module, inspect.isclass)
+        if cls.__name__.endswith("Service")
+    ]
+    generators = {
+        name
+        for cls in services
+        for name, _ in inspect.getmembers(cls, inspect.isgeneratorfunction)
+        if not name.startswith("_")
+    }
+    assert generators == MULTI_TICK_COMMANDS

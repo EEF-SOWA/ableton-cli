@@ -53,15 +53,12 @@ def canonicalize_synth_type(value: str) -> str:
 
 
 def detect_synth_type(device: Any) -> str | None:
-    labels = (
-        str(getattr(device, "name", "")),
-        str(getattr(device, "class_name", "")),
-        str(getattr(device, "class_display_name", "")),
-    )
-    normalized_labels = [_normalize_label(label) for label in labels if str(label).strip()]
-    for synth_type in SUPPORTED_SYNTH_TYPES:
-        if any(synth_type in label for label in normalized_labels):
-            return synth_type
+    # Users can rename a device, so its own name only counts when the class matches no type.
+    for attrs in (("class_name", "class_display_name"), ("name",)):
+        labels = [_normalize_label(str(getattr(device, attr, ""))) for attr in attrs]
+        for synth_type in SUPPORTED_SYNTH_TYPES:
+            if any(synth_type in label for label in labels):
+                return synth_type
     return None
 
 

@@ -65,6 +65,7 @@ class LiveBackendSongSessionMixin:
                 hint="Use a Live version with Song.begin_undo_step (Live 11.1+).",
             )
         method()
+        self._ctx._undo_step_open = action == "begin"
         return {"undo_step": action}
 
     def song_undo(self) -> dict[str, Any]:

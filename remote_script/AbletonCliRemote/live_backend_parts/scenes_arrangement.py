@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 from ..command_backend import CommandError, RemoteErrorCode
 from ..command_backend_validators import _is_absolute_filesystem_path
-from .base import _invalid_argument, _not_supported_by_live_api, _undo_step
+from .base import _invalid_argument, _not_supported_by_live_api
 from .tracks_clips import create_replacement_audio_clip, require_audio_file, set_clip_gain_db
 
 _PLAYHEAD_SETTLE_TICKS = 2
@@ -109,28 +109,14 @@ class LiveBackendScenesArrangementMixin:
         pitch: int | None,
         notes: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        payload_notes = [
-            {
-                "note_id": int(note["note_id"]),
-                "pitch": int(note["pitch"]),
-                "start_time": float(note["start_time"]),
-                "duration": float(note["duration"]),
-                "velocity": int(note["velocity"]),
-                "mute": bool(note["mute"]),
-                "probability": float(note["probability"]),
-                "velocity_deviation": float(note["velocity_deviation"]),
-                "release_velocity": int(note["release_velocity"]),
-            }
-            for note in notes
-        ]
         return {
             "track": track,
             "index": index,
             "start_time": start_time,
             "end_time": end_time,
             "pitch": pitch,
-            "notes": payload_notes,
-            "note_count": len(payload_notes),
+            "notes": notes,
+            "note_count": len(notes),
         }
 
     def scenes_list(self) -> dict[str, Any]:
@@ -201,7 +187,7 @@ class LiveBackendScenesArrangementMixin:
             insert_at, source_at = to_index + 1, from_index
         else:
             insert_at, source_at = to_index, from_index + 1
-        with _undo_step(song):
+        with self._ctx._undo_step():
             song.create_scene(insert_at)
             try:
                 self._fill_moved_scene(tracks, source_at=source_at, insert_at=insert_at)
@@ -283,7 +269,6 @@ class LiveBackendScenesArrangementMixin:
         audio_path: str | None,
         notes: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        self._focus_arranger_view()
         target_track = self._ctx._track_at(track)
         is_midi_track = bool(getattr(target_track, "has_midi_input", False))
         is_audio_track = bool(getattr(target_track, "has_audio_input", False))
@@ -302,9 +287,12 @@ class LiveBackendScenesArrangementMixin:
                     message="Arrangement MIDI clip creation API is not available in Live API",
                     hint="Use a Live version exposing track.create_midi_clip.",
                 )
+            specs = tuple(
+                self._ctx.services.clip_notes._note_specification(note) for note in notes or []
+            )
+            self._focus_arranger_view()
             create_midi_clip(normalized_start_time, normalized_length)
-            notes_added: int | None = None
-            if notes is not None:
+            if specs:
                 created_clip = self._arrangement_clips(track)[
                     self._created_arrangement_clip_index(track, normalized_start_time)
                 ]
@@ -318,12 +306,7 @@ class LiveBackendScenesArrangementMixin:
                             "clips (Live 12+)."
                         ),
                     )
-                specs = tuple(
-                    self._ctx.services.clip_notes._note_specification(note) for note in notes
-                )
-                if specs:
-                    add_new_notes(specs)
-                notes_added = len(specs)
+                add_new_notes(specs)
             result = {
                 "track": track,
                 "start_time": normalized_start_time,
@@ -332,8 +315,8 @@ class LiveBackendScenesArrangementMixin:
                 "arrangement_view_focused": True,
                 "created": True,
             }
-            if notes_added is not None:
-                result["notes_added"] = notes_added
+            if notes is not None:
+                result["notes_added"] = len(specs)
             return result
 
         if is_audio_track and not is_midi_track:
@@ -359,6 +342,7 @@ class LiveBackendScenesArrangementMixin:
                     message="Arrangement audio clip creation API is not available in Live API",
                     hint="Use a Live version exposing track.create_audio_clip.",
                 )
+            self._focus_arranger_view()
             create_audio_clip(normalized_audio_path, normalized_start_time)
             created_index = self._created_arrangement_clip_index(track, normalized_start_time)
             self._set_arrangement_audio_clip_span(
@@ -440,11 +424,20 @@ class LiveBackendScenesArrangementMixin:
     def _cue_at(cues: list[Any], time: float) -> Any | None:
         return next((cue for cue in cues if abs(float(cue.time) - time) < 1e-6), None)
 
+    @staticmethod
+    def _require_stopped_for_cue(song: Any) -> None:
+        if bool(getattr(song, "is_playing", False)):
+            raise _invalid_argument(
+                message="Locators cannot be added or deleted while Live is playing",
+                hint="Stop playback first: Live toggles a locator at the moving playhead.",
+            )
+
     def _toggle_cue_at(self, time_beats: float, *, expect_cue: bool) -> Generator[None, None, None]:
         # Live only toggles a cue at the playhead, and it applies a playhead move only after
         # control returns to its main loop, so each `yield` hands the tick back to Live
         # (the control surface resumes the generator on a later tick).
         song = self._ctx._song()
+        self._require_stopped_for_cue(song)
         previous = song.current_song_time
         try:
             try:
@@ -463,6 +456,8 @@ class LiveBackendScenesArrangementMixin:
                 ) from exc
             for _ in range(_PLAYHEAD_SETTLE_TICKS):
                 yield
+            # Playback may have started during the settle ticks.
+            self._require_stopped_for_cue(song)
             song.set_or_delete_cue()
             for _ in range(_CUE_SETTLE_TICKS):
                 if (self._cue_at(self._cue_points(), time_beats) is not None) == expect_cue:
@@ -546,12 +541,10 @@ class LiveBackendScenesArrangementMixin:
             "clips": clips,
         }
 
-    def arrangement_clip_notes_add(
-        self,
-        track: int,
-        index: int,
-        notes: list[dict[str, Any]],
-    ) -> dict[str, Any]:
+    def _prepare_arrangement_note_write(
+        self, track: int, index: int, notes: list[dict[str, Any]]
+    ) -> tuple[Callable[[tuple[Any, ...]], Any], tuple[Any, ...]]:
+        """The clip's note writer and the built specs; raises before anything is changed."""
         clip = self._require_midi_arrangement_clip(
             track,
             index,
@@ -566,7 +559,16 @@ class LiveBackendScenesArrangementMixin:
                     "clips (Live 12+)."
                 ),
             )
-        specs = tuple(self._ctx.services.clip_notes._note_specification(note) for note in notes)
+        clip_notes = self._ctx.services.clip_notes
+        return add_new_notes, tuple(clip_notes._note_specification(note) for note in notes)
+
+    def arrangement_clip_notes_add(
+        self,
+        track: int,
+        index: int,
+        notes: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        add_new_notes, specs = self._prepare_arrangement_note_write(track, index, notes)
         if specs:
             add_new_notes(specs)
         return {"track": track, "index": index, "note_count": len(specs)}
@@ -639,8 +641,11 @@ class LiveBackendScenesArrangementMixin:
         end_time: float | None,
         pitch: int | None,
     ) -> dict[str, Any]:
-        cleared = self.arrangement_clip_notes_clear(track, index, start_time, end_time, pitch)
-        added = self.arrangement_clip_notes_add(track, index, notes)
+        add_new_notes, specs = self._prepare_arrangement_note_write(track, index, notes)
+        with self._ctx._undo_step():
+            cleared = self.arrangement_clip_notes_clear(track, index, start_time, end_time, pitch)
+            if specs:
+                add_new_notes(specs)
         return {
             "track": track,
             "index": index,
@@ -648,7 +653,7 @@ class LiveBackendScenesArrangementMixin:
             "end_time": end_time,
             "pitch": pitch,
             "cleared_count": int(cleared["cleared_count"]),
-            "added_count": int(added["note_count"]),
+            "added_count": len(specs),
         }
 
     def arrangement_clip_notes_import_browser(
@@ -896,7 +901,8 @@ class LiveBackendScenesArrangementMixin:
 
     def arrangement_clip_gain_set(self, track: int, index: int, db: float) -> dict[str, Any]:
         clip = self._arrangement_clip_at(track, index)
-        shown = set_clip_gain_db(clip, float(db))
+        with self._ctx._undo_step():
+            shown = set_clip_gain_db(clip, float(db))
         return {"track": track, "index": index, "gain_db": shown, "gain": float(clip.gain)}
 
     def arrangement_clip_transpose_set(
@@ -940,7 +946,7 @@ class LiveBackendScenesArrangementMixin:
             create_audio_clip(audio_path, start_time)
             return self._created_arrangement_clip_index(track, start_time)
 
-        with _undo_step(self._ctx._song()):
+        with self._ctx._undo_step():
             delete_clip(clip)
             new_index = create_replacement_audio_clip(recreate, audio_path)
             new_clip = self._arrangement_clips(track)[new_index]
@@ -1131,15 +1137,20 @@ class LiveBackendScenesArrangementMixin:
         }
 
     def arrangement_from_session(self, scenes: list[dict[str, Any]]) -> dict[str, Any]:
+        # Every scene is checked before the first clip is written.
+        parsed_scenes = [self._scene_from_session_spec(scene_spec) for scene_spec in scenes]
+        for scene_index, _ in parsed_scenes:
+            self._ctx._scene_at(scene_index)
+        with self._ctx._undo_step():
+            return self._write_arrangement_from_session(parsed_scenes)
+
+    def _write_arrangement_from_session(self, scenes: list[tuple[int, float]]) -> dict[str, Any]:
         song = self._ctx._song()
         arrangement_cursor = 0.0
         scene_payloads: list[dict[str, Any]] = []
         total_created = 0
         total_notes_added = 0
-        for scene_spec in scenes:
-            scene_index, duration_beats = self._scene_from_session_spec(scene_spec)
-            self._ctx._scene_at(scene_index)
-
+        for scene_index, duration_beats in scenes:
             midi_created = 0
             audio_created = 0
             notes_added = 0

@@ -50,7 +50,7 @@ def _build_handlers() -> dict[str, Handler]:
     handlers.update(DEVICE_CONTROL_HANDLERS)
     handlers.update(ENVELOPE_HANDLERS)
     handlers.update(EXTENDED_HANDLERS)
-    handlers["execute_batch"] = make_execute_batch_handler(dispatch_command)
+    handlers["execute_batch"] = make_execute_batch_handler(dispatch_command, handlers)
     return handlers
 
 

@@ -200,6 +200,18 @@ class LiveBackendClipNotesMixin:
             "changed_count": len(modified),
         }
 
+    def _prepare_note_write(
+        self, clip_obj: Any, notes: list[dict[str, Any]]
+    ) -> tuple[Callable[[tuple[Any, ...]], Any], tuple[Any, ...]]:
+        """The clip's note writer and the built specs; raises before anything is changed."""
+        add_new_notes = getattr(clip_obj, "add_new_notes", None)
+        if not callable(add_new_notes):
+            raise _not_supported_by_live_api(
+                message="Clip extended note write API is not available in Live API",
+                hint="Use a Live version exposing clip.add_new_notes (Live 12+).",
+            )
+        return add_new_notes, tuple(self._note_specification(note) for note in notes)
+
     def add_notes_to_clip(
         self,
         track: int,
@@ -212,15 +224,9 @@ class LiveBackendClipNotesMixin:
                 message="No clip in slot",
                 hint="Create a clip in the target slot before adding notes.",
             )
-        clip_obj = slot.clip
-        add_new_notes = getattr(clip_obj, "add_new_notes", None)
-        if not callable(add_new_notes):
-            raise _not_supported_by_live_api(
-                message="Clip extended note write API is not available in Live API",
-                hint="Use a Live version exposing clip.add_new_notes (Live 12+).",
-            )
-        specs = tuple(self._note_specification(note) for note in notes)
-        add_new_notes(specs)
+        add_new_notes, specs = self._prepare_note_write(slot.clip, notes)
+        if specs:
+            add_new_notes(specs)
         return {"track": track, "clip": clip, "note_count": len(specs)}
 
     def update_clip_notes(
@@ -284,28 +290,14 @@ class LiveBackendClipNotesMixin:
         clip_obj = slot.clip
         assert clip_obj is not None
         filtered = self._filtered_clip_notes(clip_obj, start_time, end_time, pitch)
-        payload_notes = [
-            {
-                "note_id": int(note["note_id"]),
-                "pitch": int(note["pitch"]),
-                "start_time": float(note["start_time"]),
-                "duration": float(note["duration"]),
-                "velocity": int(note["velocity"]),
-                "mute": bool(note["mute"]),
-                "probability": float(note["probability"]),
-                "velocity_deviation": float(note["velocity_deviation"]),
-                "release_velocity": int(note["release_velocity"]),
-            }
-            for note in filtered
-        ]
         return {
             "track": track,
             "clip": clip,
             "start_time": start_time,
             "end_time": end_time,
             "pitch": pitch,
-            "notes": payload_notes,
-            "note_count": len(payload_notes),
+            "notes": filtered,
+            "note_count": len(filtered),
         }
 
     def clear_clip_notes(
@@ -346,8 +338,17 @@ class LiveBackendClipNotesMixin:
         end_time: float | None,
         pitch: int | None,
     ) -> dict[str, Any]:
-        cleared = self.clear_clip_notes(track, clip, start_time, end_time, pitch)
-        added = self.add_notes_to_clip(track, clip, notes)
+        slot = self._ctx._clip_slot_at(track, clip)
+        if not slot.has_clip:
+            raise _invalid_argument(
+                message="No clip in slot",
+                hint="Create a clip in the target slot before replacing notes.",
+            )
+        add_new_notes, specs = self._prepare_note_write(slot.clip, notes)
+        with self._ctx._undo_step():
+            cleared = self.clear_clip_notes(track, clip, start_time, end_time, pitch)
+            if specs:
+                add_new_notes(specs)
         return {
             "track": track,
             "clip": clip,
@@ -355,7 +356,7 @@ class LiveBackendClipNotesMixin:
             "end_time": end_time,
             "pitch": pitch,
             "cleared_count": int(cleared["cleared_count"]),
-            "added_count": int(added["note_count"]),
+            "added_count": len(specs),
         }
 
     def clip_notes_quantize(

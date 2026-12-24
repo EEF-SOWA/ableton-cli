@@ -554,7 +554,8 @@ def _handle_clip_color_get(backend: CommandBackend, args: dict[str, Any]) -> dic
 def _handle_clip_color_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
     track = _track_index("track", args.get("track"))
     clip = _track_index("clip", args.get("clip"))
-    return backend.clip_color_set(track, clip, int(args.get("color")))
+    color = _as_int("color", args.get("color"))
+    return backend.clip_color_set(track, clip, color)
 
 
 def _handle_clip_delete(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:

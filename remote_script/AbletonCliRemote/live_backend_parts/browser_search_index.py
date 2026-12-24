@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+#: Search indexes kept, one per searched path. Each can hold a whole browser category.
+_MAX_CACHED_SEARCH_INDEXES = 16
+
 
 class LiveBackendBrowserSearchIndexMixin:
-    _browser_search_index_cache: dict[str, list[dict[str, Any]]]
-
     def invalidate_browser_cache(self) -> dict[str, Any]:
         cache = self._ctx._browser_search_index_cache
         invalidated_keys = len(cache)
@@ -86,8 +87,11 @@ class LiveBackendBrowserSearchIndexMixin:
 
     def _browser_search_candidates(self, path: str | None) -> list[dict[str, Any]]:
         key = self._search_cache_key(path)
-        cached = self._ctx._browser_search_index_cache.get(key)
+        cache = self._ctx._browser_search_index_cache
+        cached = cache.pop(key, None)
         if cached is not None:
+            # Reinserted last, so the first key is always the least recently used.
+            cache[key] = cached
             return cached
 
         if path is None:
@@ -104,5 +108,7 @@ class LiveBackendBrowserSearchIndexMixin:
         for root in roots:
             indexed.extend(self._flatten_serialized_tree(root))
 
-        self._ctx._browser_search_index_cache[key] = indexed
+        cache[key] = indexed
+        while len(cache) > _MAX_CACHED_SEARCH_INDEXES:
+            del cache[next(iter(cache))]
         return indexed

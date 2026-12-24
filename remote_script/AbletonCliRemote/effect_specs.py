@@ -187,17 +187,18 @@ def canonicalize_effect_type(value: str) -> str:
 
 
 def detect_effect_type(device: Any) -> str | None:
-    labels = (
-        str(getattr(device, "name", "")),
-        str(getattr(device, "class_name", "")),
-        str(getattr(device, "class_display_name", "")),
-    )
-    normalized_labels = [_normalize_label(label) for label in labels if str(label).strip()]
-    for effect_type in SUPPORTED_EFFECT_TYPES:
-        if _is_excluded(effect_type, normalized_labels):
-            continue
-        if _matches_signature(effect_type, normalized_labels):
-            return effect_type
+    # Users can rename a device, so its own name only counts when the class matches no type.
+    class_labels = [
+        _normalize_label(str(getattr(device, attr, "")))
+        for attr in ("class_name", "class_display_name")
+    ]
+    name = _normalize_label(str(getattr(device, "name", "")))
+    for labels in (class_labels, [name]):
+        for effect_type in SUPPORTED_EFFECT_TYPES:
+            if _is_excluded(effect_type, [*class_labels, *labels]):
+                continue
+            if _matches_signature(effect_type, labels):
+                return effect_type
     return None
 
 

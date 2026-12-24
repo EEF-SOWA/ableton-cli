@@ -68,31 +68,14 @@ class LiveBackendClipEnvelopesMixin:
                 hint="Use a Live version exposing clip.create_automation_envelope (Live 12+).",
             )
 
-        if mode in {"replace", "events"}:
-            clear_envelope = getattr(clip_obj, "clear_envelope", None)
-            if callable(clear_envelope):
-                clear_envelope(target_param)
+        # An existing envelope shows whether Live can write breakpoints before it is cleared.
+        read_envelope = getattr(clip_obj, "automation_envelope", None)
+        existing = read_envelope(target_param) if callable(read_envelope) else None
+        if existing is not None:
+            self._require_event_api(existing)
 
-        envelope = create_automation_envelope(target_param)
-        if envelope is None:
-            raise _not_supported_by_live_api(
-                message="Live did not return an automation envelope for this parameter",
-                hint="Confirm the parameter is automatable and the clip is a session clip.",
-            )
-
-        create_event = getattr(envelope, "create_event", None)
-        delete_events_in_range = getattr(envelope, "delete_events_in_range", None)
-        if not callable(create_event) or not callable(delete_events_in_range):
-            raise _not_supported_by_live_api(
-                message="Clip envelope create_event/delete_events_in_range API is not available",
-                hint="Use a Live version exposing envelope.create_event (Live 12+).",
-            )
-        # A new envelope starts with a breakpoint at t=0 holding the current value; drop it so
-        # the points are the only breakpoints and Live interpolates between them. The end is
-        # padded so a single point at t=0 still clears it if Live treats the end as exclusive.
-        delete_events_in_range(min(points[0]["time"], 0.0), points[-1]["time"] + 1e-6)
-        for point in points:
-            create_envelope_event(envelope, point["time"], point["value"])
+        with self._ctx._undo_step():
+            self._rewrite_envelope(clip_obj, target_param, points)
 
         return {
             "track": track,
@@ -102,6 +85,38 @@ class LiveBackendClipEnvelopesMixin:
             "mode": mode,
             "point_count": len(points),
         }
+
+    @staticmethod
+    def _require_event_api(envelope: Any) -> None:
+        if not callable(getattr(envelope, "create_event", None)) or not callable(
+            getattr(envelope, "delete_events_in_range", None)
+        ):
+            raise _not_supported_by_live_api(
+                message="Clip envelope create_event/delete_events_in_range API is not available",
+                hint="Use a Live version exposing envelope.create_event (Live 12+).",
+            )
+
+    def _rewrite_envelope(
+        self, clip_obj: Any, target_param: Any, points: list[dict[str, float]]
+    ) -> None:
+        clear_envelope = getattr(clip_obj, "clear_envelope", None)
+        if callable(clear_envelope):
+            clear_envelope(target_param)
+
+        envelope = clip_obj.create_automation_envelope(target_param)
+        if envelope is None:
+            raise _not_supported_by_live_api(
+                message="Live did not return an automation envelope for this parameter",
+                hint="Confirm the parameter is automatable and the clip is a session clip.",
+            )
+
+        self._require_event_api(envelope)
+        # A new envelope starts with a breakpoint at t=0 holding the current value; drop it so
+        # the points are the only breakpoints and Live interpolates between them. The end is
+        # padded so a single point at t=0 still clears it if Live treats the end as exclusive.
+        envelope.delete_events_in_range(min(points[0]["time"], 0.0), points[-1]["time"] + 1e-6)
+        for point in points:
+            create_envelope_event(envelope, point["time"], point["value"])
 
     def clip_envelope_clear(
         self,

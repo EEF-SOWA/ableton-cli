@@ -49,14 +49,33 @@ def test_load_remote_config_partial_env_overrides_only_set_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "remote_config.json").write_text(
-        '{"host": "0.0.0.0", "port": 9999}',
+        '{"host": "0.0.0.0", "port": 9999, "auth_token": "secret"}',
         encoding="utf-8",
     )
     monkeypatch.setenv("ABLETON_CLI_REMOTE_PORT", "7000")
 
     config = load_remote_config(package_dir=tmp_path)
 
-    assert config == RemoteConfig(host="0.0.0.0", port=7000, auth_token=None)
+    assert config == RemoteConfig(host="0.0.0.0", port=7000, auth_token="secret")
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::"])
+def test_load_remote_config_requires_auth_token_off_loopback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setenv("ABLETON_CLI_REMOTE_HOST", host)
+
+    with pytest.raises(ValueError, match="auth_token"):
+        load_remote_config(package_dir=tmp_path)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+def test_load_remote_config_accepts_loopback_without_auth_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setenv("ABLETON_CLI_REMOTE_HOST", host)
+
+    assert load_remote_config(package_dir=tmp_path).host == host
 
 
 def test_load_remote_config_missing_file_is_ignored(tmp_path: Path) -> None:
