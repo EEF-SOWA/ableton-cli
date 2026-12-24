@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,11 @@ def import_beatgrid(project: str | Path, downbeats: str) -> dict[str, Any]:
             message="downbeats must be comma-separated numbers",
             hint="Use --downbeats '0.0,1.395,2.790'.",
         ) from exc
+    if not all(math.isfinite(item) for item in parsed):
+        raise remix_error(
+            message="downbeats must be finite numbers",
+            hint="Use --downbeats '0.0,1.395,2.790'.",
+        )
     manifest["downbeats"] = parsed
     save_manifest(manifest_path, manifest)
     return {"project": str(manifest_path), "downbeats": parsed, "downbeat_count": len(parsed)}
@@ -77,6 +83,11 @@ def analyze_audio(
     requested = [item.strip() for item in detect.split(",") if item.strip()]
     confidence: dict[str, float] = {}
     if manual_bpm is not None:
+        if not math.isfinite(manual_bpm) or manual_bpm <= 0:
+            raise remix_error(
+                message=f"manual_bpm must be a finite number > 0, got {manual_bpm}",
+                hint="Pass a positive --manual-bpm value.",
+            )
         manifest["detected_bpm"] = float(manual_bpm)
         confidence["bpm"] = 1.0
     if manual_key is not None:

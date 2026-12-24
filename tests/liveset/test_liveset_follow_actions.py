@@ -120,3 +120,14 @@ def test_cli_writes_follow_action_into_new_set(
     assert payload["result"]["updated"] == ["FollowActionA"]
     track = read_live_set_xml(out).find("LiveSet/Tracks/MidiTrack")
     assert _follow_action(_session_clip(track, 0))["FollowActionA"] == "6"
+
+
+@pytest.mark.parametrize("field", ["time", "chance_a", "chance_b"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_rejects_non_finite_numbers(live_set_factory, field: str, value: float) -> None:  # noqa: ANN001
+    document = load_live_set(live_set_factory(_spec()))
+    with pytest.raises(AppError) as exc:
+        write_follow_action(
+            document, AutomationScope("track", index=0), scene=0, start=None, **{field: value}
+        )
+    assert exc.value.error_code == "INVALID_ARGUMENT"

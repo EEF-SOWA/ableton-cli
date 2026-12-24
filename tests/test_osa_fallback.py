@@ -217,7 +217,7 @@ def test_freeze_does_not_fall_back_on_other_header_errors(
             raise OSError("Live got an error")
         return ""
 
-    with pytest.raises(OSError, match="Live got an error"):
+    with pytest.raises(AppError, match="Live got an error"):
         freeze_track(
             _Client(["Kick"]), 0, osascript=failing, click=lambda _p: None, sleep=lambda _s: None
         )

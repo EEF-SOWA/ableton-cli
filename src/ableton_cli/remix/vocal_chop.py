@@ -31,6 +31,11 @@ def build_vocal_chop(
     track_refs = dict(manifest.get("ableton_track_refs", {}))
     source_track = track_refs.get(source)
     target_track_index = track_refs.get(target_track or "vocal_chop")
+    if target_track is not None and type(target_track_index) is not int:
+        raise remix_error(
+            message=f"ableton_track_refs has no track index for {target_track!r}",
+            hint="Add the ref to ableton_track_refs in the manifest, or drop --target-track.",
+        )
     step_args: dict[str, Any] = {
         "source_path": asset["path"],
         "grid": slice_grid,

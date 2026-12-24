@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from ableton_cli.errors import AppError
+
 
 def _write_sine(path: Path, *, amp: float = 0.35, seconds: float = 0.5) -> None:
     sample_rate = 48000
@@ -230,3 +232,32 @@ def test_pin_steps_to_inserted_devices_targets_the_new_devices_not_older_ones() 
         ("master_effect_limiter_set", 4),
     ]
     assert steps[1]["args"]["device_ref"] == {"mode": "query", "query": "Utility"}
+
+
+def test_mastering_qa_matches_a_render_given_through_another_path(tmp_path: Path) -> None:
+    from ableton_cli.remix.mastering import add_report, plan_chain, run_mastering_qa
+
+    manifest_path, render = _project(tmp_path)
+    plan_chain(manifest_path, chain="limiter")
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path)
+    report = _write_report(tmp_path / "l.json", _loudness_report(link / render.name))
+    add_report(manifest_path, kind="loudness", report=report)
+
+    qa = run_mastering_qa(manifest_path, render=tmp_path / "proj" / ".." / render.name)
+
+    assert "missing_loudness_report" not in {error["code"] for error in qa["errors"]}
+
+
+@pytest.mark.parametrize("content", [b"{broken", b"\xff\xfe"])
+def test_mastering_qa_reports_a_corrupt_report_file(tmp_path: Path, content: bytes) -> None:
+    from ableton_cli.remix.mastering import add_report, run_mastering_qa
+
+    manifest_path, render = _project(tmp_path)
+    report = _write_report(tmp_path / "l.json", _loudness_report(render))
+    add_report(manifest_path, kind="loudness", report=report)
+    report.write_bytes(content)
+
+    with pytest.raises(AppError, match="not valid JSON") as exc:
+        run_mastering_qa(manifest_path, render=render)
+    assert exc.value.error_code == "INVALID_ARGUMENT"

@@ -132,7 +132,7 @@ def add_report(project: str | Path, *, kind: str, report: str | Path) -> dict[st
     record = _report_record(
         kind=kind,
         path=report_path,
-        source_audio_path=Path(str(payload[_REPORT_SOURCE_FIELD[kind]])).expanduser(),
+        source_audio_path=Path(str(payload[_REPORT_SOURCE_FIELD[kind]])).expanduser().resolve(),
         payload=payload,
     )
     manifest.setdefault("analysis_reports", []).append(record)
@@ -148,9 +148,9 @@ def _read_report(report_path: Path) -> dict[str, Any]:
         )
     try:
         payload = json.loads(report_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:  # also bytes that are not UTF-8
         raise remix_error(
-            message=f"report is not valid JSON: {report_path} ({exc.msg})",
+            message=f"report is not valid JSON: {report_path} ({exc})",
             hint="Pass the --report-out path of an analysis command.",
         ) from exc
     if not isinstance(payload, dict):
@@ -244,7 +244,7 @@ def run_mastering_qa(
     warnings: list[dict[str, str]] = []
     targets = manifest.get("mastering_targets") or {}
 
-    render_path = Path(render).expanduser() if render is not None else None
+    render_path = Path(render).expanduser().resolve() if render is not None else None
     if render_path is not None and not render_path.exists():
         errors.append(
             {"code": "missing_render", "message": f"Render file not found: {render_path}"}
@@ -483,7 +483,8 @@ def _latest_report(
         if item.get("kind") == kind
         and (
             source_audio_path is None
-            or Path(str(item.get("source_audio_path", ""))).expanduser() == source_audio_path
+            or Path(str(item.get("source_audio_path", ""))).expanduser().resolve()
+            == source_audio_path
         )
     ]
     if not reports:
@@ -497,8 +498,7 @@ def _load_report_payload(report: dict[str, Any] | None) -> dict[str, Any] | None
     path = Path(str(report.get("path", ""))).expanduser()
     if not path.exists():
         return None
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return payload if isinstance(payload, dict) else None
+    return _read_report(path)
 
 
 def _now() -> str:

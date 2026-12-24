@@ -262,3 +262,45 @@ def test_cli_falls_back_to_the_window_unless_headless(
         assert res.exit_code == ExitCode.INVALID_ARGUMENT.value
         error = json.loads(res.stdout)["error"]
         assert error["details"]["reason"] == "not_supported_by_live_api"
+
+
+def test_cue_routing_set_stops_when_live_loses_the_front() -> None:
+    window = _cue_window()
+
+    def osascript(script: str) -> str:
+        if "key code" in script:
+            assert script.count("frontmost of process") == script.count("key code")
+            return "not_frontmost\n"
+        return window(script)
+
+    with pytest.raises(AppError, match="not the frontmost app"):
+        cue_routing_set(_FakeClient(window), "2", osascript=osascript, sleep=_no_wait)
+
+
+def test_cue_routing_set_restores_and_times_out_at_the_deadline() -> None:
+    window = _cue_window(current=0)
+    ticks = iter([0.0, 1.0, 2.0, 1000.0])
+    with pytest.raises(AppError) as exc:
+        cue_routing_set(
+            _FakeClient(window),
+            "2",
+            osascript=window,
+            sleep=_no_wait,
+            clock=lambda: next(ticks),
+        )
+    assert exc.value.error_code == ErrorCode.TIMEOUT
+    assert exc.value.details["seen"] == ["1/2", "1"]
+    assert window.choosers[CUE_OUT].current == 0
+
+
+def test_cue_routing_set_names_the_original_when_the_walk_breaks() -> None:
+    window = _cue_window(current=2)
+
+    def osascript(script: str) -> str:
+        if script.count("key code") == 3:
+            return "not_frontmost\n"
+        return window(script)
+
+    with pytest.raises(AppError, match="not the frontmost app") as exc:
+        cue_routing_set(_FakeClient(window), "Ext. Out", osascript=osascript, sleep=_no_wait)
+    assert exc.value.details == {"original": "2", "seen": ["1/2"]}

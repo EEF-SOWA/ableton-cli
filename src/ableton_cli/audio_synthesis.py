@@ -25,7 +25,7 @@ class AudioSynthesisError(ValueError):
 def load_audio_spec(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise AudioSynthesisError(f"spec file could not be read: {path}") from exc
     suffix = path.suffix.lower()
     try:
@@ -35,6 +35,26 @@ def load_audio_spec(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise AudioSynthesisError("audio spec must decode to an object")
     return payload
+
+
+def _number(value: object, name: str) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise AudioSynthesisError(f"{name} must be a number, got {value!r}") from exc
+    if not math.isfinite(number):
+        raise AudioSynthesisError(f"{name} must be finite, got {value!r}")
+    return number
+
+
+def _seed(value: Any) -> int:
+    # Not through float: integers above 2**53 would collide.
+    try:
+        if isinstance(value, bool):
+            raise TypeError("bool is not a seed")
+        return int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise AudioSynthesisError(f"seed must be an integer, got {value!r}") from exc
 
 
 def _envelope(
@@ -85,15 +105,15 @@ def _layer_freqs(layer: dict[str, Any]) -> tuple[float, float]:
     if isinstance(freq_raw, list):
         if len(freq_raw) != 2:
             raise AudioSynthesisError("freq sweep must be [start_hz, end_hz]")
-        return float(freq_raw[0]), float(freq_raw[1])
-    val = float(freq_raw)
+        return _number(freq_raw[0], "freq"), _number(freq_raw[1], "freq")
+    val = _number(freq_raw, "freq")
     return val, val
 
 
 def _lowpass_alpha(lowpass_hz: object, sample_rate: int) -> float | None:
     if lowpass_hz is None:
         return None
-    rc = 1.0 / (2.0 * math.pi * max(1.0, float(lowpass_hz)))  # type: ignore[arg-type]
+    rc = 1.0 / (2.0 * math.pi * max(1.0, _number(lowpass_hz, "lowpass_hz")))
     dt = 1.0 / sample_rate
     return dt / (rc + dt)
 
@@ -109,20 +129,24 @@ def _layer_settings(layer: dict[str, Any], duration_sec: float, sample_rate: int
     if kind not in _OSC_TYPES:
         raise AudioSynthesisError(f"unsupported oscillator type: {kind!r}")
     f_start, f_end = _layer_freqs(layer)
-    drive = float(layer.get("drive", 0.0))
+
+    def number(name: str, default: float) -> float:
+        return _number(layer.get(name, default), name)
+
+    drive = number("drive", 0.0)
     return {
         "kind": kind,
         "f_start": f_start,
         "f_end": f_end,
-        "attack": float(layer.get("attack", 0.002)),
-        "decay": float(layer.get("decay", duration_sec)),
-        "sustain": float(layer.get("sustain", 0.0)),
-        "release": float(layer.get("release", min(0.02, duration_sec * 0.25))),
+        "attack": number("attack", 0.002),
+        "decay": number("decay", duration_sec),
+        "sustain": number("sustain", 0.0),
+        "release": number("release", min(0.02, duration_sec * 0.25)),
         "drive": drive,
         "drive_norm": math.tanh(1.0 + drive * 4.0) if drive > 0.0 else 1.0,
-        "gain": float(layer.get("gain", 1.0)),
-        "mod_ratio": float(layer.get("mod_ratio", 2.0)),
-        "mod_index": float(layer.get("mod_index", 1.0)),
+        "gain": number("gain", 1.0),
+        "mod_ratio": number("mod_ratio", 2.0),
+        "mod_index": number("mod_index", 1.0),
         "alpha": _lowpass_alpha(layer.get("lowpass_hz"), sample_rate),
     }
 
@@ -212,8 +236,8 @@ def _write_wav(out_path: Path, mix: list[float], sample_rate: int) -> str:
 
 
 def _validate_render_spec(spec: dict[str, Any]) -> tuple[int, float, int, list[Any]]:
-    sample_rate = int(spec.get("sample_rate", 44100))
-    duration_sec = float(spec.get("duration_sec", 0.5))
+    sample_rate = int(_number(spec.get("sample_rate", 44100), "sample_rate"))
+    duration_sec = _number(spec.get("duration_sec", 0.5), "duration_sec")
     if sample_rate < 8000 or sample_rate > 192000:
         raise AudioSynthesisError(f"sample_rate out of range: {sample_rate}")
     if duration_sec <= 0 or duration_sec > 60.0:
@@ -234,20 +258,29 @@ def render_audio_spec(
 ) -> dict[str, Any]:
     """Render a synthesis spec dict to a 16-bit mono WAV file."""
     sample_rate, duration_sec, frames, layers = _validate_render_spec(spec)
-    eff_seed = seed if seed is not None else int(spec.get("seed", 0))
-    mix = _mix_layers(
-        layers,
-        frames=frames,
-        sample_rate=sample_rate,
-        duration_sec=duration_sec,
-        rng=random.Random(eff_seed),
-    )
+    eff_seed = seed if seed is not None else _seed(spec.get("seed", 0))
     norm = spec.get("normalize_peak")
+    if norm is not None:
+        norm = _number(norm, "normalize_peak")
+    try:
+        mix = _mix_layers(
+            layers,
+            frames=frames,
+            sample_rate=sample_rate,
+            duration_sec=duration_sec,
+            rng=random.Random(eff_seed),
+        )
+    except AudioSynthesisError:
+        raise
+    except (ValueError, OverflowError) as exc:
+        raise AudioSynthesisError(f"spec values are too large to render: {exc}") from exc
+    if not all(math.isfinite(sample) for sample in mix):
+        raise AudioSynthesisError("spec values are too large to render")
     peak = max((abs(s) for s in mix), default=0.0)
     if norm is not None and peak > 0.0:
-        scale = float(norm) / peak
+        scale = norm / peak
         mix = [s * scale for s in mix]
-        peak = float(norm)
+        peak = norm
     return {
         "out": str(out_path),
         "sample_rate": sample_rate,

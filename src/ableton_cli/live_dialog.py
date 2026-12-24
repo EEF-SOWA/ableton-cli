@@ -71,10 +71,46 @@ class LiveDialog:
         }
 
 
-def _osascript(script: str) -> str:
-    result = subprocess.run(
-        ["osascript", "-e", script], capture_output=True, text=True, timeout=15, check=False
+def _failed(message: str, hint: str, code: ErrorCode = ErrorCode.INTERNAL_ERROR) -> AppError:
+    exit_codes = {
+        ErrorCode.CONFIG_INVALID: ExitCode.CONFIG_INVALID,
+        ErrorCode.INVALID_ARGUMENT: ExitCode.INVALID_ARGUMENT,
+        ErrorCode.TIMEOUT: ExitCode.TIMEOUT,
+    }
+    return AppError(
+        error_code=code,
+        message=message,
+        hint=hint,
+        exit_code=exit_codes.get(code, ExitCode.EXECUTION_FAILED),
     )
+
+
+def run_helper(cmd: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run a system helper; a missing, stuck or unrunnable one is an AppError.
+
+    The exit status is left to the caller.
+    """
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+    except FileNotFoundError as error:
+        raise _failed(
+            f"{cmd[0]!r} was not found",
+            f"Install {cmd[0]} or put it on PATH, then retry.",
+            ErrorCode.CONFIG_INVALID,
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise _failed(
+            f"{cmd[0]!r} did not finish within {timeout:g}s",
+            "Live may still be working or waiting on a dialog. Check its window, then retry.",
+            ErrorCode.TIMEOUT,
+        ) from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise _failed(f"{cmd[0]!r} could not run: {error}", "Check the helper's setup.") from error
+
+
+def _osascript(script: str, *, timeout: float = 15) -> str:
+    """Run a script; a script error raises OSError so callers can spot a missing AX grant."""
+    result = run_helper(["osascript", "-e", script], timeout=timeout)
     if result.returncode != 0:
         raise OSError(result.stderr.strip() or "osascript failed")
     return result.stdout
@@ -87,12 +123,7 @@ def _is_assistive_denied(error: OSError) -> bool:
 
 def _agent_desktop(args: list[str]) -> dict[str, Any]:
     """Run agent-desktop and return its envelope's data; a failure raises OSError."""
-    try:
-        result = subprocess.run(
-            ["agent-desktop", *args], capture_output=True, text=True, timeout=30, check=False
-        )
-    except subprocess.SubprocessError as error:
-        raise OSError(str(error)) from error
+    result = run_helper(["agent-desktop", *args], timeout=30)
     try:
         envelope = json.loads(result.stdout)
     except ValueError as error:
@@ -183,21 +214,33 @@ def parse_dialog(output: str) -> LiveDialog | None:
 def read_live_dialog(
     osascript: Callable[[str], str] = _osascript,
     desktop: Callable[[list[str]], dict[str, Any]] = _agent_desktop,
+    *,
+    strict: bool = False,
 ) -> LiveDialog | None:
-    """Return the blocking dialog, or None when there is none or it cannot be read.
+    """Return the blocking dialog, or None when there is none.
 
     Without the osascript Accessibility grant, the dialog is read through agent-desktop.
+    When Live's window cannot be read, strict raises; otherwise (doctor) the answer is None.
     """
     if sys.platform != "darwin":
         return None
     try:
-        return parse_dialog(osascript(_READ_SCRIPT))
-    except OSError as error:
-        if not _is_assistive_denied(error):
-            return None
-    except subprocess.SubprocessError:
-        return None
-    return _read_dialog_accessibility(desktop)
+        try:
+            return parse_dialog(osascript(_READ_SCRIPT))
+        except OSError as error:
+            if not _is_assistive_denied(error):
+                raise
+        return _read_dialog_accessibility(desktop)
+    except AppError:
+        if strict:
+            raise
+    except (OSError, subprocess.SubprocessError) as error:
+        if strict:
+            raise _failed(
+                f"Could not read Live's window: {error}",
+                "Check that Live is running and the terminal has Accessibility permission.",
+            ) from error
+    return None
 
 
 def click_recover(
@@ -211,7 +254,7 @@ def click_recover(
     With dismiss_ok, a dialog with a single button ("Audio is disabled") is closed too.
     False when no such dialog is showing; dialogs with a real choice are left alone.
     """
-    dialog = read_live_dialog(osascript)
+    dialog = read_live_dialog(osascript, strict=True)
     if dialog is None:
         return False
     if dialog.is_recovery:
@@ -228,6 +271,12 @@ def click_recover(
 
 
 def _escape_applescript_string(value: str) -> str:
+    if "\n" in value or "\r" in value:
+        raise _failed(
+            f"Text for Live's window must not contain line breaks: {value!r}",
+            "Use a name or path on one line.",
+            ErrorCode.INVALID_ARGUMENT,
+        )
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -243,10 +292,41 @@ def click_button(
             f'tell application "System Events" to tell process "{PROCESS_NAME}" to click '
             f'(first button of group 1 of window 1 whose description is "{escaped}")'
         )
+        return
     except OSError as error:
         if not _is_assistive_denied(error):
-            raise
+            raise _click_failed(label, error) from error
+    try:
         _click_button_accessibility(label, desktop)
+    except OSError as error:
+        raise _click_failed(label, error) from error
+
+
+def _click_failed(label: str, error: OSError) -> AppError:
+    return _failed(
+        f"Could not click {label!r} in Live's dialog: {error}", "Answer the dialog in Live."
+    )
+
+
+def require_frontmost(osascript: Callable[[str], str] = _osascript) -> None:
+    """Fail unless Live has the keyboard: posted keys go to whichever app is in front."""
+    script = f'tell application "System Events" to return frontmost of process "{PROCESS_NAME}"'
+    try:
+        front = osascript(script).strip() == "true"
+    except OSError as error:
+        raise _failed(
+            f"Could not check that Live is in front: {error}",
+            "Check that Live is running, then retry.",
+        ) from error
+    if not front:
+        raise not_frontmost()
+
+
+def not_frontmost() -> AppError:
+    return _failed(
+        "Live is not the frontmost app, so no more keys were sent",
+        "Leave Live in front until the command ends, then retry.",
+    )
 
 
 # Dialog policy for open/save/restart. Matched case-insensitively on the dialog text; the first
@@ -292,10 +372,15 @@ def dialog_kind(dialog: LiveDialog) -> str | None:
     return kind
 
 
-def choose_button(dialog: LiveDialog, *, recover: bool, unsaved: str) -> str | None:
-    """The button the policy presses, or None when the dialog needs a human."""
+def choose_button(dialog: LiveDialog, *, recover: bool | None, unsaved: str) -> str | None:
+    """The button the policy presses, or None when the dialog needs a human.
+
+    recover None leaves the crash-recovery dialog to the human.
+    """
     kind = dialog_kind(dialog)
-    if kind == "recovery":
+    if kind == "recovery" and recover is None:
+        wanted = []
+    elif kind == "recovery":
         wanted = [b for b in dialog.buttons if (b.lower() in DIALOG_BUTTONS["recover"]) == recover]
     elif kind == "unsaved":
         wanted = (
@@ -313,7 +398,7 @@ def choose_button(dialog: LiveDialog, *, recover: bool, unsaved: str) -> str | N
 def answer_dialog(
     handled: list[dict[str, Any]],
     *,
-    recover: bool = False,
+    recover: bool | None = False,
     unsaved: str = "fail",
     read: Callable[[], LiveDialog | None] = read_live_dialog,
     click: Callable[[str], None] = click_button,
@@ -347,8 +432,16 @@ def answer_dialog(
                 "handled": handled,
             },
         )
-    click(label)
-    handled.append({"text": dialog.message, "buttons": list(dialog.buttons), "clicked": label})
+    entry = {"text": dialog.message, "buttons": list(dialog.buttons), "clicked": label}
+    if handled and handled[-1] == {**entry, "click_error": handled[-1].get("click_error")}:
+        handled.pop()  # the same dialog again after a failed click
+    # Recorded first: a click can fail after it closed the dialog.
+    handled.append(entry)
+    try:
+        click(label)
+    except AppError as error:
+        entry["click_error"] = error.message
+        raise
     return True
 
 
@@ -356,7 +449,7 @@ def handle_dialogs(
     done: Callable[[], bool],
     *,
     timeout: float,
-    recover: bool = False,
+    recover: bool | None = False,
     unsaved: str = "fail",
     read: Callable[[], LiveDialog | None] = read_live_dialog,
     click: Callable[[str], None] = click_button,
@@ -367,16 +460,33 @@ def handle_dialogs(
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Answer dialogs until none shows and done() holds, or until timeout seconds pass.
 
-    Returns whether done() was reached and every dialog handled so far.
+    Returns whether done() was reached and every dialog handled so far. Live's window can be
+    unreadable for a while as it starts or loads, so that is an error only at the timeout.
     """
     handled = [] if handled is None else handled
     # A wall-clock deadline: read() and done() can each block for seconds.
     deadline = clock() + timeout
     while True:
-        answered = answer_dialog(handled, recover=recover, unsaved=unsaved, read=read, click=click)
-        if not answered and done():
-            return True, handled
+        failure: AppError | None = None
+        answered = False
+        try:
+            answered = answer_dialog(
+                handled, recover=recover, unsaved=unsaved, read=read, click=click
+            )
+        except AppError as error:
+            if error.error_code == ErrorCode.CONFIRMATION_REQUIRED:
+                raise
+            failure = error
+        try:
+            if not answered and done():
+                return True, handled
+        except AppError as error:
+            if error.error_code == ErrorCode.CONFIG_INVALID:
+                raise
+            failure = error
         if clock() >= deadline:
+            if failure is not None:
+                raise failure
             return False, handled
         sleep(interval)
 
@@ -394,11 +504,19 @@ def wait_and_recover(
 
     After an answer, keeps polling for follow_up more seconds: a second dialog can follow.
     Stops answering after max_clicks so a dialog that never closes cannot loop forever.
+    Best effort: a dialog that cannot be read or clicked counts as not answered.
     """
+
+    def _clicked() -> bool:
+        try:
+            return click()
+        except AppError:
+            return False
+
     waited = 0.0
     clicks = 0
     while True:
-        if clicks < max_clicks and click():
+        if clicks < max_clicks and _clicked():
             clicks += 1
             wait_seconds = waited + follow_up
         if waited >= wait_seconds:

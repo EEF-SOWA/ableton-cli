@@ -128,3 +128,15 @@ def test_cli_groove_extract_rejects_bad_grid(
     )
     assert res.exit_code == 2
     assert json.loads(res.stdout)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_export_rejects_a_negative_start_without_writing(tmp_path: Path) -> None:
+    from ableton_cli.midi_export import _vlq
+
+    note = {"pitch": 60, "start_time": -0.5, "duration": 1.0, "velocity": 100}
+    out = tmp_path / "a.mid"
+    with pytest.raises(MidiExportError, match="start_time must be >= 0"):
+        export_midi([note], out_path=out)
+    assert not out.exists()
+    with pytest.raises(MidiExportError):
+        _vlq(-1)

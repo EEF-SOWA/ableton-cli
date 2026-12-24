@@ -71,3 +71,51 @@ def test_cli_audio_render_from_toml_spec(tmp_path: Path) -> None:
     assert payload["ok"] is True
     assert payload["command"] == "audio render"
     assert out_wav.is_file()
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"sample_rate": "fast"},
+        {"sample_rate": float("nan")},
+        {"duration_sec": float("inf")},
+        {"duration_sec": None},
+        {"seed": []},
+        {"freq": "a"},
+        {"freq": [1, float("nan")]},
+        {"layers": [{"gain": {}}]},
+        {"lowpass_hz": "x"},
+        {"normalize_peak": float("nan")},
+        {"freq": 1e308, "mod_ratio": 1e308, "type": "fm"},
+    ],
+)
+def test_render_reports_bad_numbers_as_spec_errors(tmp_path: Path, spec: dict) -> None:
+    out = tmp_path / "a.wav"
+    with pytest.raises(AudioSynthesisError):
+        render_audio_spec({"duration_sec": 0.01, "sample_rate": 8000, **spec}, out_path=out)
+    assert not out.exists()
+
+
+def test_large_integer_seeds_stay_distinct(tmp_path: Path) -> None:
+    spec = {"type": "noise", "duration_sec": 0.01, "sample_rate": 8000}
+    first, second = (
+        render_audio_spec({**spec, "seed": seed}, out_path=tmp_path / "a.wav")
+        for seed in (2**53, 2**53 + 1)
+    )
+    assert (first["seed"], second["seed"]) == (2**53, 2**53 + 1)
+    assert first["sha256"] != second["sha256"]
+
+
+@pytest.mark.parametrize("seed", [True, None, "x", float("nan"), float("inf")])
+def test_render_rejects_a_bad_seed(tmp_path: Path, seed: object) -> None:
+    with pytest.raises(AudioSynthesisError, match="seed must be an integer"):
+        render_audio_spec({"seed": seed}, out_path=tmp_path / "a.wav")
+
+
+def test_a_spec_that_is_not_utf8_is_a_spec_error(tmp_path: Path) -> None:
+    from ableton_cli.audio_synthesis import load_audio_spec
+
+    path = tmp_path / "a.json"
+    path.write_bytes('{"name": "é"}'.encode("latin-1"))
+    with pytest.raises(AudioSynthesisError, match="could not be read"):
+        load_audio_spec(path)

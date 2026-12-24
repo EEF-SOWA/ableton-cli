@@ -4,32 +4,33 @@ Live loads Remote Scripts at launch, so installing a new version while Live runs
 does nothing until a restart. Live is asked to quit normally first; only when it
 is still running after the grace period is it force-killed. A quit request that fails or
 times out (Live is stuck on a dialog) counts as ignored. A force-kill can
-trigger Live's session-recovery dialog on the next launch, so callers must opt in.
+trigger Live's session-recovery dialog on the next launch and loses unsaved work, so
+callers can forbid it with allow_force_kill=False.
 """
 
 from __future__ import annotations
 
-import subprocess
 import time
 from collections.abc import Callable
 from typing import Any
 
 from .errors import AppError, ErrorCode, ExitCode
+from .live_dialog import run_helper
 
 DEFAULT_APP = "Ableton Live 12 Suite"
 DEFAULT_GRACE_SECONDS = 10.0
 
 
 def _run(cmd: list[str]) -> None:
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=15)
-    except (OSError, subprocess.SubprocessError) as exc:
+    result = run_helper(cmd, timeout=15)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit status {result.returncode}"
         raise AppError(
             error_code=ErrorCode.INTERNAL_ERROR,
-            message=f"command {cmd[0]!r} failed: {exc}",
+            message=f"command {cmd[0]!r} failed: {detail}",
             hint="Check that Live is installed and the app name matches --app.",
             exit_code=ExitCode.EXECUTION_FAILED,
-        ) from exc
+        )
 
 
 def _quit(app: str, pgrep: Callable[[str], list[int]], run: Callable[[list[str]], None]) -> None:
@@ -74,12 +75,14 @@ def app_pids(app: str, ps_output: str) -> list[int]:
 def default_pgrep(app: str) -> list[int]:
     # Not `pgrep -f`: that regex matches any command line mentioning the name,
     # and every match is force-killed.
-    result = subprocess.run(
-        ["ps", "-axo", "pid=,comm="],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
+    result = run_helper(["ps", "-axo", "pid=,comm="], timeout=10)
+    if result.returncode != 0:
+        raise AppError(
+            error_code=ErrorCode.INTERNAL_ERROR,
+            message=f"could not list running apps: {result.stderr.strip()}",
+            hint="Check that 'ps -axo pid=,comm=' works in this terminal.",
+            exit_code=ExitCode.EXECUTION_FAILED,
+        )
     return app_pids(app, result.stdout)
 
 
@@ -98,8 +101,11 @@ def restart_live(
     recover_dialog: Callable[[], bool] | None = None,
     quit_dialogs: Callable[[], object] | None = None,
     headless: bool = False,
+    allow_force_kill: bool = True,
 ) -> dict[str, Any]:
-    """Quit Live, wait up to the grace period, force-kill stragglers, and relaunch."""
+    """Quit Live, wait up to the grace period, force-kill stragglers, and relaunch.
+
+    With allow_force_kill False, a Live that is still running raises TIMEOUT instead."""
     if pgrep is None:
         pgrep = default_pgrep
 
@@ -118,6 +124,20 @@ def restart_live(
         sleep(0.5)
     pids = pgrep(app)
     forced = bool(pids)
+    if pids and not allow_force_kill:
+        raise AppError(
+            error_code=ErrorCode.TIMEOUT,
+            message=(
+                f"Live is still running {grace_seconds:g}s after the quit request; it was not "
+                "force-killed because that loses unsaved work"
+            ),
+            hint=(
+                "Answer any dialog in Live and let it quit, then retry. To force it, pass "
+                "--unsaved discard --yes."
+            ),
+            exit_code=ExitCode.TIMEOUT,
+            details={"pids": pids},
+        )
     if pids:
         _force_kill(pids, run)
         sleep(1.0)

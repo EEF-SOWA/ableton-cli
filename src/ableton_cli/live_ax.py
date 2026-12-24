@@ -14,8 +14,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .errors import AppError, ErrorCode, ErrorDetailReason
-from .live_dialog import PROCESS_NAME, _escape_applescript_string
+from .errors import AppError, ErrorCode, ErrorDetailReason, ExitCode
+from .live_dialog import PROCESS_NAME, _escape_applescript_string, not_frontmost
+from .live_dialog import _osascript as _run_osascript
 from .live_menu import _fail, _select_clip
 from .live_restart import DEFAULT_APP
 
@@ -23,6 +24,7 @@ CUE_OUT = "SessionView.MainTrack.Mixer.CueOut"
 GROOVE_CHOOSER = "ClipDetailView.MainProperties.ClipGrooveView.GrooveChooser"
 _KEY_HOME, _KEY_DOWN, _KEY_RETURN = 115, 125, 36
 _MAX_ITEMS = 64
+_WALK_SECONDS = 180.0
 _AX_HINT = (
     "Allow the terminal app under System Settings > Privacy & Security > Accessibility, "
     "and check that Live is running."
@@ -57,12 +59,7 @@ end tell
 
 def _osascript(script: str) -> str:
     # Walking Live's whole accessibility tree takes seconds, so allow longer than a dialog read.
-    result = subprocess.run(
-        ["osascript", "-e", script], capture_output=True, text=True, timeout=60, check=False
-    )
-    if result.returncode != 0:
-        raise OSError(result.stderr.strip() or "osascript failed")
-    return result.stdout
+    return _run_osascript(script, timeout=60)
 
 
 def gui_fallback_allowed(error: AppError, *, headless: bool) -> bool:
@@ -105,8 +102,11 @@ def ax_press(identifier: str, osascript: Callable[[str], str] = _osascript) -> b
 
 
 def press_keys(codes: list[int], osascript: Callable[[str], str] = _osascript) -> None:
-    lines = "\n".join(f"  key code {code}\n  delay 0.05" for code in codes)
-    _run(f'tell application "System Events"\n{lines}\nend tell', osascript)
+    # Keys go to whichever app is in front, so check before each one that it is still Live.
+    guard = f'  if not (frontmost of process "{PROCESS_NAME}") then return "not_frontmost"'
+    lines = "\n".join(f"{guard}\n  key code {code}\n  delay 0.05" for code in codes)
+    if _run(f'tell application "System Events"\n{lines}\nend tell', osascript) == "not_frontmost":
+        raise not_frontmost()
 
 
 def _missing(what: str, hint: str) -> AppError:
@@ -163,8 +163,10 @@ def cue_routing_set(
     *,
     osascript: Callable[[str], str] = _osascript,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Step through Cue Out's items until it shows `routing`; restore it if none does."""
+    deadline = clock() + _WALK_SECONDS
     original = _cue_value(client, osascript, sleep)
     if original == routing:
         return {"routing": routing, "available_routings": None}
@@ -177,18 +179,35 @@ def cue_routing_set(
         )
 
     seen: list[str] = []
-    for steps in range(_MAX_ITEMS):
-        choose(steps)
-        if _settings_closed(osascript):
-            break  # past the last routing: Live opened Configure... (the Settings window)
-        value = _cue_value(client, osascript, sleep)
-        if value == routing:
-            return {"routing": value, "available_routings": None}
-        if seen and value == seen[-1]:
-            break  # Down no longer moves: the list ended
-        seen.append(value)
-    if original in seen:
-        choose(seen.index(original))
+    timed_out = False
+    try:
+        for steps in range(_MAX_ITEMS):
+            if clock() >= deadline:
+                timed_out = True
+                break
+            choose(steps)
+            if _settings_closed(osascript):
+                break  # past the last routing: Live opened Configure... (the Settings window)
+            value = _cue_value(client, osascript, sleep)
+            if value == routing:
+                return {"routing": value, "available_routings": None}
+            if seen and value == seen[-1]:
+                break  # Down no longer moves: the list ended
+            seen.append(value)
+        if original in seen:
+            choose(seen.index(original))
+    except AppError as error:
+        # The walk may have left another routing set; name the one to go back to.
+        error.details = {**error.details, "original": original, "seen": seen}
+        raise
+    if timed_out:
+        raise AppError(
+            error_code=ErrorCode.TIMEOUT,
+            message=f"Cue routing {routing!r} was not reached within {_WALK_SECONDS:.0f}s",
+            hint=f"Check Cue Out in Live; it was {original!r} before. Then retry.",
+            exit_code=ExitCode.TIMEOUT,
+            details={"original": original, "seen": seen},
+        )
     raise _fail(
         f"Unsupported cue routing: {routing}",
         f"Use one of the exact routing names: {', '.join(seen)}",

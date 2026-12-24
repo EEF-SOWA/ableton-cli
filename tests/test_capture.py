@@ -137,7 +137,9 @@ def test_capture_session_call_sequence_and_wait_duration() -> None:
         "transport_stop",
         "song_info",
         "clip_file_path_get",
+        "track_arm_set",
     ]
+    assert client.calls[-1] == ("track_arm_set", {"mode": "index", "index": 0}, False)
     # One bar of pre-roll plus the 8 captured bars, at 2 s per bar.
     assert waits == [2.0 + 16.0 + 1.0]
     assert result["wait_seconds"] == 16.0
@@ -198,7 +200,11 @@ def test_interrupted_capture_stops_the_clip_and_the_transport() -> None:
             recorded_seconds_fn=recorded_seconds,
         )
 
-    assert [call[0] for call in client.calls][-2:] == ["stop_clip", "transport_stop"]
+    assert [call[0] for call in client.calls][-3:] == [
+        "stop_clip",
+        "transport_stop",
+        "track_arm_set",
+    ]
 
 
 def test_interrupt_during_transport_play_still_stops_the_transport() -> None:
@@ -212,7 +218,7 @@ def test_interrupt_during_transport_play_still_stops_the_transport() -> None:
     with pytest.raises(KeyboardInterrupt):
         capture_session(client, track=0, slot=0, bars=8, start=32.0, wait_fn=lambda _s: None)
 
-    assert [call[0] for call in client.calls][-1] == "transport_stop"
+    assert [call[0] for call in client.calls][-2:] == ["transport_stop", "track_arm_set"]
 
 
 def test_interrupt_before_the_clip_fires_still_stops_the_transport() -> None:
@@ -228,7 +234,7 @@ def test_interrupt_before_the_clip_fires_still_stops_the_transport() -> None:
 
     names = [call[0] for call in client.calls]
     assert "stop_clip" not in names
-    assert names[-1] == "transport_stop"
+    assert names[-2:] == ["transport_stop", "track_arm_set"]
 
 
 def test_interrupted_capture_stops_the_transport_when_the_clip_is_gone() -> None:
@@ -251,7 +257,11 @@ def test_interrupted_capture_stops_the_transport_when_the_clip_is_gone() -> None
         capture_session(client, track=0, slot=0, bars=8, start=32.0, wait_fn=_interrupt)
 
     names = [call[0] for call in client.calls]
-    assert names[-2:] == ["stop_clip", "transport_stop"]
+    assert names[-3:] == [
+        "stop_clip",
+        "transport_stop",
+        "track_arm_set",
+    ]
 
 
 def test_capture_session_fails_when_recording_did_not_begin_at_start() -> None:
@@ -512,3 +522,59 @@ def test_session_capture_direct_is_blocked_in_read_only_mode(runner, cli_app) ->
 
     assert result.exit_code == 20, result.stdout
     assert '"code": "READ_ONLY_VIOLATION"' in result.stdout
+
+
+def test_capture_session_names_the_file_when_reading_or_qa_fails(monkeypatch) -> None:  # noqa: ANN001
+    import ableton_cli.capture as capture_module
+
+    def _fail(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise AppError(error_code=ErrorCode.INVALID_ARGUMENT, message="bad")
+
+    options = {"track": 0, "slot": 0, "bars": 1, "start": 4.0, "wait_fn": lambda _s: None}
+    client = _FakeCaptureClient()
+    with pytest.raises(AppError) as excinfo:
+        capture_session(client, recorded_seconds_fn=_fail, **options)
+    assert excinfo.value.details["file_path"] == "/tmp/capture/Track 1.wav"
+    assert client.calls[-1] == ("track_arm_set", {"mode": "index", "index": 0}, False)
+
+    monkeypatch.setattr(capture_module, "run_mastering_qa", _fail)
+    client, recorded_seconds = _client_recording_from(4.0)
+    with pytest.raises(AppError) as excinfo:
+        capture_session(client, recorded_seconds_fn=recorded_seconds, qa_project="p", **options)
+    assert excinfo.value.details["file_path"] == "/tmp/capture/Track 1.wav"
+
+
+def test_capture_direct_names_the_file_when_cleanup_fails() -> None:
+    class _Client(_FakeDirectClient):
+        def tracks_delete(self, track):  # noqa: ANN001, ANN201
+            raise AppError(error_code=ErrorCode.TIMEOUT, message="busy")
+
+    with pytest.raises(AppError) as excinfo:
+        _direct(_Client(stop_beat=112.0))
+    assert excinfo.value.details["file_path"] == "/tmp/capture/Track 1.wav"
+
+
+def test_capture_session_leaves_arm_alone_when_validation_fails() -> None:
+    client = _FakeCaptureClient()
+    with pytest.raises(AppError):
+        capture_session(client, track=0, slot=0, bars=1, start=2.0, wait_fn=lambda _s: None)
+    assert "track_arm_set" not in [call[0] for call in client.calls]
+
+
+def test_capture_session_restores_an_armed_track() -> None:
+    class _ArmedClient(_FakeCaptureClient):
+        def get_track_info(self, track_ref):  # noqa: ANN001, ANN201
+            return {**super().get_track_info(track_ref), "arm": True}
+
+    client = _ArmedClient(stop_beat=20.0)
+    capture_session(
+        client,
+        track=0,
+        slot=0,
+        bars=1,
+        start=4.0,
+        wait_fn=lambda _s: None,
+        recorded_seconds_fn=_recorded_from(4.0, stop_beat=20.0),
+    )
+    arm_values = [call[2] for call in client.calls if call[0] == "track_arm_set"]
+    assert arm_values == [True, True]

@@ -244,3 +244,34 @@ def test_plugin_window_rejects_headless_mode(runner, cli_app, argv: list[str]) -
     assert payload["ok"] is False
     assert payload["error"]["code"] == "INVALID_ARGUMENT"
     assert "--headless" in payload["error"]["message"]
+
+
+@pytest.mark.parametrize("device", ["", "  "])
+def test_toggle_rejects_an_empty_device_before_any_key(device: str) -> None:
+    recorder = _Recorder(MAIN, OPEN)
+    with pytest.raises(AppError) as excinfo:
+        _toggle(recorder, device=device)
+    assert excinfo.value.error_code == "INVALID_ARGUMENT"
+    assert recorder.posted == 0
+
+
+def test_windows_of_other_apps_do_not_count_as_the_plugin() -> None:
+    tab = [OPEN[0]._replace(owner="Safari")]
+    result = _toggle(_Recorder(tab, tab + OPEN))
+    assert result["open_before"] is False
+    assert result["open_after"] is True
+
+
+def test_the_shortcut_is_not_posted_unless_live_is_in_front(monkeypatch) -> None:  # noqa: ANN001
+    from ableton_cli import plugin_window
+
+    def behind() -> None:
+        raise AppError(error_code="INTERNAL_ERROR", message="behind")
+
+    def no_library(_path: str) -> None:
+        raise AssertionError("must not post keys")
+
+    monkeypatch.setattr(plugin_window, "require_frontmost", behind)
+    monkeypatch.setattr(plugin_window.ctypes, "CDLL", no_library)
+    with pytest.raises(AppError, match="behind"):
+        plugin_window._post_command_option_p()

@@ -7,6 +7,7 @@ arrangement clip by its start beat (its ``Time``). Only the fields passed are wr
 
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -68,8 +69,10 @@ def _chance(name: str, value: float | None) -> str | None:
 def _time(value: float | None) -> str | None:
     if value is None:
         return None
-    if value < 0:
-        raise _invalid(f"follow time must be >= 0, got {value}", "Pass a length in beats.")
+    if not math.isfinite(value) or value < 0:
+        raise _invalid(
+            f"follow time must be a finite number >= 0, got {value}", "Pass a length in beats."
+        )
     return _format(value)
 
 

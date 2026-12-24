@@ -8,6 +8,9 @@ from .manifest import load_manifest, remix_error, resolve_manifest_path, save_ma
 from .templates import template_sections
 
 BEATS_PER_BAR = 4.0
+DEFAULT_TRACK_INDEX = 2
+# What generate_plan writes; a manifest is an editable file, so nothing else may reach Live.
+_PLAN_STEP_NAME = "arrangement_clip_create"
 
 
 def _section_length_beats(section: dict[str, Any]) -> float:
@@ -16,6 +19,25 @@ def _section_length_beats(section: dict[str, Any]) -> float:
 
 def _section_start_beat(section: dict[str, Any]) -> float:
     return (int(section["start_bar"]) - 1) * BEATS_PER_BAR
+
+
+def _target_track(manifest: dict[str, Any], asset_role: str) -> tuple[int, list[dict[str, str]]]:
+    """The track the plan writes to, and a warning when the manifest does not name one."""
+    track_refs = dict(manifest.get("ableton_track_refs", {}))
+    track = track_refs.get(asset_role, track_refs.get("default_audio_track"))
+    if track is None:
+        message = (
+            f"No track is set for {asset_role!r}, so the plan targets track index "
+            f"{DEFAULT_TRACK_INDEX}. Set ableton_track_refs.{asset_role} in the manifest "
+            "to change it."
+        )
+        return DEFAULT_TRACK_INDEX, [{"code": "default_target_track", "message": message}]
+    if type(track) is not int or track < 0:
+        raise remix_error(
+            message=f"ableton_track_refs has no valid track index for {asset_role!r}: {track!r}",
+            hint="Use a 0-based track index such as 2.",
+        )
+    return track, []
 
 
 def generate_plan(
@@ -37,11 +59,10 @@ def generate_plan(
     except Exception:
         asset_role = "vocal"
         primary_asset = find_asset(manifest, asset_role)
-    track_refs = dict(manifest.get("ableton_track_refs", {}))
-    track = int(track_refs.get(asset_role, track_refs.get("default_audio_track", 2)))
+    track, warnings = _target_track(manifest, asset_role)
     steps = [
         {
-            "name": "arrangement_clip_create",
+            "name": _PLAN_STEP_NAME,
             "args": {
                 "track": track,
                 "start_time": _section_start_beat(section),
@@ -59,6 +80,7 @@ def generate_plan(
         "asset_role": asset_role,
         "steps": steps,
         "step_count": len(steps),
+        "warnings": warnings,
     }
     manifest["arrangement_plan"] = plan
     save_manifest(manifest_path, manifest)
@@ -78,11 +100,27 @@ def planned_steps(manifest: dict[str, Any]) -> dict[str, Any]:
             message="arrangement_plan is missing",
             hint="Run 'ableton-cli remix plan' before apply.",
         )
-    steps = list(plan.get("steps", []))
+    steps = plan.get("steps", [])
+    if not isinstance(steps, list):
+        raise remix_error(
+            message="arrangement_plan.steps must be a list",
+            hint="Run 'ableton-cli remix plan' again.",
+        )
+    for index, step in enumerate(steps):
+        name = step.get("name") if isinstance(step, dict) else None
+        if name != _PLAN_STEP_NAME:
+            raise remix_error(
+                message=f"arrangement_plan step {index} is not allowed: {name!r}",
+                hint=(
+                    f"remix apply runs only {_PLAN_STEP_NAME} steps. "
+                    "Run 'ableton-cli remix plan' again."
+                ),
+            )
     return {
         "style": plan.get("style"),
         "step_count": len(steps),
         "steps": steps,
+        "warnings": plan.get("warnings", []),
     }
 
 

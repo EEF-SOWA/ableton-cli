@@ -15,6 +15,8 @@ class MidiExportError(ValueError):
 
 
 def _vlq(value: int) -> bytes:
+    if value < 0:  # a negative value never shifts down to 0
+        raise MidiExportError(f"delta time must be >= 0, got {value}")
     out = [value & 0x7F]
     value >>= 7
     while value:
@@ -78,6 +80,10 @@ def _note_events(
         pitch = int(note["pitch"])
         start = int(round(float(note["start_time"]) * ticks_per_quarter))
         end = int(round((float(note["start_time"]) + float(note["duration"])) * ticks_per_quarter))
+        if start < 0:
+            raise MidiExportError(
+                f"notes[{index}] start_time must be >= 0, got {note['start_time']}"
+            )
         if end <= start:
             raise MidiExportError(f"notes[{index}] duration is shorter than one tick")
         velocity = max(1, min(127, int(note["velocity"])))

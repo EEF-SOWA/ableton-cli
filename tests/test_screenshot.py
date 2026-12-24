@@ -144,3 +144,14 @@ def test_capture_window_without_window_id_is_rejected(monkeypatch, tmp_path: Pat
 
     assert excinfo.value.error_code == "INVALID_ARGUMENT"
     assert calls == []
+
+
+def test_missing_screencapture_is_a_config_error(monkeypatch, tmp_path: Path) -> None:  # noqa: ANN001
+    def missing(*_args: object, **_kwargs: object) -> None:
+        raise FileNotFoundError("screencapture")
+
+    monkeypatch.setattr("ableton_cli.screenshot.sys.platform", "darwin")
+    monkeypatch.setattr("ableton_cli.screenshot.subprocess.run", missing)
+    with pytest.raises(AppError) as excinfo:
+        capture_screenshot(path=tmp_path / "a.png")
+    assert excinfo.value.error_code == "CONFIG_INVALID"

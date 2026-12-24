@@ -48,17 +48,21 @@ def require_existing_audio_path(path: str | Path) -> Path:
     return audio_path
 
 
+def _unreadable_wav(audio_path: Path) -> AppError:
+    return audio_error(
+        message=f"unsupported audio format for builtin analysis: {audio_path}",
+        hint="Use PCM WAV for deterministic offline analysis.",
+    )
+
+
 def wav_duration_sec(path: str | Path) -> float:
     """Read a PCM WAV file's duration from its header, without decoding its samples."""
     audio_path = require_existing_audio_path(path)
     try:
         with wave.open(str(audio_path), "rb") as wav:
             return wav.getnframes() / wav.getframerate()
-    except wave.Error as exc:
-        raise audio_error(
-            message=f"unsupported audio format for builtin analysis: {audio_path}",
-            hint="Use PCM WAV for deterministic offline analysis.",
-        ) from exc
+    except (wave.Error, EOFError, ZeroDivisionError) as exc:
+        raise _unreadable_wav(audio_path) from exc
 
 
 def read_wav(path: str | Path) -> AudioData:
@@ -70,12 +74,11 @@ def read_wav(path: str | Path) -> AudioData:
             sample_rate = wav.getframerate()
             frame_count = wav.getnframes()
             raw = wav.readframes(frame_count)
-    except wave.Error as exc:
-        raise audio_error(
-            message=f"unsupported audio format for builtin analysis: {audio_path}",
-            hint="Use PCM WAV for deterministic offline analysis.",
-        ) from exc
+    except (wave.Error, EOFError, ZeroDivisionError) as exc:
+        raise _unreadable_wav(audio_path) from exc
 
+    if sample_rate <= 0:
+        raise audio_error(message="audio file has no sample rate", hint="Use a valid PCM WAV file.")
     if channels <= 0:
         raise audio_error(message="audio file has no channels", hint="Use a valid PCM WAV file.")
     if sample_width not in {1, 2, 3, 4}:

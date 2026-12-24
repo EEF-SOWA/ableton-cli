@@ -104,3 +104,12 @@ def test_rejects_out_of_range_timing_amount() -> None:
 def test_rejects_out_of_range_velocity_amount() -> None:
     with pytest.raises(ValueError):
         apply_groove([_note(60, 0.0)], _swing_profile(), velocity_amount=-0.1)
+
+
+def test_an_early_offset_never_moves_a_note_before_zero() -> None:
+    profile = {
+        "grid": "1/4",
+        "slots": [{"position": 0.0, "timing_offset": -0.1, "velocity_scale": 1.0}] * 4,
+    }
+    notes = [{"start_time": 0.0}, {"start_time": 1.0}]
+    assert [n["start_time"] for n in apply_groove(notes, profile)] == [0.0, 0.9]

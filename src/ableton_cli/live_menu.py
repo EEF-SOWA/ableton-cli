@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from typing import Any
 from .errors import AppError, ErrorCode, ExitCode
 from .live_dialog import (
     PROCESS_NAME,
+    LiveDialog,
     _agent_desktop,
     _escape_applescript_string,
     _is_assistive_denied,
@@ -52,6 +54,13 @@ def _fail(message: str, hint: str, code: ErrorCode = ErrorCode.INTERNAL_ERROR) -
     )
 
 
+def _ui_failed(error: OSError) -> AppError:
+    return _fail(
+        f"Could not use Live's window: {error}",
+        "Check that Live is running and the terminal has Accessibility permission.",
+    )
+
+
 def _menu_item(menu: str, item: str) -> str:
     return (
         f'menu item "{item}" of menu 1 of menu bar item "{menu}" of menu bar 1 '
@@ -81,11 +90,22 @@ def click_menu(
                 f"Live's {menu} > {item} is not available for this selection",
                 "Check the target in Live; the menu item is greyed out.",
             )
-        osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+        try:
+            osascript(f'tell application "System Events" to click {_menu_item(menu, item)}')
+        except AppError as error:
+            if error.error_code == ErrorCode.TIMEOUT:
+                error.hint = (
+                    "The click may have gone through. Check Live before running this again."
+                )
+                error.details = {**error.details, "click_state_unknown": True}
+            raise
     except OSError as error:
         if not _is_assistive_denied(error):
-            raise
-        _click_menu_accessibility(menu, item, desktop)
+            raise _ui_failed(error) from error
+        try:
+            _click_menu_accessibility(menu, item, desktop)
+        except OSError as fallback_error:
+            raise _ui_failed(fallback_error) from fallback_error
 
 
 def _click_menu_accessibility(
@@ -116,7 +136,11 @@ def _click_menu_accessibility(
 
 
 def activate(osascript: Callable[[str], str] = _osascript, app: str = DEFAULT_APP) -> None:
-    osascript(f'tell application "{_escape_applescript_string(app)}" to activate')
+    script = f'tell application "{_escape_applescript_string(app)}" to activate'
+    try:
+        osascript(script)
+    except OSError as error:
+        raise _ui_failed(error) from error
 
 
 # Live appends a track's state to the header title: "Cover Vox, Frozen", "Orig Vox, Deactivated"
@@ -198,15 +222,34 @@ def post_clicks(points: list[Point], sleep: Callable[[float], None] = time.sleep
         sleep(0.2)
 
 
-def _raise_if_refused(osascript: Callable[[str], str]) -> None:
+def _raise_if_refused(dialog: LiveDialog | None, osascript: Callable[[str], str]) -> None:
     """Live answers a menu command it cannot do with a one-button warning that blocks it
     (and the Remote Script) until closed: close it and report its text."""
-    dialog = read_live_dialog(osascript)
     # the freeze progress window also has one button (Cancel) and no text: pressing it cancels
     refused = dialog is not None and len(dialog.buttons) == 1 and dialog.buttons[0] != "Cancel"
     if refused and dialog.message:
         click_button(dialog.buttons[0], osascript)
         raise _fail(f"Live refused: {dialog.message}", "Fix what Live says, then try again.")
+
+
+def _dialog_after_click(osascript: Callable[[str], str]) -> dict[str, Any]:
+    """Result fields for the dialog Live shows after a menu click; a refusal raises.
+
+    An unreadable window is not an error here: the click is done, and an error would invite a
+    retry that bounces or converts twice."""
+    try:
+        dialog = read_live_dialog(osascript, strict=True)
+    except AppError as error:
+        return {
+            "dialog": None,
+            "dialog_state_unknown": True,
+            "note": (
+                f"The menu item was clicked, but Live's window could not be read "
+                f"({error.message}). Check Live before running this again."
+            ),
+        }
+    _raise_if_refused(dialog, osascript)
+    return {"dialog": dialog.to_dict() if dialog else None}
 
 
 def _require_macos() -> None:
@@ -282,7 +325,7 @@ def _select_track(
         points = header_points([names[track]], osascript)
     except OSError as error:
         if not _is_assistive_denied(error):
-            raise
+            raise _ui_failed(error) from error
         # shortcut: trusts view_select to move the highlight, upgrade once headers are readable
         points = None
     if points is not None:
@@ -343,7 +386,7 @@ def group_tracks(
             points = header_points([wanted[0], wanted[-1]], osascript)
         except OSError as error:
             if not _is_assistive_denied(error):
-                raise
+                raise _ui_failed(error) from error
             raise _fail(
                 "Grouping needs to click track headers, which needs Accessibility permission",
                 "Give the terminal Accessibility permission, or select the tracks in Live and use "
@@ -452,7 +495,8 @@ def _wait_frozen(
     deadline = clock() + wait_seconds
     while True:
         sleep(0.5)
-        _raise_if_refused(osascript)
+        # Best-effort read: Live answers slowly while it renders.
+        _raise_if_refused(read_live_dialog(osascript), osascript)
         is_frozen = bool(
             client.lom_get({"kind": "track", "track": track})["values"].get("is_frozen")
         )
@@ -552,7 +596,7 @@ def flatten_track(
         )
     except OSError as error:
         if not _is_assistive_denied(error):
-            raise
+            raise _ui_failed(error) from error
         # shortcut: the menu is unreadable without the grant; click_menu's fallback reports it
         flatten_exists = "true"
     if flatten_exists.strip() == "false":
@@ -560,7 +604,7 @@ def flatten_track(
         return {
             "track": track,
             "flattened": True,
-            "dialog": _bounce_in_place(osascript, sleep),
+            **_bounce_in_place(osascript, sleep),
             "via": "Bounce Track in Place",
         }
     click_menu("Edit", "Flatten", osascript)
@@ -573,12 +617,7 @@ def flatten_track(
         wait_seconds=wait_seconds,
         clock=clock,
     ):
-        dialog = read_live_dialog(osascript)
-        return {
-            "track": track,
-            "flattened": True,
-            "dialog": dialog.to_dict() if dialog else None,
-        }
+        return {"track": track, "flattened": True, **_dialog_after_click(osascript)}
     return {"track": track, "flattened": False, "note": "Live is still flattening"}
 
 
@@ -602,18 +641,16 @@ def bounce_track(
         click=click,
         sleep=sleep,
     )
-    return {"track": track, "bounced": True, "dialog": _bounce_in_place(osascript, sleep)}
+    return {"track": track, "bounced": True, **_bounce_in_place(osascript, sleep)}
 
 
 def _bounce_in_place(
     osascript: Callable[[str], str], sleep: Callable[[float], None]
-) -> dict[str, Any] | None:
-    """Edit > Bounce Track in Place on the selected track; returns Live's dialog, if any."""
+) -> dict[str, Any]:
+    """Edit > Bounce Track in Place on the selected track; returns the dialog result fields."""
     click_menu("Edit", "Bounce Track in Place", osascript)
     sleep(1.0)
-    _raise_if_refused(osascript)
-    dialog = read_live_dialog(osascript)
-    return dialog.to_dict() if dialog else None
+    return _dialog_after_click(osascript)
 
 
 def clip_to_midi(
@@ -649,26 +686,29 @@ def clip_to_midi(
     )
     click_menu("Create", _TO_MIDI[kind], osascript)
     sleep(2.0)
-    _raise_if_refused(osascript)
-    dialog = read_live_dialog(osascript)
+    dialog_fields = _dialog_after_click(osascript)
     after = len(_track_names(client))
     return {
         "kind": kind,
         # Live puts the new MIDI track right after the source track.
         "new_track": track + 1 if after > before else None,
         "track_count": after,
-        "dialog": dialog.to_dict() if dialog else None,
+        **dialog_fields,
     }
 
 
-# Menu items whose name contains one of these need confirmation: they discard or replace data.
-_DESTRUCTIVE_WORDS = ("bounce", "flatten", "delete")
+# Menu items with a word starting like one of these need confirmation: they discard or replace data.
+_DESTRUCTIVE_WORDS = re.compile(
+    r"\b(bounce|flatten|delete|save|new live set|quit|cut|crop|consolidate|revert)", re.IGNORECASE
+)
+# Saves the Set to its own file, which 'live-set save' does without confirmation too.
+_SAFE_ITEMS = ("save live set",)
 
 
 def _quoted(label: str, what: str) -> str:
-    if '"' in label or "\\" in label:
+    if any(char in label for char in '"\\\n\r'):
         raise _fail(
-            f"{what} must not contain quotes or backslashes",
+            f"{what} must not contain quotes, backslashes or line breaks",
             "Use Live's exact name.",
             ErrorCode.INVALID_ARGUMENT,
         )
@@ -691,7 +731,7 @@ def run_menu_item(
     _require_macos()
     _quoted(menu, "menu")
     _quoted(item, "item")
-    if not yes and any(word in item.lower() for word in _DESTRUCTIVE_WORDS):
+    if not yes and item.lower() not in _SAFE_ITEMS and _DESTRUCTIVE_WORDS.search(item):
         raise _fail(
             f"{menu} > {item} discards or replaces data and requires --yes",
             "Add --yes to confirm.",
@@ -709,13 +749,12 @@ def run_menu_item(
         )
     click_menu(menu, item, osascript)
     sleep(1.0)
-    _raise_if_refused(osascript)
-    dialog = read_live_dialog(osascript)
+    dialog_fields = _dialog_after_click(osascript)
     return {
         "menu": menu,
         "item": item,
         "track": track,
-        "dialog": dialog.to_dict() if dialog else None,
+        **dialog_fields,
     }
 
 
