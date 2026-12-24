@@ -480,7 +480,7 @@ where
         let hint = if unsaved_prompt {
             "Pass --unsaved save or --unsaved discard, or answer it in Live."
         } else if kind == Some("recovery") {
-            "Pass --recover to restore the unsaved work, or answer it in Live."
+            "Pass --recover to restore the unsaved work or the subcommand's own --yes to decline it, or answer it in Live."
         } else {
             "Answer the dialog in Live, then retry."
         };

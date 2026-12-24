@@ -695,7 +695,7 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                     *save,
                     path.as_deref(),
                     unsaved,
-                    *recover,
+                    recovery_answer(*recover, *yes),
                     app,
                     runtime.headless,
                     RESTART_WAIT_SECONDS,

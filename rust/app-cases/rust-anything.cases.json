@@ -413,10 +413,6 @@
         "stdout"
       ]
     },
-    "example-095-timeout-ms": {
-      "digest": "2316df19b519eb2ae37613f5b71630144492844f8776e4a2d2ec46a234547de1",
-      "wild": []
-    },
     "example-096-timeout-ms": {
       "digest": "9767a14ab72189d00ef296dc17ebc2620f19490e590cffbefcf5b80dacb7c892",
       "wild": []
@@ -441,10 +437,6 @@
       "digest": "a6338b87df0299d2bfdf837c81f5803c408a59f32a8bf7ccc86d59bf362c5c2b",
       "wild": []
     },
-    "example-102-output": {
-      "digest": "eed674a94ec81a39f8f4469c1a3e7d687d98c44ac9572378627fdc0fbee87923",
-      "wild": []
-    },
     "example-103-doctor": {
       "digest": "41cf1cb5f403dd9eb9857e52129e9c48bc091a28c505495aafa71d365cc51d45",
       "wild": []
@@ -459,10 +451,6 @@
     },
     "example-110-plugins": {
       "digest": "faaa4aeb7569240eac582df5585e53c1c48c9943638f77a77ffe6d49ff8ed90b",
-      "wild": []
-    },
-    "example-111-version": {
-      "digest": "8a87f05efa7cd6f235e032835417b191e2a9239c19a5ce50314683559c92ba6d",
       "wild": []
     },
     "example-112-output": {

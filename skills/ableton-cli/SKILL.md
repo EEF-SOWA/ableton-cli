@@ -43,6 +43,8 @@ To verify that the latest Remote Script is active, run `ableton-cli --output jso
 ```bash
 ableton-cli live-dialog status      # macOS: dialog blocking Live (e.g. "recover your work?")
 ableton-cli live-dialog recover     # click Recover; other dialogs are left alone
+# live-set start/open/restart leave the crash-recovery dialog open (CONFIRMATION_REQUIRED) unless the subcommand gets
+# --recover (restore) or its own --yes (decline); MCP live_set_start/live_set_open/live_set_restart need confirm, which never declines
 ableton-cli live-set start [--headless] [--path <als>]   # start Live, answer startup dialogs, wait for ping
 ableton-cli live-set hide            # macOS: hide Live's windows in the background
 ableton-cli live-set save            # macOS: File > Save Live Set (Set must have a file)
@@ -813,7 +815,7 @@ ableton-cli --output json ping
       "host": "127.0.0.1",
       "port": 8765,
       "protocol_version": 3,
-      "remote_script_version": "0.6.0",
+      "remote_script_version": "0.7.0",
       "rtt_ms": 2.31
     },
   "error": null

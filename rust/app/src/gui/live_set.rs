@@ -248,12 +248,8 @@ const SAVE_FAILURE_WORDS: [&str; 7] = [
     "권한",
 ];
 
-fn recover_after_restart(recover: bool, force_killed: bool) -> Option<bool> {
-    if force_killed && !recover {
-        None
-    } else {
-        Some(recover)
-    }
+fn recover_after_restart(recover: Option<bool>, force_killed: bool) -> Option<bool> {
+    recover.filter(|recover| *recover || !force_killed)
 }
 
 fn is_harmless_notice(entry: &Map<String, Value>) -> bool {
@@ -863,7 +859,7 @@ pub fn restart_set(
     save: bool,
     path: Option<&str>,
     unsaved: &str,
-    recover: bool,
+    recover: Option<bool>,
     app: &str,
     headless: bool,
     wait_seconds: f64,
@@ -908,7 +904,7 @@ pub fn restart_set(
     // Pass quit_dialogs closure mutating a local buffer; merge into `handled` afterward.
     let mut quit_handled = handled.clone();
     let mut quit_dialogs = || -> Result<(), Stop> {
-        match answer_dialog(&mut quit_handled, Some(recover), unsaved) {
+        match answer_dialog(&mut quit_handled, recover, unsaved) {
             Ok(_) => Ok(()),
             Err(Stop::Error(err)) if err.code != "CONFIRMATION_REQUIRED" => Ok(()),
             Err(other) => Err(other),
@@ -1215,9 +1211,16 @@ mod tests {
 
     #[test]
     fn force_kill_disables_auto_decline_of_recovery_dialog() {
-        assert_eq!(recover_after_restart(false, true), None);
-        assert_eq!(recover_after_restart(true, true), Some(true));
-        assert_eq!(recover_after_restart(false, false), Some(false));
+        assert_eq!(recover_after_restart(Some(false), true), None);
+        assert_eq!(recover_after_restart(Some(true), true), Some(true));
+        assert_eq!(recover_after_restart(Some(false), false), Some(false));
+        assert_eq!(recover_after_restart(Some(true), false), Some(true));
+    }
+
+    #[test]
+    fn restart_leaves_recovery_open_without_an_explicit_answer() {
+        assert_eq!(recover_after_restart(None, false), None);
+        assert_eq!(recover_after_restart(None, true), None);
     }
 
     #[test]

@@ -13,7 +13,14 @@ pub fn write(path: &Path, content: &[u8], private: bool) -> io::Result<()> {
     }
     // A linked file (dotfiles repositories) is replaced where it lives; the link stays.
     let target = if path.is_symlink() {
-        fs::canonicalize(path)?
+        match fs::canonicalize(path) {
+            // The link's file does not exist yet: create it where the link points.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let linked = path.with_file_name(fs::read_link(path)?);
+                return write(&linked, content, private);
+            }
+            resolved => resolved?,
+        }
     } else {
         path.to_path_buf()
     };
@@ -78,6 +85,24 @@ mod tests {
         // Renaming over a folder fails after the temp file was written.
         assert!(write(&dir.join("dotfiles"), b"x", false).is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_creates_the_missing_target_of_a_dangling_link() {
+        let dir = std::env::temp_dir().join(format!("ableton-cli-dangling-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let link = dir.join(".zshrc");
+        let chained = dir.join("chained");
+        symlink("dotfiles/zshrc", &link).unwrap();
+        symlink(".zshrc", &chained).unwrap();
+
+        write(&chained, b"new", false).unwrap();
+        assert!(chained.is_symlink() && link.is_symlink());
+        assert_eq!(
+            fs::read_to_string(dir.join("dotfiles/zshrc")).unwrap(),
+            "new"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }
