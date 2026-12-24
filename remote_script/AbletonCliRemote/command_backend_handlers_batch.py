@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Container
+import inspect
+from collections.abc import Callable, Container, Generator
 from contextlib import nullcontext
 from typing import Any
 
@@ -80,6 +81,25 @@ def _batch_step_failed(
     )
 
 
+#: Upper bound on generator steps a batch step may run inside one tick.
+_FINISH_WITHOUT_TICKS_MAX_STEPS = 1000
+
+
+def _finish_without_ticks(steps: Generator[None, None, dict[str, Any]]) -> dict[str, Any]:
+    # A batch runs inside one tick, so a step waiting for Live (e.g. transport state)
+    # cannot hand ticks back; it reports the state as of now instead of blocking.
+    for _ in range(_FINISH_WITHOUT_TICKS_MAX_STEPS):
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+    raise CommandError(
+        code="INTERNAL_ERROR",
+        message="Batch step generator did not finish within one tick",
+        hint="Run the step as its own command instead of inside execute_batch.",
+    )
+
+
 def _require_batchable_steps(steps: list[dict[str, Any]], known_commands: Container[str]) -> None:
     """Reject a batch naming a command that cannot run in it before any step changes Live."""
     for index, step in enumerate(steps):
@@ -108,6 +128,8 @@ def make_execute_batch_handler(
             step_name = str(step["name"])
             try:
                 step_result = dispatch_command(backend, step_name, dict(step["args"]))
+                if inspect.isgenerator(step_result):
+                    step_result = _finish_without_ticks(step_result)
             except Exception as exc:
                 # Unexpected step errors keep the batch failure shape too.
                 step_error = (

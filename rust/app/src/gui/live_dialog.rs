@@ -216,23 +216,108 @@ fn click_button_accessibility(label: &str) -> Result<(), Stop> {
     for surface in AX_DIALOG_SURFACES {
         if let Ok(tree) = snapshot_tree(surface)
             && let Some(ref_id) = find_ref(&tree, label, Some("button"))
-            && macos::agent_desktop(&["click", &ref_id]).is_ok()
         {
-            return Ok(());
+            return match macos::agent_desktop(&["click", &ref_id]) {
+                Ok(_) => Ok(()),
+                Err(message) => Err(click_failed(label, &message)),
+            };
         }
     }
-    Err(Stop::Fallback)
+    Err(click_failed(
+        label,
+        &format!(
+            "Live dialog button {} not found through Accessibility",
+            pystr::repr_str(label)
+        ),
+    ))
+}
+
+fn click_failed(label: &str, detail: &str) -> Stop {
+    AppError::with_code(
+        "INTERNAL_ERROR",
+        format!(
+            "Could not click {} in Live's dialog: {detail}",
+            pystr::repr_str(label)
+        ),
+        Some("Answer the dialog in Live.".to_string()),
+        ExitCode::ExecutionFailed,
+        None,
+    )
+    .into()
+}
+
+fn map_osa_error(
+    err: &OsaError,
+    script_error_message: impl FnOnce(&str) -> String,
+    script_error_hint: &str,
+) -> Stop {
+    match err {
+        OsaError::NotFound(program) => AppError::with_code(
+            "CONFIG_INVALID",
+            format!("{} was not found", pystr::repr_str(program)),
+            Some(format!("Install {program} or put it on PATH, then retry.")),
+            ExitCode::ConfigInvalid,
+            None,
+        )
+        .into(),
+        OsaError::Timeout(duration) => AppError::with_code(
+            "TIMEOUT",
+            format!("'osascript' did not finish within {}s", duration.as_secs()),
+            Some(
+                "Live may still be working or waiting on a dialog. Check its window, then retry."
+                    .to_string(),
+            ),
+            ExitCode::Timeout,
+            None,
+        )
+        .into(),
+        OsaError::Failed(message) => AppError::with_code(
+            "INTERNAL_ERROR",
+            script_error_message(message),
+            Some(script_error_hint.to_string()),
+            ExitCode::ExecutionFailed,
+            None,
+        )
+        .into(),
+    }
+}
+
+fn read_error(err: &OsaError) -> Stop {
+    map_osa_error(
+        err,
+        |message| format!("Could not read Live's window: {message}"),
+        "Check that Live is running and the terminal has Accessibility permission.",
+    )
+}
+
+fn click_error(label: &str, err: &OsaError) -> Stop {
+    map_osa_error(
+        err,
+        |message| {
+            format!(
+                "Could not click {} in Live's dialog: {message}",
+                pystr::repr_str(label)
+            )
+        },
+        "Answer the dialog in Live.",
+    )
+}
+
+pub fn read_live_dialog_strict() -> Result<Option<LiveDialog>, Stop> {
+    if !macos::is_macos() {
+        return Ok(None);
+    }
+    match macos::osascript(READ_SCRIPT, Duration::from_secs(15)) {
+        Ok(output) => Ok(parse_dialog(&output)),
+        Err(err @ OsaError::Failed(_)) if err.is_assistive_denied() => {
+            Ok(read_dialog_accessibility())
+        }
+        Err(err) => Err(read_error(&err)),
+    }
 }
 
 pub fn read_live_dialog() -> Option<LiveDialog> {
-    if !macos::is_macos() {
-        return None;
-    }
-    match macos::osascript(READ_SCRIPT, Duration::from_secs(15)) {
-        Ok(output) => parse_dialog(&output),
-        Err(err @ OsaError::Failed(_)) if err.is_assistive_denied() => read_dialog_accessibility(),
-        Err(_) => None,
-    }
+    read_live_dialog_strict().ok().flatten()
 }
 
 pub fn click_button(label: &str) -> Result<(), Stop> {
@@ -244,8 +329,7 @@ pub fn click_button(label: &str) -> Result<(), Stop> {
     match macos::osascript(&script, Duration::from_secs(15)) {
         Ok(_) => Ok(()),
         Err(err) if err.is_assistive_denied() => click_button_accessibility(label),
-        // Uncaught OSError / TimeoutExpired in Python propagates to execute_command (exit 99).
-        Err(_) => Err(Stop::Fallback),
+        Err(err) => Err(click_error(label, &err)),
     }
 }
 
@@ -316,14 +400,17 @@ pub fn dialog_kind(dialog: &LiveDialog) -> Option<&'static str> {
     None
 }
 
-pub fn choose_button(dialog: &LiveDialog, recover: bool, unsaved: &str) -> Option<String> {
+pub fn choose_button(dialog: &LiveDialog, recover: Option<bool>, unsaved: &str) -> Option<String> {
     let kind = dialog_kind(dialog);
     match kind {
-        Some("recovery") => dialog
-            .buttons
-            .iter()
-            .find(|b| RECOVER_BUTTON_LABELS.contains(&b.to_lowercase().as_str()) == recover)
-            .cloned(),
+        Some("recovery") => match recover {
+            None => None,
+            Some(want) => dialog
+                .buttons
+                .iter()
+                .find(|b| RECOVER_BUTTON_LABELS.contains(&b.to_lowercase().as_str()) == want)
+                .cloned(),
+        },
         Some("unsaved") => {
             if unsaved == "fail" {
                 None
@@ -355,12 +442,29 @@ pub fn choose_button(dialog: &LiveDialog, recover: bool, unsaved: &str) -> Optio
     }
 }
 
-pub fn answer_dialog(
+fn same_failed_dialog(last: &Map<String, Value>, entry: &Map<String, Value>) -> bool {
+    last.contains_key("click_error")
+        && last.len() <= 4
+        && last
+            .keys()
+            .all(|k| matches!(k.as_str(), "text" | "buttons" | "clicked" | "click_error"))
+        && last.get("text") == entry.get("text")
+        && last.get("buttons") == entry.get("buttons")
+        && last.get("clicked") == entry.get("clicked")
+}
+
+pub fn answer_dialog_with<R, C>(
     handled: &mut Vec<Map<String, Value>>,
-    recover: bool,
+    recover: Option<bool>,
     unsaved: &str,
-) -> Result<bool, Stop> {
-    let Some(dialog) = read_live_dialog() else {
+    mut read: R,
+    mut click: C,
+) -> Result<bool, Stop>
+where
+    R: FnMut() -> Result<Option<LiveDialog>, Stop>,
+    C: FnMut(&str) -> Result<(), Stop>,
+{
+    let Some(dialog) = read()? else {
         return Ok(false);
     };
     let Some(label) = choose_button(&dialog, recover, unsaved) else {
@@ -393,33 +497,108 @@ pub fn answer_dialog(
         )
         .into());
     };
-    click_button(&label)?;
-    handled.push(output::object(json!({
+    let entry = output::object(json!({
         "text": dialog.message,
         "buttons": dialog.buttons,
         "clicked": label,
-    })));
-    Ok(true)
+    }));
+    if handled
+        .last()
+        .is_some_and(|last| same_failed_dialog(last, &entry))
+    {
+        handled.pop(); // the same dialog again after a failed click
+    }
+    // Recorded first: a click can fail after it closed the dialog.
+    handled.push(entry);
+    match click(&label) {
+        Ok(()) => Ok(true),
+        Err(Stop::Error(err)) => {
+            if let Some(last) = handled.last_mut() {
+                last.insert(
+                    "click_error".to_string(),
+                    Value::String(err.message.clone()),
+                );
+            }
+            Err(Stop::Error(err))
+        }
+        Err(other) => Err(other),
+    }
 }
 
-pub fn handle_dialogs(
+pub fn answer_dialog(
+    handled: &mut Vec<Map<String, Value>>,
+    recover: Option<bool>,
+    unsaved: &str,
+) -> Result<bool, Stop> {
+    answer_dialog_with(
+        handled,
+        recover,
+        unsaved,
+        read_live_dialog_strict,
+        click_button,
+    )
+}
+
+pub fn handle_dialogs_with<R, C>(
     mut done: impl FnMut() -> Result<bool, Stop>,
     timeout_secs: f64,
-    recover: bool,
+    recover: Option<bool>,
     unsaved: &str,
     handled: &mut Vec<Map<String, Value>>,
-) -> Result<bool, Stop> {
+    mut read: R,
+    mut click: C,
+) -> Result<bool, Stop>
+where
+    R: FnMut() -> Result<Option<LiveDialog>, Stop>,
+    C: FnMut(&str) -> Result<(), Stop>,
+{
     let deadline = Instant::now() + Duration::from_secs_f64(timeout_secs.max(0.0));
     loop {
-        let answered = answer_dialog(handled, recover, unsaved)?;
-        if !answered && done()? {
-            return Ok(true);
+        let mut failure: Option<Stop> = None;
+        let mut answered = false;
+        match answer_dialog_with(handled, recover, unsaved, &mut read, &mut click) {
+            Ok(value) => answered = value,
+            Err(Stop::Error(err)) if err.code == "CONFIRMATION_REQUIRED" => {
+                return Err(Stop::Error(err));
+            }
+            Err(other) => failure = Some(other),
+        }
+        if !answered {
+            match done() {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(Stop::Error(err)) if err.code == "CONFIG_INVALID" => {
+                    return Err(Stop::Error(err));
+                }
+                Err(other) => failure = Some(other),
+            }
         }
         if Instant::now() >= deadline {
-            return Ok(false);
+            return match failure {
+                Some(err) => Err(err),
+                None => Ok(false),
+            };
         }
         thread::sleep(Duration::from_millis(500));
     }
+}
+
+pub fn handle_dialogs(
+    done: impl FnMut() -> Result<bool, Stop>,
+    timeout_secs: f64,
+    recover: Option<bool>,
+    unsaved: &str,
+    handled: &mut Vec<Map<String, Value>>,
+) -> Result<bool, Stop> {
+    handle_dialogs_with(
+        done,
+        timeout_secs,
+        recover,
+        unsaved,
+        handled,
+        read_live_dialog_strict,
+        click_button,
+    )
 }
 
 pub fn wait_and_recover(
@@ -579,11 +758,137 @@ mod tests {
                 buttons: btns.iter().map(|s| (*s).to_string()).collect(),
             };
             assert_eq!(
-                choose_button(&dialog, recover, unsaved).as_deref(),
+                choose_button(&dialog, Some(recover), unsaved).as_deref(),
                 expected,
                 "{msg}"
             );
         }
+    }
+
+    #[test]
+    fn recovery_dialog_is_left_alone_when_recover_is_none() {
+        let dialog = LiveDialog {
+            message: "Live unexpectedly quit. Recover your work?".to_string(),
+            buttons: vec!["No".to_string(), "Yes".to_string()],
+        };
+        assert_eq!(choose_button(&dialog, None, "discard"), None);
+        assert_eq!(
+            choose_button(&dialog, Some(false), "discard").as_deref(),
+            Some("No")
+        );
+        assert_eq!(
+            choose_button(&dialog, Some(true), "discard").as_deref(),
+            Some("Yes")
+        );
+    }
+
+    #[test]
+    fn answer_dialog_records_the_entry_before_clicking_and_keeps_click_errors() {
+        let mut handled: Vec<Map<String, Value>> = Vec::new();
+        let err = answer_dialog_with(
+            &mut handled,
+            Some(false),
+            "fail",
+            || {
+                Ok(Some(LiveDialog {
+                    message: "Audio is disabled".to_string(),
+                    buttons: vec!["OK".to_string()],
+                }))
+            },
+            |_label| {
+                Err(AppError::with_code("TIMEOUT", "slow", None, ExitCode::Timeout, None).into())
+            },
+        )
+        .expect_err("expected click failure");
+        assert!(matches!(err, Stop::Error(_)));
+        assert_eq!(
+            handled,
+            vec![output::object(json!({
+                "text": "Audio is disabled",
+                "buttons": ["OK"],
+                "clicked": "OK",
+                "click_error": "slow",
+            }))]
+        );
+    }
+
+    #[test]
+    fn answer_dialog_replaces_the_same_failed_dialog_once() {
+        let mut handled: Vec<Map<String, Value>> = vec![output::object(json!({
+            "text": "Audio is disabled",
+            "buttons": ["OK"],
+            "clicked": "OK",
+            "click_error": "slow",
+        }))];
+        let mut reads = 0;
+        let result = answer_dialog_with(
+            &mut handled,
+            Some(false),
+            "fail",
+            || {
+                reads += 1;
+                Ok(Some(LiveDialog {
+                    message: "Audio is disabled".to_string(),
+                    buttons: vec!["OK".to_string()],
+                }))
+            },
+            |_label| Ok(()),
+        )
+        .ok()
+        .unwrap();
+        assert!(result);
+        assert_eq!(reads, 1);
+        assert_eq!(
+            handled,
+            vec![output::object(json!({
+                "text": "Audio is disabled",
+                "buttons": ["OK"],
+                "clicked": "OK",
+            }))]
+        );
+    }
+
+    #[test]
+    fn handle_dialogs_keeps_a_click_failure_until_the_dialog_closes() {
+        use std::cell::Cell;
+        let mut handled: Vec<Map<String, Value>> = Vec::new();
+        let shown = Cell::new(true);
+        let mut attempts = 0;
+        let done = handle_dialogs_with(
+            || Ok(true),
+            60.0,
+            Some(false),
+            "fail",
+            &mut handled,
+            || {
+                if shown.replace(false) {
+                    Ok(Some(LiveDialog {
+                        message: "Audio is disabled".to_string(),
+                        buttons: vec!["OK".to_string()],
+                    }))
+                } else {
+                    Ok(None)
+                }
+            },
+            |_label| {
+                attempts += 1;
+                shown.set(false);
+                Err(AppError::with_code("TIMEOUT", "slow", None, ExitCode::Timeout, None).into())
+            },
+        )
+        .ok()
+        .unwrap();
+        assert!(done);
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            handled,
+            vec![output::object(json!({
+                "text": "Audio is disabled",
+                "buttons": ["OK"],
+                "clicked": "OK",
+                "click_error": "slow",
+            }))]
+        );
     }
 
     #[test]
@@ -603,5 +908,111 @@ mod tests {
             find_ref(&tree, "Yes", Some("button")).as_deref(),
             Some("btn-1")
         );
+    }
+
+    #[test]
+    fn click_error_mapping_matches_python() {
+        let missing = click_error("OK", &OsaError::NotFound("osascript".to_string()));
+        let Stop::Error(err) = missing else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "CONFIG_INVALID");
+        assert_eq!(err.exit_code, ExitCode::ConfigInvalid);
+        assert_eq!(err.message, "'osascript' was not found");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("Install osascript or put it on PATH, then retry.")
+        );
+
+        let timeout = click_error("OK", &OsaError::Timeout(Duration::from_secs(15)));
+        let Stop::Error(err) = timeout else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "TIMEOUT");
+        assert_eq!(err.exit_code, ExitCode::Timeout);
+        assert_eq!(err.message, "'osascript' did not finish within 15s");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("Live may still be working or waiting on a dialog. Check its window, then retry.")
+        );
+
+        let failed = click_error("OK", &OsaError::Failed("Live got an error".to_string()));
+        let Stop::Error(err) = failed else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+        assert_eq!(
+            err.message,
+            "Could not click 'OK' in Live's dialog: Live got an error"
+        );
+        assert_eq!(err.hint.as_deref(), Some("Answer the dialog in Live."));
+    }
+
+    #[test]
+    fn read_error_mapping_distinguishes_missing_helper_and_timeout() {
+        let missing = read_error(&OsaError::NotFound("osascript".to_string()));
+        let Stop::Error(err) = missing else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "CONFIG_INVALID");
+        assert_eq!(err.exit_code, ExitCode::ConfigInvalid);
+        assert_eq!(err.message, "'osascript' was not found");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("Install osascript or put it on PATH, then retry.")
+        );
+
+        let timeout = read_error(&OsaError::Timeout(Duration::from_secs(15)));
+        let Stop::Error(err) = timeout else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "TIMEOUT");
+        assert_eq!(err.exit_code, ExitCode::Timeout);
+        assert_eq!(err.message, "'osascript' did not finish within 15s");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("Live may still be working or waiting on a dialog. Check its window, then retry.")
+        );
+
+        let failed = read_error(&OsaError::Failed("Live got an error".to_string()));
+        let Stop::Error(err) = failed else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+        assert_eq!(
+            err.message,
+            "Could not read Live's window: Live got an error"
+        );
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("Check that Live is running and the terminal has Accessibility permission.")
+        );
+    }
+
+    #[test]
+    fn handle_dialogs_fails_fast_when_the_dialog_check_reports_config_invalid() {
+        let mut handled: Vec<Map<String, Value>> = Vec::new();
+        let mut reads = 0;
+        let stop = handle_dialogs_with(
+            || Err(read_error(&OsaError::NotFound("osascript".to_string()))),
+            60.0,
+            Some(false),
+            "fail",
+            &mut handled,
+            || {
+                reads += 1;
+                Ok(None)
+            },
+            |_| Ok(()),
+        )
+        .expect_err("expected config error");
+        let Stop::Error(err) = stop else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "CONFIG_INVALID");
+        assert_eq!(err.exit_code, ExitCode::ConfigInvalid);
+        assert_eq!(reads, 1);
     }
 }

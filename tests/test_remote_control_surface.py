@@ -388,6 +388,55 @@ def test_disconnect_closes_a_multi_tick_command(monkeypatch: pytest.MonkeyPatch)
     assert request.error.details == {"may_have_executed": True}  # type: ignore[union-attr]
 
 
+class _TickLaggedSong:
+    def __init__(self, *, lag_ticks: int) -> None:
+        self.is_playing = False
+        self._target = False
+        self._ticks_left = 0
+        self._lag_ticks = lag_ticks
+
+    def continue_playing(self) -> None:
+        self._target = True
+        self._ticks_left = self._lag_ticks
+
+    def stop_playing(self) -> None:
+        self._target = False
+        self._ticks_left = self._lag_ticks
+
+    def tick(self) -> None:
+        if self._ticks_left > 0:
+            self._ticks_left -= 1
+            if self._ticks_left == 0:
+                self.is_playing = self._target
+
+
+def test_transport_play_runs_over_surface_ticks(monkeypatch: pytest.MonkeyPatch) -> None:
+    surface = _make_surface(monkeypatch)
+    song = _TickLaggedSong(lag_ticks=2)
+    surface.song = lambda: song  # type: ignore[method-assign]
+    scheduled: list[Callable[[], None]] = []
+    surface.schedule_message = lambda _d, callback: scheduled.append(callback)  # type: ignore[method-assign]
+    request = _enqueue(surface, "transport_play")
+
+    try:
+        surface._drain_requests()
+        assert not request.event.is_set()
+        assert len(scheduled) == 1
+
+        song.tick()
+        scheduled.pop()()
+        assert not request.event.is_set()
+        assert len(scheduled) == 1
+
+        song.tick()
+        scheduled.pop()()
+        assert request.event.is_set()
+        assert request.result == {"is_playing": True}
+        assert scheduled == []
+    finally:
+        surface.disconnect()
+
+
 def test_failed_server_start_detaches_the_song_listeners(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 

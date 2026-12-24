@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Generator
 from typing import Any
 
 from ..command_backend import MAX_BPM, MAX_PANNING, MAX_VOLUME, MIN_BPM, MIN_PANNING, MIN_VOLUME
@@ -8,7 +9,8 @@ from .base import _invalid_argument, _not_supported_by_live_api
 from .routing import apply_routing, routing_state, string_choices
 
 _TRANSPORT_STATE_TIMEOUT_SECONDS = 1.0
-_TRANSPORT_STATE_POLL_INTERVAL_SECONDS = 0.01
+# Live ticks run roughly every 100ms, so the wall-clock cap normally ends the wait first.
+_TRANSPORT_STATE_MAX_TICKS = 30
 
 
 def _armed(track: Any) -> bool:
@@ -358,44 +360,54 @@ class LiveBackendTransportMixerMixin:
         available = string_choices(list(song.available_cue_routings))
         return song, available
 
-    def _wait_for_transport_state(self, *, expected: bool | None = None) -> bool:
-        deadline = time.monotonic() + _TRANSPORT_STATE_TIMEOUT_SECONDS
-        while True:
-            is_playing = bool(self._ctx._song().is_playing)
-            if expected is None or is_playing is expected:
-                return is_playing
-            if time.monotonic() >= deadline:
-                return is_playing
-            time.sleep(_TRANSPORT_STATE_POLL_INTERVAL_SECONDS)
+    def _transport_result(
+        self, *, expected: bool
+    ) -> dict[str, Any] | Generator[None, None, dict[str, Any]]:
+        is_playing = bool(self._ctx._song().is_playing)
+        if is_playing is expected:
+            return {"is_playing": is_playing}
+        return self._await_transport_state(expected)
 
-    def transport_play(self) -> dict[str, Any]:
+    def _await_transport_state(self, expected: bool) -> Generator[None, None, dict[str, Any]]:
+        # Live updates is_playing only after control returns to its main loop, so each
+        # `yield` hands the tick back (sleeping here would freeze Live and the state).
+        deadline = time.monotonic() + _TRANSPORT_STATE_TIMEOUT_SECONDS
+        is_playing = not expected
+        for _ in range(_TRANSPORT_STATE_MAX_TICKS):
+            yield
+            is_playing = bool(self._ctx._song().is_playing)
+            if is_playing is expected or time.monotonic() >= deadline:
+                break
+        return {"is_playing": is_playing}
+
+    def transport_play(self) -> dict[str, Any] | Generator[None, None, dict[str, Any]]:
         return self.start_playback()
 
-    def transport_stop(self) -> dict[str, Any]:
+    def transport_stop(self) -> dict[str, Any] | Generator[None, None, dict[str, Any]]:
         return self.stop_playback()
 
-    def transport_toggle(self) -> dict[str, Any]:
+    def transport_toggle(self) -> dict[str, Any] | Generator[None, None, dict[str, Any]]:
         song = self._ctx._song()
-        if self._wait_for_transport_state():
+        if bool(song.is_playing):
             song.stop_playing()
             expected = False
         else:
             song.continue_playing()
             expected = True
-        return {"is_playing": self._wait_for_transport_state(expected=expected)}
+        return self._transport_result(expected=expected)
 
-    def start_playback(self) -> dict[str, Any]:
+    def start_playback(self) -> dict[str, Any] | Generator[None, None, dict[str, Any]]:
         # Live ignores a playhead moved while stopped (and a re-write in the same
         # tick); the CLI re-applies it once playback runs. continue_playing() at
         # least resumes from the last stop rather than the start marker.
         song = self._ctx._song()
         song.continue_playing()
-        return {"is_playing": self._wait_for_transport_state(expected=True)}
+        return self._transport_result(expected=True)
 
-    def stop_playback(self) -> dict[str, Any]:
+    def stop_playback(self) -> dict[str, Any] | Generator[None, None, dict[str, Any]]:
         song = self._ctx._song()
         song.stop_playing()
-        return {"is_playing": self._wait_for_transport_state(expected=False)}
+        return self._transport_result(expected=False)
 
     def transport_tempo_get(self) -> dict[str, Any]:
         return {"tempo": float(self._ctx._song().tempo)}

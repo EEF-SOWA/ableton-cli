@@ -1,8 +1,10 @@
 //! Remix project manifest management (`remix_project.json`), as in `src/ableton_cli/remix/manifest.py`.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use serde_json::ser::{Formatter, PrettyFormatter};
@@ -14,6 +16,7 @@ use crate::pystr;
 
 pub const MANIFEST_FILENAME: &str = "remix_project.json";
 pub const SCHEMA_VERSION: i64 = 2;
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn remix_error(message: impl Into<String>, hint: impl Into<String>) -> AppError {
     let hint_text: String = hint.into();
@@ -203,20 +206,19 @@ fn format_version_repr(val: Option<&Value>) -> Result<String, Stop> {
     }
 }
 
-fn migrate_manifest(payload: &Map<String, Value>) -> Result<(Map<String, Value>, bool), Stop> {
+fn migrate_manifest(payload: &Map<String, Value>) -> Result<Map<String, Value>, Stop> {
     let version = payload.get("schema_version");
     if version.and_then(Value::as_i64) == Some(SCHEMA_VERSION) && version.is_some_and(Value::is_i64)
     {
         let mut out = payload.clone();
         ensure_v2_fields(&mut out);
-        // Python mutates payload in place for v2 so `migrated != payload` is False.
-        return Ok((out, false));
+        return Ok(out);
     }
     if version.and_then(Value::as_i64) == Some(1) && version.is_some_and(Value::is_i64) {
         let mut out = payload.clone();
         out.insert("schema_version".to_string(), json!(SCHEMA_VERSION));
         ensure_v2_fields(&mut out);
-        return Ok((out, true));
+        return Ok(out);
     }
     let repr = format_version_repr(version)?;
     Err(remix_error(
@@ -325,10 +327,38 @@ pub fn dumps_indented_sorted_ascii(value: &Value) -> String {
     escape_non_ascii(&raw)
 }
 
+fn create_temp_sibling(target: &Path) -> Result<(fs::File, PathBuf), std::io::Error> {
+    let parent = target.parent().unwrap_or(Path::new("."));
+    let name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(MANIFEST_FILENAME);
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".{name}.{pid}.{seq}.tmp"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(file) => return Ok((file, tmp_path)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate unique temp file",
+    ))
+}
+
+/// Write the manifest atomically: a temporary sibling is flushed and renamed over the target.
 pub fn save_manifest(project: &str, manifest: &Map<String, Value>) -> Result<String, Stop> {
     let manifest_path_str = resolve_manifest_path(project)?;
-    let manifest_path = Path::new(&manifest_path_str);
-    if let Some(parent) = manifest_path.parent()
+    let target_str = resolve_path_strict_false(&manifest_path_str)?;
+    let target = Path::new(&target_str);
+    if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(|_| Stop::Fallback)?;
@@ -337,7 +367,27 @@ pub fn save_manifest(project: &str, manifest: &Map<String, Value>) -> Result<Str
         "{}\n",
         dumps_indented_sorted_ascii(&Value::Object(manifest.clone()))
     );
-    fs::write(manifest_path, content).map_err(|_| Stop::Fallback)?;
+    let (mut file, tmp_path) = create_temp_sibling(target).map_err(|_| Stop::Fallback)?;
+    let write_result = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.flush())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if write_result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(Stop::Fallback);
+    }
+    if target.exists()
+        && let Ok(metadata) = fs::metadata(target)
+        && fs::set_permissions(&tmp_path, metadata.permissions()).is_err()
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(Stop::Fallback);
+    }
+    if fs::rename(&tmp_path, target).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(Stop::Fallback);
+    }
     Ok(manifest_path_str)
 }
 
@@ -372,11 +422,8 @@ pub fn load_manifest(project: &str) -> Result<Map<String, Value>, Stop> {
         )
         .into());
     };
-    let (migrated, changed) = migrate_manifest(obj)?;
-    if changed {
-        save_manifest(&manifest_path_str, &migrated)?;
-    }
-    Ok(migrated)
+    // Migrated in memory only: reading must not write; the next command that saves persists it.
+    migrate_manifest(obj)
 }
 
 pub fn init_manifest(
@@ -397,10 +444,12 @@ pub fn init_manifest(
     }
     let manifest_path_str = resolve_manifest_path(project)?;
     let manifest_path = Path::new(&manifest_path_str);
-    if let Some(parent) = manifest_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|_| Stop::Fallback)?;
+    if manifest_path.exists() {
+        return Err(remix_error(
+            format!("remix manifest already exists: {manifest_path_str}"),
+            "Pass a new --project path, or keep working in this project.",
+        )
+        .into());
     }
     let resolved_source = resolve_path_strict_false(&source)?;
     let manifest = default_manifest(&resolved_source, pystr::strip(rights_status));
@@ -527,17 +576,94 @@ mod tests {
         assert_eq!(inspected["schema_version"], 2);
         assert_eq!(inspected["rights_status"], "private_test");
 
-        // Downgrade to v1 and strip v2 field, verify auto-migration.
+        // Downgrade to v1 and strip v2 field, verify in-memory migration does not write.
         let mut raw: Map<String, Value> =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         raw.insert("schema_version".to_string(), json!(1));
         raw.remove("mastering_targets");
-        fs::write(&manifest_path, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+        let v1_text = serde_json::to_string_pretty(&raw).unwrap();
+        fs::write(&manifest_path, &v1_text).unwrap();
 
         let migrated = load_manifest(&manifest_path).ok().unwrap();
         assert_eq!(migrated["schema_version"], 2);
         assert_eq!(migrated["mastering_targets"]["profile"], "anime-club-demo");
+        assert_eq!(fs::read_to_string(&manifest_path).unwrap(), v1_text);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn init_refuses_to_overwrite_an_existing_manifest() {
+        let dir = temp_dir("no-overwrite");
+        let source = dir.join("song.wav");
+        fs::write(&source, b"audio").unwrap();
+        let project = dir.join("proj");
+        let manifest_path = init_manifest(
+            source.to_str().unwrap(),
+            project.to_str().unwrap(),
+            "unspecified",
+        )
+        .ok()
+        .unwrap();
+        let before = fs::read(&manifest_path).unwrap();
+
+        let err = init_manifest(
+            source.to_str().unwrap(),
+            project.to_str().unwrap(),
+            "private_test",
+        )
+        .expect_err("expected existing manifest refusal");
+        let Stop::Error(err) = err else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "INVALID_ARGUMENT");
+        assert!(err.message.contains("already exists"));
+        assert_eq!(fs::read(&manifest_path).unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_manifest_writes_atomically_and_cleans_up_the_temp_file() {
+        let dir = temp_dir("atomic");
+        let source = dir.join("song.wav");
+        fs::write(&source, b"audio").unwrap();
+        let project = dir.join("proj");
+        let manifest_path = init_manifest(
+            source.to_str().unwrap(),
+            project.to_str().unwrap(),
+            "unspecified",
+        )
+        .ok()
+        .unwrap();
+
+        let mut updated = load_manifest(&manifest_path).ok().unwrap();
+        updated.insert("target_bpm".to_string(), json!(128.0));
+        save_manifest(&manifest_path, &updated).ok().unwrap();
+        assert_eq!(
+            load_manifest(&manifest_path).ok().unwrap()["target_bpm"],
+            128.0
+        );
+        let entries: Vec<String> = fs::read_dir(dir.join("proj"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec![MANIFEST_FILENAME.to_string()]);
+
+        // A failed rename removes its temporary file and leaves the existing manifest intact.
+        let before = fs::read(&manifest_path).unwrap();
+        let dir_target = dir.join("as_dir.json");
+        fs::create_dir(&dir_target).unwrap();
+        fs::write(dir_target.join("keep"), b"x").unwrap();
+        assert!(save_manifest(dir_target.to_str().unwrap(), &updated).is_err());
+        assert_eq!(fs::read(&manifest_path).unwrap(), before);
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

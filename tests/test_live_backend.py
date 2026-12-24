@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -1395,8 +1396,8 @@ def test_live_backend_tap_tempo_metronome_and_capture() -> None:
 def test_live_backend_transport_waits_for_committed_state() -> None:
     backend = LiveBackend(_EventuallyConsistentSurfaceStub())
 
-    assert backend.transport_play()["is_playing"] is True
-    assert backend.transport_stop()["is_playing"] is False
+    assert _run(backend.transport_play())["is_playing"] is True
+    assert _run(backend.transport_stop())["is_playing"] is False
 
 
 def test_live_backend_transport_play_resumes_with_continue_playing() -> None:
@@ -2519,36 +2520,110 @@ def test_live_backend_load_existing_mode_rejects_invalid_clip_slot() -> None:
     assert exc_info.value.code == "INVALID_ARGUMENT"
 
 
-def test_live_backend_transport_stop_waits_for_longer_eventual_consistency(monkeypatch) -> None:
-    class _FakeClock:
-        def __init__(self) -> None:
-            self._now = 0.0
+class _TickLaggedSong(_Song):
+    """Reports a play/stop only after Live ticks, like the real song.is_playing."""
 
-        def monotonic(self) -> float:
-            return self._now
+    def __init__(self, lag_ticks: int) -> None:
+        self._lag_ticks = lag_ticks
+        self._ticks_until_update = 0
+        self._target = False
+        self._reported = False
+        super().__init__()
 
-        def sleep(self, seconds: float) -> None:
-            self._now += max(float(seconds), 0.0)
+    @property
+    def is_playing(self) -> bool:
+        return self._reported
 
-    fake_clock = _FakeClock()
-    monkeypatch.setattr(song_transport_module.time, "monotonic", fake_clock.monotonic)
-    monkeypatch.setattr(song_transport_module.time, "sleep", fake_clock.sleep)
+    @is_playing.setter
+    def is_playing(self, value: bool) -> None:
+        self._target = self._reported = bool(value)
 
-    class _LongEventuallyConsistentSong(_EventuallyConsistentSong):
-        def stop_playing(self) -> None:
-            self._actual_is_playing = False
-            # At 10ms poll intervals this requires ~0.6s of stale reads.
-            self._stale_reads_remaining = 60
+    def tick(self) -> None:
+        if self._ticks_until_update > 0:
+            self._ticks_until_update -= 1
+            if self._ticks_until_update == 0:
+                self._reported = self._target
 
-    class _LongEventuallyConsistentSurfaceStub(_SurfaceStub):
-        def __init__(self) -> None:
-            self._song_obj = _LongEventuallyConsistentSong()
-            self._app = _Application(self._song_obj)
+    def continue_playing(self) -> None:
+        self._target, self._ticks_until_update = True, self._lag_ticks
 
-    backend = LiveBackend(_LongEventuallyConsistentSurfaceStub())
+    def stop_playing(self) -> None:
+        self._target, self._ticks_until_update = False, self._lag_ticks
 
-    assert backend.transport_play()["is_playing"] is True
-    assert backend.transport_stop()["is_playing"] is False
+
+def _tick_lagged_backend(monkeypatch, *, playing: bool, lag_ticks: int) -> tuple[LiveBackend, Any]:
+    def _no_sleep(_seconds: float) -> None:
+        raise AssertionError("transport must not sleep on Live's main thread")
+
+    monkeypatch.setattr(song_transport_module.time, "sleep", _no_sleep)
+    song = _TickLaggedSong(lag_ticks)
+    song.is_playing = playing
+    surface = _SurfaceStub()
+    surface._song_obj = song
+    surface._app = _Application(song)
+    return LiveBackend(surface), song
+
+
+def _run_ticking(steps: Any, song: Any) -> tuple[dict[str, Any], int]:
+    """Drive a deferred command as the control surface does, letting Live tick in between."""
+    assert inspect.isgenerator(steps)
+    yields = 0
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value, yields
+        yields += 1
+        song.tick()
+
+
+@pytest.mark.parametrize(
+    ("command", "playing", "expected"),
+    [
+        ("transport_play", False, True),
+        ("transport_stop", True, False),
+        ("transport_toggle", False, True),
+        ("transport_toggle", True, False),
+        ("start_playback", False, True),
+        ("stop_playback", True, False),
+    ],
+)
+def test_live_backend_transport_yields_ticks_until_live_updates(
+    monkeypatch, command: str, playing: bool, expected: bool
+) -> None:
+    backend, song = _tick_lagged_backend(monkeypatch, playing=playing, lag_ticks=3)
+
+    result, yields = _run_ticking(getattr(backend, command)(), song)
+
+    assert result == {"is_playing": expected}
+    assert yields == 3
+
+
+def test_live_backend_transport_returns_at_once_when_state_already_matches(monkeypatch) -> None:
+    backend, _song = _tick_lagged_backend(monkeypatch, playing=False, lag_ticks=1)
+
+    assert backend.transport_stop() == {"is_playing": False}
+
+
+def test_live_backend_transport_wait_gives_up_after_the_wall_clock_cap(monkeypatch) -> None:
+    clock = iter(float(step) * 0.25 for step in range(100))
+    monkeypatch.setattr(song_transport_module.time, "monotonic", lambda: next(clock))
+    backend, song = _tick_lagged_backend(monkeypatch, playing=True, lag_ticks=1000)
+
+    result, yields = _run_ticking(backend.transport_stop(), song)
+
+    assert result == {"is_playing": True}
+    assert yields == 4
+
+
+def test_live_backend_transport_wait_gives_up_after_the_tick_cap(monkeypatch) -> None:
+    monkeypatch.setattr(song_transport_module.time, "monotonic", lambda: 0.0)
+    backend, song = _tick_lagged_backend(monkeypatch, playing=True, lag_ticks=1000)
+
+    result, yields = _run_ticking(backend.transport_stop(), song)
+
+    assert result == {"is_playing": True}
+    assert yields == song_transport_module._TRANSPORT_STATE_MAX_TICKS
 
 
 def test_live_backend_device_parameter_set() -> None:

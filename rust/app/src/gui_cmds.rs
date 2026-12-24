@@ -627,7 +627,7 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                 open_set(
                     path,
                     unsaved,
-                    false,
+                    Some(false),
                     DEFAULT_APP,
                     runtime.headless,
                     60.0,

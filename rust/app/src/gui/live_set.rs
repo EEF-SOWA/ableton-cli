@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::gui::live_dialog::{
-    PROCESS_NAME, answer_dialog, click_button, dialog_kind, escape_applescript_string,
-    handle_dialogs, read_live_dialog,
+    LiveDialog, PROCESS_NAME, answer_dialog, click_button, dialog_kind, escape_applescript_string,
+    handle_dialogs, handle_dialogs_with, read_live_dialog, read_live_dialog_strict,
 };
 use crate::gui::live_menu::click_menu;
 use crate::gui::live_restart::{
@@ -237,6 +237,89 @@ pub fn hide_best_effort() -> bool {
     macos::osascript(HIDE_SCRIPT, Duration::from_secs(15)).is_ok_and(|out| out.trim() == "hidden")
 }
 
+// A notice naming the save itself is a failed save even when it also matches a harmless notice.
+const SAVE_FAILURE_WORDS: [&str; 7] = [
+    "save",
+    "saving",
+    "disk",
+    "permission",
+    "저장",
+    "디스크",
+    "권한",
+];
+
+fn recover_after_restart(recover: bool, force_killed: bool) -> Option<bool> {
+    if force_killed && !recover {
+        None
+    } else {
+        Some(recover)
+    }
+}
+
+fn is_harmless_notice(entry: &Map<String, Value>) -> bool {
+    let message = entry.get("text").and_then(Value::as_str).unwrap_or("");
+    let buttons = entry
+        .get("buttons")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let dialog = LiveDialog {
+        message: message.to_string(),
+        buttons,
+    };
+    let lower = dialog.message.to_lowercase();
+    dialog_kind(&dialog) == Some("dismiss") && !SAVE_FAILURE_WORDS.iter().any(|w| lower.contains(w))
+}
+
+fn finish_save_set(
+    path: &str,
+    settled: bool,
+    dialogs: Vec<Map<String, Value>>,
+) -> Result<Map<String, Value>, Stop> {
+    let unexpected: Vec<&Map<String, Value>> = dialogs
+        .iter()
+        .filter(|entry| !is_harmless_notice(entry))
+        .collect();
+    if !unexpected.is_empty() || !settled {
+        let shown: Vec<&Map<String, Value>> = if !unexpected.is_empty() {
+            unexpected
+        } else {
+            dialogs.iter().collect()
+        };
+        let texts: Vec<&str> = shown
+            .iter()
+            .map(|entry| entry.get("text").and_then(Value::as_str).unwrap_or(""))
+            .collect();
+        let details = output::object(json!({
+            "saved": false,
+            "path": path,
+            "dialogs": Value::Array(dialogs.iter().cloned().map(Value::Object).collect()),
+        }));
+        return Err(AppError::with_code(
+            "INTERNAL_ERROR",
+            format!(
+                "Live showed a dialog while saving: {}",
+                pystr::repr_str(&texts.join("; "))
+            ),
+            Some("The Set may not be saved. Check it in Live, then save again.".to_string()),
+            ExitCode::ExecutionFailed,
+            Some(details),
+        )
+        .into());
+    }
+    Ok(output::object(json!({
+        "saved": true,
+        "path": path,
+        "dialogs": Value::Array(dialogs.into_iter().map(Value::Object).collect()),
+    })))
+}
+
 pub fn save_set() -> Result<Map<String, Value>, Stop> {
     require_macos()?;
     let Some(path) = document_path()? else {
@@ -250,13 +333,17 @@ pub fn save_set() -> Result<Map<String, Value>, Stop> {
     macos::osascript(SAVE_SCRIPT, Duration::from_secs(15))
         .map_err(|err| map_osa_error("Could not save Live's open Set", &err))?;
     thread::sleep(Duration::from_secs(1));
-    let mut dialogs = Vec::new();
-    handle_dialogs(|| Ok(true), SAVE_WAIT_SECONDS, false, "fail", &mut dialogs)?;
-    Ok(output::object(json!({
-        "saved": true,
-        "path": path,
-        "dialogs": Value::Array(dialogs.into_iter().map(Value::Object).collect()),
-    })))
+    let mut dialogs: Vec<Map<String, Value>> = Vec::new();
+    let settled = handle_dialogs_with(
+        || Ok(read_live_dialog_strict()?.is_none()),
+        SAVE_WAIT_SECONDS,
+        Some(false),
+        "fail",
+        &mut dialogs,
+        read_live_dialog_strict,
+        click_button,
+    )?;
+    finish_save_set(&path, settled, dialogs)
 }
 
 fn run_script(script: &str, action: &str) -> Result<String, Stop> {
@@ -628,7 +715,7 @@ pub fn export_audio(
 pub fn open_set(
     path: &str,
     unsaved: &str,
-    recover: bool,
+    recover: Option<bool>,
     app: &str,
     headless: bool,
     wait_seconds: f64,
@@ -695,7 +782,7 @@ pub fn start_set(
         let ready = handle_dialogs(
             || Ok(ping_fn()),
             wait_seconds,
-            recover,
+            Some(recover),
             unsaved,
             handled_buf,
         )?;
@@ -725,7 +812,7 @@ pub fn start_set(
         let open_res = open_set(
             target_path,
             unsaved,
-            recover,
+            Some(recover),
             app,
             headless,
             wait_seconds,
@@ -821,8 +908,11 @@ pub fn restart_set(
     // Pass quit_dialogs closure mutating a local buffer; merge into `handled` afterward.
     let mut quit_handled = handled.clone();
     let mut quit_dialogs = || -> Result<(), Stop> {
-        let _ = answer_dialog(&mut quit_handled, recover, unsaved)?;
-        Ok(())
+        match answer_dialog(&mut quit_handled, Some(recover), unsaved) {
+            Ok(_) => Ok(()),
+            Err(Stop::Error(err)) if err.code != "CONFIRMATION_REQUIRED" => Ok(()),
+            Err(other) => Err(other),
+        }
     };
     let restarted = restart_live(
         app,
@@ -830,8 +920,15 @@ pub fn restart_set(
         Some(&mut quit_dialogs),
         None,
         headless,
+        unsaved == "discard",
     )?;
     handled = quit_handled;
+    let force_killed = restarted
+        .get("force_killed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    // The kill itself caused the recovery dialog: declining it would discard the user's work.
+    let policy_recover = recover_after_restart(recover, force_killed);
 
     let wait_ready = |ping_fn: &mut dyn FnMut() -> bool,
                       handled_buf: &mut Vec<Map<String, Value>>|
@@ -839,7 +936,7 @@ pub fn restart_set(
         let ready = handle_dialogs(
             || Ok(ping_fn()),
             wait_seconds,
-            recover,
+            policy_recover,
             unsaved,
             handled_buf,
         )?;
@@ -872,7 +969,7 @@ pub fn restart_set(
         let open_res = open_set(
             target_path,
             unsaved,
-            recover,
+            policy_recover,
             app,
             headless,
             wait_seconds,
@@ -905,10 +1002,6 @@ pub fn restart_set(
         }
     }
 
-    let force_killed = restarted
-        .get("force_killed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let _ = DEFAULT_APP;
     Ok(output::object(json!({
         "app": app,
@@ -1060,6 +1153,71 @@ mod tests {
         assert!(script.contains("set value of f to \"/Users/me/My \\\"Mix\\\"\""));
         assert!(script.contains("window \"Save\" to \"a\\\\b.wav\""));
         assert!(script.contains("using {command down, shift down}"));
+    }
+
+    #[test]
+    fn save_set_accepts_only_harmless_dialogs() {
+        let harmless = finish_save_set(
+            "/tmp/a.als",
+            true,
+            vec![output::object(json!({
+                "text": "Audio is disabled.",
+                "buttons": ["OK"],
+                "clicked": "OK",
+            }))],
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(harmless["saved"], true);
+        assert_eq!(harmless["path"], "/tmp/a.als");
+
+        for text in [
+            "The document could not be saved.",
+            "Disk is missing",
+            "Something odd",
+        ] {
+            let err = finish_save_set(
+                "/tmp/a.als",
+                true,
+                vec![output::object(json!({
+                    "text": text,
+                    "buttons": ["OK"],
+                    "clicked": "OK",
+                }))],
+            )
+            .expect_err("expected save failure");
+            let Stop::Error(err) = err else {
+                panic!("expected Stop::Error");
+            };
+            assert_eq!(err.code, "INTERNAL_ERROR");
+            assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+            assert!(err.message.contains(text));
+            assert_eq!(
+                err.details.as_deref().and_then(|d| d.get("saved")),
+                Some(&json!(false))
+            );
+        }
+    }
+
+    #[test]
+    fn save_set_fails_when_the_dialog_check_never_settles() {
+        let err =
+            finish_save_set("/tmp/a.als", false, Vec::new()).expect_err("expected save failure");
+        let Stop::Error(err) = err else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert_eq!(
+            err.details.as_deref().and_then(|d| d.get("saved")),
+            Some(&json!(false))
+        );
+    }
+
+    #[test]
+    fn force_kill_disables_auto_decline_of_recovery_dialog() {
+        assert_eq!(recover_after_restart(false, true), None);
+        assert_eq!(recover_after_restart(true, true), Some(true));
+        assert_eq!(recover_after_restart(false, false), Some(false));
     }
 
     #[test]

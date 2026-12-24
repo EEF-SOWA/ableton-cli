@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::errors::Stop;
 use crate::output;
+use crate::pystr;
 
 use super::assets::find_asset;
 use super::manifest::{load_manifest, remix_error, resolve_manifest_path, save_manifest};
@@ -50,10 +51,22 @@ pub fn build_vocal_chop(
     let source_track = track_refs
         .and_then(|refs| refs.get(source))
         .and_then(strict_int);
-    let target_track_key = target_track.unwrap_or("vocal_chop");
+    let target_track_key = target_track
+        .filter(|value| !value.is_empty())
+        .unwrap_or("vocal_chop");
     let target_track_index = track_refs
         .and_then(|refs| refs.get(target_track_key))
         .and_then(strict_int);
+    if target_track.is_some() && target_track_index.is_none() {
+        return Err(remix_error(
+            format!(
+                "ableton_track_refs has no track index for {}",
+                pystr::repr_str(target_track.unwrap_or(""))
+            ),
+            "Add the ref to ableton_track_refs in the manifest, or drop --target-track.",
+        )
+        .into());
+    }
 
     let mut step_args = output::object(json!({
         "source_path": asset.get("path").cloned().unwrap_or(Value::Null),
@@ -96,4 +109,81 @@ pub fn build_vocal_chop(
     manifest.insert("generated_assets".to_string(), Value::Array(generated));
     save_manifest(&manifest_path, &manifest)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remix::assets::add_asset;
+    use crate::remix::manifest::{init_manifest, load_manifest, save_manifest};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "ableton-cli-vocal-chop-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn vocal_chop_rejects_an_unknown_explicit_target_track() {
+        let dir = temp_dir("target");
+        let source = dir.join("vocal.wav");
+        fs::write(&source, b"audio").unwrap();
+        let manifest_path = init_manifest(
+            source.to_str().unwrap(),
+            dir.join("proj").to_str().unwrap(),
+            "unspecified",
+        )
+        .ok()
+        .unwrap();
+        add_asset(&manifest_path, "vocal", source.to_str().unwrap())
+            .ok()
+            .unwrap();
+        let mut manifest = load_manifest(&manifest_path).ok().unwrap();
+        manifest.insert(
+            "sections".to_string(),
+            json!([{"name": "chorus", "start_bar": 1, "end_bar": 8}]),
+        );
+        save_manifest(&manifest_path, &manifest).ok().unwrap();
+
+        let err = build_vocal_chop(
+            &manifest_path,
+            "vocal",
+            "chorus",
+            "1/8",
+            Some("chops"),
+            false,
+        )
+        .expect_err("expected missing target track error");
+        let Stop::Error(err) = err else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "INVALID_ARGUMENT");
+        assert!(err.message.contains("no track index for 'chops'"));
+
+        let mut manifest = load_manifest(&manifest_path).ok().unwrap();
+        manifest.insert("ableton_track_refs".to_string(), json!({"chops": 4}));
+        save_manifest(&manifest_path, &manifest).ok().unwrap();
+        let result = build_vocal_chop(
+            &manifest_path,
+            "vocal",
+            "chorus",
+            "1/8",
+            Some("chops"),
+            false,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(result["args"]["target_track"], 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -47,20 +47,25 @@ impl std::fmt::Display for CmdError {
 #[derive(Debug)]
 pub enum OsaError {
     Failed(String),
-    Subprocess(String),
+    NotFound(String),
+    Timeout(Duration),
 }
 
 impl OsaError {
     pub fn is_assistive_denied(&self) -> bool {
         match self {
             Self::Failed(msg) => msg.contains("assistive access"),
-            Self::Subprocess(_) => false,
+            Self::NotFound(_) | Self::Timeout(_) => false,
         }
     }
 
-    pub fn message(&self) -> &str {
+    pub fn message(&self) -> String {
         match self {
-            Self::Failed(msg) | Self::Subprocess(msg) => msg,
+            Self::Failed(msg) => msg.clone(),
+            Self::NotFound(program) => format!("{} was not found", pystr::repr_str(program)),
+            Self::Timeout(duration) => {
+                format!("osascript timed out after {}s", duration.as_secs())
+            }
         }
     }
 }
@@ -173,13 +178,11 @@ pub fn osascript(script: &str, timeout: Duration) -> Result<String, OsaError> {
 pub fn osascript_args(args: &[&str], timeout: Duration) -> Result<String, OsaError> {
     let out = match run_command_timeout("osascript", args, timeout) {
         Ok(out) => out,
-        Err(CmdError::Io(err)) => return Err(OsaError::Failed(err.to_string())),
-        Err(CmdError::Timeout(d)) => {
-            return Err(OsaError::Subprocess(format!(
-                "osascript timed out after {}s",
-                d.as_secs()
-            )));
+        Err(CmdError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(OsaError::NotFound("osascript".to_string()));
         }
+        Err(CmdError::Io(err)) => return Err(OsaError::Failed(err.to_string())),
+        Err(CmdError::Timeout(d)) => return Err(OsaError::Timeout(d)),
     };
     if !out.status.success() {
         let msg = out.stderr.trim();

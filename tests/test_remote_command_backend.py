@@ -2969,6 +2969,46 @@ def test_execute_batch_leaves_undo_commands_outside_an_undo_step() -> None:
     assert backend.log == ["play", "undo"]
 
 
+def test_execute_batch_finishes_a_deferred_transport_step_without_ticks() -> None:
+    class _DeferredPlayBackend(_BatchBackend):
+        def transport_play(self):  # noqa: ANN201
+            def steps():  # noqa: ANN202
+                self.log.append("play")
+                yield
+                self.log.append("polled")
+                return {"is_playing": False}
+
+            return steps()
+
+    backend = _DeferredPlayBackend()
+    result = dispatch_command(backend, "execute_batch", {"steps": [{"name": "transport_play"}]})
+
+    assert result["results"] == [
+        {"index": 0, "name": "transport_play", "result": {"is_playing": False}}
+    ]
+    assert backend.log == ["begin", "play", "polled", "end"]
+
+
+def test_execute_batch_fails_a_generator_that_never_finishes_without_ticks() -> None:
+    class _RunawayBackend(_BatchBackend):
+        def transport_play(self):  # noqa: ANN201
+            def steps():  # noqa: ANN202
+                while True:
+                    yield
+
+            return steps()
+
+    backend = _RunawayBackend()
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(backend, "execute_batch", {"steps": [{"name": "transport_play"}]})
+
+    assert exc_info.value.code == "BATCH_STEP_FAILED"
+    details = exc_info.value.details
+    assert details is not None
+    assert details["failed_error"]["code"] == "INTERNAL_ERROR"
+    assert backend.log == ["begin", "end"]
+
+
 def test_multi_tick_commands_lists_every_generator_backend_method() -> None:
     services = [
         cls

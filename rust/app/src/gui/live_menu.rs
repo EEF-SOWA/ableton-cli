@@ -22,8 +22,66 @@ use crate::remote::{call, internal_error, py_truthy};
 
 pub type Point = (f64, f64);
 
-const DESTRUCTIVE_WORDS: [&str; 3] = ["bounce", "flatten", "delete"];
+const DESTRUCTIVE_WORDS: [&str; 10] = [
+    "bounce",
+    "flatten",
+    "delete",
+    "save",
+    "new live set",
+    "quit",
+    "cut",
+    "crop",
+    "consolidate",
+    "revert",
+];
+// Saves the Set to its own file, which 'live-set save' does without confirmation too.
+const SAFE_ITEMS: [&str; 1] = ["save live set"];
 const HEADER_STATES: [&str; 2] = [", Frozen", ", Deactivated"];
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn has_word_start(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut offset = 0;
+    while let Some(pos) = haystack[offset..].find(needle) {
+        let idx = offset + pos;
+        let boundary = match haystack[..idx].chars().next_back() {
+            None => true,
+            Some(c) => !is_word_char(c),
+        };
+        if boundary {
+            return true;
+        }
+        offset = idx + needle.len();
+    }
+    false
+}
+
+pub fn is_destructive_menu_item(item: &str) -> bool {
+    let lower = item.to_lowercase();
+    if SAFE_ITEMS.contains(&lower.as_str()) {
+        return false;
+    }
+    DESTRUCTIVE_WORDS
+        .iter()
+        .any(|word| has_word_start(&lower, word))
+}
+
+fn check_destructive_confirmation(menu: &str, item: &str, yes: bool) -> Result<(), Stop> {
+    if !yes && is_destructive_menu_item(item) {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("{menu} > {item} discards or replaces data and requires --yes"),
+            "Add --yes to confirm.",
+        )
+        .into());
+    }
+    Ok(())
+}
 
 fn to_midi_item(kind: &str) -> Option<&'static str> {
     match kind {
@@ -74,7 +132,7 @@ fn menu_enabled(menu: &str, item: &str) -> Result<bool, OsaError> {
                 Ok(false)
             }
         }
-        Err(err @ OsaError::Subprocess(_)) => Err(err),
+        Err(err) => Err(err),
     }
 }
 
@@ -776,15 +834,7 @@ pub fn run_menu_item(
     require_macos()?;
     check_quoted(menu, "menu")?;
     check_quoted(item, "item")?;
-    let lower_item = item.to_lowercase();
-    if !yes && DESTRUCTIVE_WORDS.iter().any(|w| lower_item.contains(w)) {
-        return Err(fail(
-            "INVALID_ARGUMENT",
-            format!("{menu} > {item} discards or replaces data and requires --yes"),
-            "Add --yes to confirm.",
-        )
-        .into());
-    }
+    check_destructive_confirmation(menu, item, yes)?;
     if let Some(track_idx) = track {
         let names = track_names(client)?;
         select_track(client, track_idx, &names, None, headless)?;
@@ -863,7 +913,7 @@ end tell
             )
             .into());
         }
-        Err(OsaError::Subprocess(_)) => return Err(Stop::Fallback),
+        Err(_) => return Err(Stop::Fallback),
     };
     let items = parse_menu_list_output(&text);
     if let Some(m) = menu
@@ -932,6 +982,36 @@ R|Offscreen|100|950|100|60
             items[1],
             json!({"menu": "Edit", "item": "Group Tracks", "enabled": false})
         );
+    }
+
+    #[test]
+    fn destructive_menu_items_require_yes_at_a_word_start() {
+        for item in [
+            "Save Live Set As...",
+            "Save Live Set As Default Set...",
+            "New Live Set",
+            "Quit Live",
+            "Cut",
+            "Crop Clip(s)",
+            "Consolidate",
+            "Revert",
+            "Bounce Track in Place",
+            "Flatten",
+            "Delete",
+        ] {
+            let Err(Stop::Error(err)) = check_destructive_confirmation("File", item, false) else {
+                panic!("expected {item} to require --yes");
+            };
+            assert_eq!(err.code, "INVALID_ARGUMENT");
+            assert!(err.message.contains("--yes"), "{item}");
+            assert!(check_destructive_confirmation("File", item, true).is_ok());
+        }
+        for item in ["Save Live Set", "Keyboard Shortcuts", "Autosave", "Undo"] {
+            assert!(
+                check_destructive_confirmation("File", item, false).is_ok(),
+                "{item}"
+            );
+        }
     }
 
     #[test]

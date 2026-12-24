@@ -580,6 +580,7 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
                         None,
                         Some(&mut recover_fn),
                         runtime.headless,
+                        true,
                     )?;
                     if runtime.headless {
                         crate::gui::live_set::hide_best_effort();

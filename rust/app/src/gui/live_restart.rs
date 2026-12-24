@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::gui::macos;
+use crate::liveset::model::format_py_g;
 use crate::output;
 use crate::pystr;
 
@@ -109,34 +110,61 @@ fn quit_app(app: &str) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn restart_live(
+fn force_kill_refused(grace_seconds: f64, pids: &[i64]) -> AppError {
+    let grace = format_py_g(grace_seconds).unwrap_or_else(|_| grace_seconds.to_string());
+    AppError::with_code(
+        "TIMEOUT",
+        format!(
+            "Live is still running {grace}s after the quit request; it was not \
+             force-killed because that loses unsaved work"
+        ),
+        Some(
+            "Answer any dialog in Live and let it quit, then retry. To force it, pass \
+             --unsaved discard --yes."
+                .to_string(),
+        ),
+        ExitCode::Timeout,
+        Some(output::object(json!({ "pids": pids }))),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn restart_live_with(
     app: &str,
     grace_seconds: f64,
+    allow_force_kill: bool,
+    mut pgrep_fn: impl FnMut(&str) -> Result<Vec<i64>, Stop>,
+    mut quit_fn: impl FnMut(&str) -> Result<(), Stop>,
+    mut kill_fn: impl FnMut(i64) -> Result<(), Stop>,
+    mut launch_fn: impl FnMut(&str, Option<&str>, bool) -> Result<(), Stop>,
+    mut sleep_fn: impl FnMut(Duration),
     mut quit_dialogs: Option<&mut dyn FnMut() -> Result<(), Stop>>,
     recover_dialog: Option<&mut dyn FnMut() -> Result<bool, Stop>>,
     headless: bool,
 ) -> Result<Map<String, Value>, Stop> {
-    quit_app(app)?;
+    quit_fn(app)?;
 
     let deadline = Instant::now() + Duration::from_secs_f64(grace_seconds.max(0.0));
-    while !pgrep(app)?.is_empty() && Instant::now() < deadline {
-        if let Some(ref mut handler) = quit_dialogs {
+    while !pgrep_fn(app)?.is_empty() && Instant::now() < deadline {
+        if let Some(handler) = quit_dialogs.as_deref_mut() {
             handler()?;
         }
-        thread::sleep(Duration::from_millis(500));
+        sleep_fn(Duration::from_millis(500));
     }
 
-    let pids = pgrep(app)?;
+    let pids = pgrep_fn(app)?;
     let forced = !pids.is_empty();
+    if forced && !allow_force_kill {
+        return Err(force_kill_refused(grace_seconds, &pids).into());
+    }
     if forced {
         for pid in pids {
-            let pid_str = pid.to_string();
-            run_checked_app_error("kill", &["-9", &pid_str])?;
+            kill_fn(pid)?;
         }
-        thread::sleep(Duration::from_secs(1));
+        sleep_fn(Duration::from_secs(1));
     }
 
-    launch_live(app, None, headless)?;
+    launch_fn(app, None, headless)?;
 
     let mut result = output::object(json!({
         "app": app,
@@ -159,6 +187,32 @@ pub fn restart_live(
     Ok(result)
 }
 
+pub fn restart_live(
+    app: &str,
+    grace_seconds: f64,
+    mut quit_dialogs: Option<&mut dyn FnMut() -> Result<(), Stop>>,
+    recover_dialog: Option<&mut dyn FnMut() -> Result<bool, Stop>>,
+    headless: bool,
+    allow_force_kill: bool,
+) -> Result<Map<String, Value>, Stop> {
+    restart_live_with(
+        app,
+        grace_seconds,
+        allow_force_kill,
+        pgrep,
+        quit_app,
+        |pid| {
+            let pid_str = pid.to_string();
+            run_checked_app_error("kill", &["-9", &pid_str]).map_err(Stop::from)
+        },
+        |name, path, headless| launch_live(name, path, headless).map_err(Stop::from),
+        thread::sleep,
+        quit_dialogs.take(),
+        recover_dialog,
+        headless,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +227,111 @@ mod tests {
 ";
         assert_eq!(app_pids("Ableton Live 12 Suite", ps_output), vec![101]);
         assert!(app_pids(".", ps_output).is_empty());
+    }
+
+    #[test]
+    fn restart_refuses_to_force_kill_when_not_allowed() {
+        use std::cell::RefCell;
+        let calls = RefCell::new(Vec::<String>::new());
+        let err = restart_live_with(
+            "Live",
+            0.0,
+            false,
+            |_| Ok(vec![123]),
+            |app| {
+                calls.borrow_mut().push(format!("quit:{app}"));
+                Ok(())
+            },
+            |pid| {
+                calls.borrow_mut().push(format!("kill:{pid}"));
+                Ok(())
+            },
+            |app, _, _| {
+                calls.borrow_mut().push(format!("launch:{app}"));
+                Ok(())
+            },
+            |_| {},
+            None,
+            None,
+            false,
+        )
+        .expect_err("expected TIMEOUT");
+        let Stop::Error(err) = err else {
+            panic!("expected Stop::Error");
+        };
+        assert_eq!(err.code, "TIMEOUT");
+        assert_eq!(err.exit_code, ExitCode::Timeout);
+        assert_eq!(
+            err.message,
+            "Live is still running 0s after the quit request; it was not force-killed because that loses unsaved work"
+        );
+        assert!(
+            err.hint
+                .as_deref()
+                .unwrap_or("")
+                .contains("--unsaved discard --yes")
+        );
+        assert_eq!(
+            err.details.as_deref().and_then(|d| d.get("pids")),
+            Some(&json!([123]))
+        );
+        assert_eq!(calls.into_inner(), vec!["quit:Live".to_string()]);
+    }
+
+    #[test]
+    fn restart_force_kills_and_launches_when_allowed() {
+        let mut killed: Vec<i64> = Vec::new();
+        let mut launched: Vec<String> = Vec::new();
+        let result = restart_live_with(
+            "Live",
+            0.0,
+            true,
+            |_| Ok(vec![123]),
+            |_| Ok(()),
+            |pid| {
+                killed.push(pid);
+                Ok(())
+            },
+            |app, _, _| {
+                launched.push(app.to_string());
+                Ok(())
+            },
+            |_| {},
+            None,
+            None,
+            false,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(killed, vec![123]);
+        assert_eq!(launched, vec!["Live".to_string()]);
+        assert_eq!(result.get("force_killed"), Some(&Value::Bool(true)));
+        assert!(result.get("note").is_some());
+    }
+
+    #[test]
+    fn restart_does_not_kill_when_live_already_quit() {
+        let mut killed = false;
+        let result = restart_live_with(
+            "Live",
+            0.0,
+            false,
+            |_| Ok(vec![]),
+            |_| Ok(()),
+            |_| {
+                killed = true;
+                Ok(())
+            },
+            |_, _, _| Ok(()),
+            |_| {},
+            None,
+            None,
+            false,
+        )
+        .ok()
+        .unwrap();
+        assert!(!killed);
+        assert_eq!(result.get("force_killed"), Some(&Value::Bool(false)));
     }
 
     #[test]

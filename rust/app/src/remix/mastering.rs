@@ -1,7 +1,7 @@
 //! Remix mastering targets, references, reports, chain plans, and QA, as in `src/ableton_cli/remix/mastering.py`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
@@ -297,7 +297,7 @@ pub fn add_report(project: &str, kind: &str, report: &str) -> Result<Map<String,
         .get(source_field)
         .and_then(Value::as_str)
         .ok_or(Stop::Fallback)?;
-    let source_audio_path = expanduser(source_raw)?;
+    let source_audio_path = resolve_path_strict_false(&expanduser(source_raw)?)?;
     let stem = posix_stem(&source_audio_path);
     let dump_len = dumps_sorted_ascii(&payload_val).len();
     let record = output::object(json!({
@@ -408,6 +408,20 @@ fn plan_steps(plan: &Map<String, Value>) -> Result<Vec<Value>, Stop> {
     Ok(steps)
 }
 
+fn lexical_normalize(path_str: &str) -> String {
+    let mut normalized = PathBuf::new();
+    for component in Path::new(path_str).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    pystr::path_str(&normalized.to_string_lossy())
+}
+
 fn latest_report(
     manifest: &Map<String, Value>,
     kind: &str,
@@ -429,7 +443,15 @@ fn latest_report(
                 .get("source_audio_path")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if expanduser(item_src)? != target_src {
+            let expanded_item_src = expanduser(item_src).unwrap_or_else(|_| item_src.to_string());
+            let matches = match resolve_path_strict_false(&expanded_item_src) {
+                Ok(resolved) => resolved == target_src,
+                Err(_) => {
+                    expanded_item_src == target_src
+                        || lexical_normalize(&expanded_item_src) == lexical_normalize(target_src)
+                }
+            };
+            if !matches {
                 continue;
             }
         }
@@ -705,7 +727,7 @@ pub fn run_mastering_qa(
         .unwrap_or_default();
 
     let render_path = match render {
-        Some(r) => Some(expanduser(r)?),
+        Some(r) => Some(resolve_path_strict_false(&expanduser(r)?)?),
         None => None,
     };
     if let Some(ref rp) = render_path
@@ -840,6 +862,56 @@ mod tests {
     }
 
     #[test]
+    fn mastering_qa_matches_a_render_given_through_another_path() {
+        let dir = temp_dir("symlink");
+        let source = dir.join("source.wav");
+        let render = dir.join("render.wav");
+        fs::write(&source, b"audio").unwrap();
+        fs::write(&render, b"audio").unwrap();
+        let manifest_path = init_manifest(
+            source.to_str().unwrap(),
+            dir.join("proj").to_str().unwrap(),
+            "unspecified",
+        )
+        .ok()
+        .unwrap();
+        plan_chain(&manifest_path, None, "limiter").ok().unwrap();
+
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let report_path = dir.join("l.json");
+        fs::write(
+            &report_path,
+            json!({
+                "path": link.join("render.wav").to_str().unwrap(),
+                "integrated_lufs": -14.0,
+                "true_peak_dbtp": -1.5,
+                "crest_db": 6.0,
+                "clipping_sample_count": 0,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        add_report(&manifest_path, "loudness", report_path.to_str().unwrap())
+            .ok()
+            .unwrap();
+
+        let weird_render = dir.join("proj").join("..").join("render.wav");
+        let qa = run_mastering_qa(&manifest_path, Some(weird_render.to_str().unwrap()), false)
+            .ok()
+            .unwrap();
+        let codes: Vec<&str> = qa["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["code"].as_str())
+            .collect();
+        assert!(!codes.contains(&"missing_render"));
+        assert!(!codes.contains(&"missing_loudness_report"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mastering_plan_report_and_qa_flow() {
         let dir = temp_dir("flow");
         let source = dir.join("source.wav");
@@ -904,6 +976,33 @@ mod tests {
         assert!(codes.contains(&"true_peak_over_target"));
         assert!(codes.contains(&"master_chain_not_applied"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn latest_report_handles_a_broken_symlink_source_without_failing() {
+        let dir = temp_dir("broken-symlink-report");
+        let link = dir.join("broken.wav");
+        std::os::unix::fs::symlink(dir.join("missing.wav"), &link).unwrap();
+        let manifest = output::object(json!({
+            "analysis_reports": [{
+                "kind": "loudness",
+                "source_audio_path": link.to_str().unwrap(),
+                "created_at": "2026-01-01T00:00:00Z",
+                "path": dir.join("report.json").to_str().unwrap(),
+            }]
+        }));
+
+        let matched = latest_report(&manifest, "loudness", link.to_str())
+            .ok()
+            .unwrap();
+        assert!(matched.is_some());
+
+        let other = dir.join("other.wav");
+        let skipped = latest_report(&manifest, "loudness", Some(other.to_str().unwrap()))
+            .ok()
+            .unwrap();
+        assert!(skipped.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }
