@@ -12,8 +12,13 @@ timeout_ms = 150
 log_level = "INFO"
 protocol_version = 3
 EOF
+if [ "$(uname)" != Darwin ]; then
+  mkdir -p "$ISO_HOME/.config/ableton-cli"
+  cp "$CFG_DIR/config.toml" "$ISO_HOME/.config/ableton-cli/config.toml"
+fi
 exec env \
   -u CODEX_HOME \
+  -u XDG_CONFIG_HOME \
   HOME="$ISO_HOME" \
   CARGO_HOME="${CARGO_HOME:-$REAL_HOME/.cargo}" \
   RUSTUP_HOME="${RUSTUP_HOME:-$REAL_HOME/.rustup}" \

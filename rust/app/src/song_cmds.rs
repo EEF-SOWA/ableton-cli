@@ -9,7 +9,7 @@ use crate::commands::Executed;
 use crate::errors::{AppError, Stop};
 use crate::gui::{live_set, macos};
 use crate::pystr;
-use crate::remote::{call, executed, is_plain_text, parse_int_arg, parse_value_options, py_strip};
+use crate::remote::{call, executed, parse_int_arg, parse_value_options, py_strip};
 use crate::runtime::{Runtime, execute_command};
 use crate::song_build;
 
@@ -92,17 +92,6 @@ fn parse_scale_set(args: &[String]) -> Option<Song> {
     let root = values.pop()?;
     if name.as_deref().is_some_and(|n| n.starts_with('-')) {
         return None;
-    }
-    if let Some(root) = &root {
-        // text whose Python and Rust readings could differ goes to the original
-        let digits = root.trim().trim_start_matches('-');
-        let numeric = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-        if !is_plain_text(root) && !root.chars().all(|c| c == ' ') {
-            return None;
-        }
-        if numeric && parse_int_arg(root.trim(), true).is_none() {
-            return None;
-        }
     }
     Some(Song::ScaleSet { root, name, mode })
 }
@@ -202,16 +191,16 @@ fn non_empty(name: &str, value: &str, hint: &str) -> Result<String, AppError> {
 /// `_parse_root_note` in `song.py`.
 fn parse_root_note(root: &str) -> Result<i64, AppError> {
     let stripped = root.trim();
-    let digits = stripped.trim_start_matches('-');
+    let digits = stripped.strip_prefix('-').unwrap_or(stripped);
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        let value = parse_int_arg(stripped, true).expect("checked digits");
-        if !(0..=11).contains(&value) {
-            return Err(AppError::invalid_argument(
+        return match parse_int_arg(stripped, true) {
+            Some(value) if (0..=11).contains(&value) => Ok(value),
+            // `None` is a number past i64, which is out of range too.
+            _ => Err(AppError::invalid_argument(
                 format!("root must be 0..11 or a note name, got {root}"),
                 ROOT_HINT,
-            ));
-        }
-        return Ok(value);
+            )),
+        };
     }
     let pitch_class = match stripped.to_ascii_lowercase().as_str() {
         "c" => 0,
@@ -543,9 +532,6 @@ mod tests {
             "scale set --mode --no-mode",
             "scale set --name -x",
             "scale set --mode=true",
-            "scale set --root=--3",
-            "scale set --root=1234567890123456",
-            "scale set --root=é",
         ] {
             assert!(parse(&words(line)).is_none(), "{line}");
         }
@@ -558,5 +544,23 @@ mod tests {
         assert_eq!(parse_root_note("F#").unwrap(), 6);
         assert!(parse_root_note("12").is_err() && parse_root_note("-3").is_err());
         assert!(parse_root_note("H").is_err() && parse_root_note("").is_err());
+        for (root, message) in [
+            ("--3", "Unknown root note: --3"),
+            ("é", "Unknown root note: é"),
+            (
+                "99999999999999999999",
+                "root must be 0..11 or a note name, got 99999999999999999999",
+            ),
+        ] {
+            assert!(matches!(
+                parse(&words(&format!("scale set --root={root}"))),
+                Some(Song::ScaleSet { root: Some(r), .. }) if r == root
+            ));
+            let error = parse_root_note(root).unwrap_err();
+            assert_eq!(
+                (error.code.as_ref(), error.message.as_str()),
+                ("INVALID_ARGUMENT", message)
+            );
+        }
     }
 }

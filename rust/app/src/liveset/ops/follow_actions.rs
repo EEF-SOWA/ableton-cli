@@ -30,9 +30,7 @@ impl ClipLocation {
     pub fn get<'a>(&self, owner: &'a XmlNode) -> &'a XmlNode {
         match *self {
             ClipLocation::Session { slot_index } => owner
-                .find(&format!("{SEQUENCER}/ClipSlotList"))
-                .unwrap()
-                .children[slot_index]
+                .findall(&format!("{SEQUENCER}/ClipSlotList/ClipSlot"))[slot_index]
                 .find("ClipSlot/Value/*")
                 .unwrap(),
             ClipLocation::Arrangement { lane, event_index } => {
@@ -49,7 +47,11 @@ impl ClipLocation {
             ClipLocation::Session { slot_index } => owner
                 .find_mut(&format!("{SEQUENCER}/ClipSlotList"))
                 .unwrap()
-                .children[slot_index]
+                .children
+                .iter_mut()
+                .filter(|child| child.tag == "ClipSlot")
+                .nth(slot_index)
+                .unwrap()
                 .find_mut("ClipSlot/Value/*")
                 .unwrap(),
             ClipLocation::Arrangement { lane, event_index } => {
@@ -143,7 +145,7 @@ fn action_value(name: Option<&str>) -> Result<Option<String>, Stop> {
         "any" => "7",
         "other" => "8",
         _ => {
-            let shown = pystr::repr_ascii(name).ok_or(Stop::Fallback)?;
+            let shown = pystr::repr_str(name);
             return Err(invalid(
                 format!("unknown follow action {shown}"),
                 "Use one of: none, stop, play-again, previous, next, first, last, any, other.",
@@ -253,4 +255,30 @@ pub fn write_follow_action(
         "clip": clip_tag,
         "updated": updated,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::xml::parse_xml;
+    use super::*;
+
+    #[test]
+    fn session_slots_are_counted_by_clip_slot_only() {
+        let slot = |name: &str| {
+            format!(
+                "<ClipSlot><ClipSlot><Value><MidiClip Name=\"{name}\"/></Value></ClipSlot></ClipSlot>"
+            )
+        };
+        let xml = format!(
+            "<MidiTrack><DeviceChain><MainSequencer><ClipSlotList><Other/>{}<Other/>{}</ClipSlotList></MainSequencer></DeviceChain></MidiTrack>",
+            slot("a"),
+            slot("b")
+        );
+        let mut owner = parse_xml(xml.as_bytes()).ok().unwrap();
+        for (slot_index, name) in [(0, "a"), (1, "b")] {
+            let location = ClipLocation::Session { slot_index };
+            assert_eq!(location.get(&owner).get("Name"), Some(name));
+            assert_eq!(location.get_mut(&mut owner).get("Name"), Some(name));
+        }
+    }
 }

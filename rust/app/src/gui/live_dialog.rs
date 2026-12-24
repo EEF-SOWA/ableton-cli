@@ -70,7 +70,11 @@ impl LiveDialog {
 }
 
 pub fn escape_applescript_string(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 pub fn parse_dialog(output: &str) -> Option<LiveDialog> {
@@ -468,6 +472,7 @@ mod tests {
     #[test]
     fn escape_applescript_string_escapes_backslash_and_quotes() {
         assert_eq!(escape_applescript_string(r#"a"b\c"#), r#"a\"b\\c"#);
+        assert_eq!(escape_applescript_string("a\r\nb"), r"a\r\nb");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::clip_cmds::notes::{
     NoteFilterOpts, apply_filter_opt, build_note_wire, validate_transform_filters,
 };
 use crate::clip_cmds::{
-    parse_mixed_args, parse_track_clip_from_pos, repr_arg, require_int_in_range, take_val,
+    parse_mixed_args, parse_track_clip_from_pos, require_int_in_range, take_val,
     validate_track_and_clip,
 };
 use crate::commands::Executed;
@@ -653,9 +653,7 @@ fn parse_rhythm_slots(rhythm: Option<&str>) -> Result<Vec<bool>, Result<String, 
         .chars()
         .find(|&ch| !matches!(ch, 'x' | 'X' | '~' | '.'))
     {
-        let Ok(shown) = repr_arg(&bad.to_string()) else {
-            return Err(Err(Stop::Fallback));
-        };
+        let shown = pystr::repr_str(&bad.to_string());
         return Err(Ok(format!(
             "unsupported rhythm symbol {shown}; use x, ~, or ."
         )));
@@ -793,10 +791,10 @@ fn parse_compact_note(
     gate: f64,
 ) -> Result<(Value, f64), Stop> {
     let invalid = || -> Stop {
-        match repr_arg(tok) {
-            Ok(shown) => melody_err(format!("invalid compact melody token: {shown}")),
-            Err(stop) => stop,
-        }
+        melody_err(format!(
+            "invalid compact melody token: {}",
+            pystr::repr_str(tok)
+        ))
     };
 
     let bytes = tok.as_bytes();
@@ -859,7 +857,7 @@ fn parse_compact_note(
     let octave = oct_s.parse::<i64>().map_err(|_| Stop::Fallback)?;
     let pitch = (octave + 2) * 12 + pc;
     if !(NOTE_PITCH_MIN..=NOTE_PITCH_MAX).contains(&pitch) {
-        let shown = repr_arg(tok)?;
+        let shown = pystr::repr_str(tok);
         return Err(melody_err(format!("pitch out of MIDI range in {shown}")));
     }
     let note_vel = match vel_s {
@@ -867,7 +865,7 @@ fn parse_compact_note(
         Some(v) => v.parse::<i64>().map_err(|_| Stop::Fallback)?,
     };
     if !(NOTE_VELOCITY_MIN..=NOTE_VELOCITY_MAX).contains(&note_vel) {
-        let shown = repr_arg(tok)?;
+        let shown = pystr::repr_str(tok);
         return Err(melody_err(format!("velocity out of range in {shown}")));
     }
     let dur = compact_duration(denom, has_dot)?;
@@ -936,7 +934,7 @@ fn abc_key_accidentals(raw_key: &str) -> Result<BTreeMap<char, i64>, Stop> {
         ("fm", &[('b', -1), ('e', -1), ('a', -1), ('d', -1)]),
     ];
     let Some((_, accs)) = pairs.iter().find(|&&(k, _)| k == cleaned) else {
-        let shown = repr_arg(raw_key)?;
+        let shown = pystr::repr_str(raw_key);
         return Err(melody_err(format!(
             "unsupported ABC key signature: {shown}"
         )));
@@ -946,13 +944,13 @@ fn abc_key_accidentals(raw_key: &str) -> Result<BTreeMap<char, i64>, Stop> {
 
 fn parse_abc_unit_beats(raw_l: &str) -> Result<f64, Stop> {
     let Some((num_s, den_s)) = raw_l.split_once('/') else {
-        let shown = repr_arg(raw_l)?;
+        let shown = pystr::repr_str(raw_l);
         return Err(melody_err(format!("invalid ABC L: header {shown}")));
     };
     let num = num_s.trim().parse::<i64>().map_err(|_| Stop::Fallback)?;
     let den = den_s.trim().parse::<i64>().map_err(|_| Stop::Fallback)?;
     if num <= 0 || den <= 0 {
-        let shown = repr_arg(raw_l)?;
+        let shown = pystr::repr_str(raw_l);
         return Err(melody_err(format!("invalid ABC L: header {shown}")));
     }
     Ok(4.0 * (num as f64) / (den as f64))
@@ -974,7 +972,7 @@ fn parse_abc_duration(raw_dur: &str, unit_beats: f64) -> Result<f64, Stop> {
             den_s.parse::<i64>().map_err(|_| Stop::Fallback)?
         };
         if den <= 0 {
-            let shown = repr_arg(raw_dur)?;
+            let shown = pystr::repr_str(raw_dur);
             return Err(melody_err(format!("invalid ABC duration {shown}")));
         }
         return Ok(unit_beats * (num as f64 / den as f64));
@@ -1084,7 +1082,7 @@ fn parse_abc_melody(text: &str, velocity: i64, gate: f64) -> Result<Vec<Value>, 
             let pc = pitch_class(lower).expect("validated A-Ga-g");
             let pitch = (octave + 1) * 12 + pc + alt;
             if !(NOTE_PITCH_MIN..=NOTE_PITCH_MAX).contains(&pitch) {
-                let shown = repr_arg(full_match)?;
+                let shown = pystr::repr_str(full_match);
                 return Err(melody_err(format!("ABC note out of MIDI range: {shown}")));
             }
             notes.push(json!({
@@ -1121,7 +1119,7 @@ fn parse_melody(text: &str, notation: &str, velocity: i64, gate: f64) -> Result<
         "compact" => parse_compact_melody(text, velocity, gate),
         "abc" => parse_abc_melody(text, velocity, gate),
         _ => {
-            let shown = repr_arg(notation)?;
+            let shown = pystr::repr_str(notation);
             Err(melody_err(format!(
                 "unsupported melody notation {shown}; use compact or abc"
             )))
@@ -1302,7 +1300,7 @@ pub fn execute_notes_theory(cmd: &NotesTheoryCmd, runtime: &Runtime) -> Option<E
                     require_non_empty_string("mode", mode, "Use --mode add or replace.")?
                         .to_ascii_lowercase();
                 if !matches!(valid_mode.as_str(), "add" | "replace") {
-                    let shown = repr_arg(mode)?;
+                    let shown = pystr::repr_str(mode);
                     return Err(AppError::invalid_argument(
                         format!("mode must be one of add/replace, got {shown}"),
                         "Use --mode add or replace.",
@@ -1493,7 +1491,7 @@ pub fn execute_notes_theory(cmd: &NotesTheoryCmd, runtime: &Runtime) -> Option<E
                 if !ALL_SCALE_NAMES.contains(&scale.as_str()) {
                     let sorted_scales: Vec<String> =
                         ALL_SCALE_NAMES.iter().map(|s| pystr::repr_str(s)).collect();
-                    let shown = repr_arg(scale)?;
+                    let shown = pystr::repr_str(scale);
                     return Err(AppError::invalid_argument(
                         format!(
                             "scale must be one of [{}], got {shown}",
@@ -1571,7 +1569,7 @@ pub fn execute_notes_theory(cmd: &NotesTheoryCmd, runtime: &Runtime) -> Option<E
             || {
                 let valid_filters = validate_transform_filters(*track, *clip, *filters)?;
                 if !matches!(mode.as_str(), "up" | "down" | "updown" | "random") {
-                    let shown = repr_arg(mode)?;
+                    let shown = pystr::repr_str(mode);
                     return Err(AppError::invalid_argument(
                         format!(
                             "mode must be one of ['down', 'random', 'up', 'updown'], got {shown}"
@@ -1631,7 +1629,7 @@ pub fn execute_notes_theory(cmd: &NotesTheoryCmd, runtime: &Runtime) -> Option<E
             }),
             || {
                 if !matches!(mode.as_str(), "replace" | "merge") {
-                    let shown = repr_arg(mode)?;
+                    let shown = pystr::repr_str(mode);
                     return Err(AppError::invalid_argument(
                         format!("mode must be one of ['merge', 'replace'], got {shown}"),
                         "Use --mode replace or merge.",

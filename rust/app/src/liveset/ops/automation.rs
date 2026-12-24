@@ -248,7 +248,7 @@ fn device_parameter_error(device: &XmlNode, tag: &str) -> Result<Stop, Stop> {
         .collect();
     let hint = "Pick a continuous parameter tag listed in details.available_parameters.";
     if parameter.is_none_or(|p| p.child("AutomationTarget").is_none()) {
-        let shown = pystr::repr_ascii(tag).ok_or(Stop::Fallback)?;
+        let shown = pystr::repr_str(tag);
         return Ok(invalid_with_details(
             format!("no automatable parameter {shown} on {}", device.tag),
             hint,
@@ -323,7 +323,7 @@ fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<(&'a XmlNode
         || !parts[1].bytes().all(|b| b.is_ascii_digit())
         || parts[2].is_empty()
     {
-        let shown = pystr::repr_ascii(target).ok_or(Stop::Fallback)?;
+        let shown = pystr::repr_str(target);
         return Err(invalid(format!("unknown target {shown}"), TARGET_HINT));
     }
     let index: i64 = parts[1].parse().map_err(|_| Stop::Fallback)?;
@@ -344,7 +344,7 @@ fn device_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<(&'a XmlNode
 fn send_parameter<'a>(owner: &'a XmlNode, target: &str) -> Result<&'a XmlNode, Stop> {
     let raw = target.strip_prefix("send.").unwrap_or("");
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        let shown = pystr::repr_ascii(target).ok_or(Stop::Fallback)?;
+        let shown = pystr::repr_str(target);
         return Err(invalid(format!("unknown target {shown}"), TARGET_HINT));
     }
     let holders = owner.findall("DeviceChain/Mixer/Sends/TrackSendHolder");
@@ -393,7 +393,7 @@ pub fn resolve_parameter<'a>(
     if target.starts_with("device.") {
         return device_parameter(owner, target);
     }
-    let shown = pystr::repr_ascii(target).ok_or(Stop::Fallback)?;
+    let shown = pystr::repr_str(target);
     Err(invalid(format!("unknown target {shown}"), TARGET_HINT))
 }
 
@@ -590,7 +590,7 @@ pub fn generate_shape_points(
 ) -> Result<Vec<AutomationPoint>, Stop> {
     let hint = "Check --shape, --length, and --resolution.";
     if !matches!(shape, "ramp" | "exp" | "scurve" | "lfo-sine" | "lfo-square") {
-        let shown = pystr::repr_ascii(shape).ok_or(Stop::Fallback)?;
+        let shown = pystr::repr_str(shape);
         return Err(invalid(format!("Unknown envelope shape: {shown}"), hint));
     }
     if resolution < 1 {
@@ -665,7 +665,7 @@ pub fn generate_curved_shape_points(
         "exp" => (0.75, 0.0, 1.0, 0.25),
         "scurve" => (0.5, 0.0, 0.5, 1.0),
         _ => {
-            let shown = pystr::repr_ascii(shape).ok_or(Stop::Fallback)?;
+            let shown = pystr::repr_str(shape);
             return Err(invalid(
                 format!(
                     "Curved mode does not support shape {shown} (supported: exp, ramp, scurve)"

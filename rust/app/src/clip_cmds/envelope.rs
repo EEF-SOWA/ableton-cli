@@ -8,13 +8,12 @@ use serde_json::{Value, json};
 
 use crate::errors::{AppError, Stop};
 use crate::notes::parse_envelope_points_json;
+use crate::pystr;
 use crate::refs::{DeviceRefOpts, ParameterRefOpts, build_device_ref, build_parameter_ref};
 use crate::remote::{call, executed, parse_int_arg, parse_signed_float_arg};
 use crate::runtime::{Runtime, execute_command};
 
-use super::{
-    parse_mixed_args, parse_track_clip_from_pos, repr_arg, take_val, validate_track_and_clip,
-};
+use super::{parse_mixed_args, parse_track_clip_from_pos, take_val, validate_track_and_clip};
 
 pub enum EnvelopeCmd {
     Set {
@@ -275,7 +274,7 @@ fn generate_shape_points(
     rate: f64,
 ) -> Result<Vec<Value>, Stop> {
     if !matches!(shape, "ramp" | "exp" | "scurve" | "lfo-sine" | "lfo-square") {
-        let shown = repr_arg(shape)?;
+        let shown = pystr::repr_str(shape);
         return Err(AppError::invalid_argument(
             format!("shape must be one of ('ramp', 'exp', 'scurve', 'lfo-sine', 'lfo-square'), got {shown}"),
             "Use --shape ramp|exp|scurve|lfo-sine|lfo-square.",
@@ -368,7 +367,7 @@ pub fn execute(cmd: &EnvelopeCmd, runtime: &Runtime) -> Option<ExitCode> {
                 let resolved_device_ref = build_device_ref(device)?;
                 let resolved_parameter_ref = build_parameter_ref(parameter)?;
                 if mode != "replace" {
-                    let shown = repr_arg(mode)?;
+                    let shown = pystr::repr_str(mode);
                     return Err(AppError::invalid_argument(
                         format!("mode must be 'replace', got {shown}"),
                         "Only mode=replace is currently supported.",

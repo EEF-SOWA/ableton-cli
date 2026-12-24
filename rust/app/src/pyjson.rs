@@ -8,8 +8,14 @@ use serde_json::{Serializer, Value};
 
 /// Python `repr(float)`: shortest round-trip digits, exponent form outside `1e-4 <= |x| < 1e16`.
 pub fn py_float_repr(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".to_string();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "inf" } else { "-inf" }.to_string();
+    }
     let scientific = format!("{value:e}");
-    // INFALLIBLE: Rust's `{:e}` always writes `<mantissa>e<exponent>`.
+    // INFALLIBLE: Rust's `{:e}` of a finite value always writes `<mantissa>e<exponent>`.
     let (mantissa, exponent) = scientific.split_once('e').unwrap();
     let exponent: i32 = exponent.parse().unwrap();
     if (-4..16).contains(&exponent) {
@@ -191,6 +197,9 @@ mod tests {
             (1e16, "1e+16"),
             (-0.0, "-0.0"),
             (123456789.123, "123456789.123"),
+            (f64::NAN, "nan"),
+            (f64::INFINITY, "inf"),
+            (f64::NEG_INFINITY, "-inf"),
         ];
         for (value, expected) in cases {
             assert_eq!(py_float_repr(value), expected, "{value}");

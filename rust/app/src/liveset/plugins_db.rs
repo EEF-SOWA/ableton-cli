@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, Stop};
 use crate::output;
+use crate::platform_paths::home_dir;
 use crate::pystr;
 use crate::remote::py_truthy;
 
@@ -20,17 +21,6 @@ FROM plugins AS p
 LEFT JOIN plugin_modules AS pm ON p.module_id = pm.module_id
 ORDER BY p.name COLLATE NOCASE, p.plugin_id
 ";
-
-fn home_dir() -> Result<PathBuf, Stop> {
-    if cfg!(windows) {
-        return Err(Stop::Fallback);
-    }
-    let home = std::env::var_os("HOME")
-        .and_then(|v| v.into_string().ok())
-        .filter(|s| !s.is_empty())
-        .ok_or(Stop::Fallback)?;
-    Ok(PathBuf::from(pystr::path_str(&home)))
-}
 
 fn default_db_candidates() -> Result<Vec<PathBuf>, Stop> {
     let base = home_dir()?
@@ -113,12 +103,9 @@ pub fn list_scanned_plugins(
     query: Option<&str>,
     include_disabled: bool,
 ) -> Result<Map<String, Value>, Stop> {
-    if !fmt.is_ascii() {
-        return Err(Stop::Fallback);
-    }
-    let normalized_fmt = pystr::strip(fmt).to_ascii_lowercase();
+    let normalized_fmt = pystr::strip(fmt).to_lowercase();
     if !matches!(normalized_fmt.as_str(), "all" | "vst2" | "vst3" | "au") {
-        let shown = pystr::repr_ascii(fmt).ok_or(Stop::Fallback)?;
+        let shown = pystr::repr_str(fmt);
         return Err(AppError::invalid_argument(
             format!("Unsupported plug-in format {shown}"),
             "Use one of: all, vst2, vst3, au.",
@@ -127,20 +114,9 @@ pub fn list_scanned_plugins(
     }
 
     let resolved = resolve_plugin_db_path(db_raw)?;
-    let needle = match query {
-        Some(q) => {
-            if !q.is_ascii() {
-                return Err(Stop::Fallback);
-            }
-            let stripped = pystr::strip(q);
-            if stripped.is_empty() {
-                None
-            } else {
-                Some(stripped.to_ascii_lowercase())
-            }
-        }
-        None => None,
-    };
+    let needle = query
+        .map(|q| pystr::strip(q).to_lowercase())
+        .filter(|q| !q.is_empty());
 
     let rows = query_rows(&resolved, QUERY_SQL)?;
 
@@ -164,7 +140,7 @@ pub fn list_scanned_plugins(
             let vendor = value_as_haystack_str(row.get("vendor"));
             let mod_path = value_as_haystack_str(row.get("path"));
             let subcats = value_as_haystack_str(row.get("subcategories"));
-            let haystack = format!("{name} {vendor} {mod_path} {subcats}").to_ascii_lowercase();
+            let haystack = format!("{name} {vendor} {mod_path} {subcats}").to_lowercase();
             if !haystack.contains(needle) {
                 continue;
             }
@@ -366,6 +342,38 @@ mod tests {
             }
             _ => panic!("expected INVALID_ARGUMENT"),
         }
+    }
+
+    #[test]
+    fn non_ascii_queries_and_formats_do_not_fall_back() {
+        let dir = temp_dir("unicode");
+        let path = dir.join("Live-plugins-2.db");
+        let _ = fs::remove_file(&path);
+        let status = Command::new(SQLITE3_BIN)
+            .arg(&path)
+            .arg(
+                "CREATE TABLE plugins (plugin_id INTEGER PRIMARY KEY, module_id INTEGER, \
+                 dev_identifier TEXT, name TEXT, vendor TEXT, version TEXT, scanstate INTEGER, \
+                 enabled INTEGER, subcategories TEXT); \
+                 CREATE TABLE plugin_modules (module_id INTEGER PRIMARY KEY, path TEXT); \
+                 INSERT INTO plugins VALUES (1, NULL, 'device:vst3:a', 'ÉCHO 한글', 'V', '1', 1, 1, ''); \
+                 INSERT INTO plugins VALUES (2, NULL, 'device:vst3:b', 'Echo', 'V', '1', 1, 1, '');",
+            )
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let db = path.to_string_lossy().into_owned();
+        for query in ["écho", "한글"] {
+            let listed = list_scanned_plugins(Some(&db), "all", Some(query), false)
+                .ok()
+                .unwrap();
+            assert_eq!(listed["count"], 1, "{query}");
+            assert_eq!(listed["plugins"][0]["plugin_id"], 1);
+        }
+        assert!(matches!(
+            list_scanned_plugins(Some(&db), "é", None, false),
+            Err(Stop::Error(e)) if e.message == "Unsupported plug-in format 'é'"
+        ));
     }
 
     #[test]

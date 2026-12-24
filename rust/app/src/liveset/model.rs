@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::output;
+pub use crate::pyjson::py_float_repr;
 use crate::pystr;
 
 use super::document::LiveSetDocument;
@@ -108,7 +109,7 @@ pub fn parse_int(document: &LiveSetDocument, raw: &str, element: &str) -> Result
     match pystr::parse_int(raw) {
         pystr::IntParse::Value(v) => Ok(v),
         pystr::IntParse::Invalid => {
-            let shown = pystr::repr_ascii(raw).ok_or(Stop::Fallback)?;
+            let shown = pystr::repr_str(raw);
             Err(schema_unsupported(
                 document,
                 element,
@@ -133,7 +134,7 @@ pub fn parse_float(document: &LiveSetDocument, raw: &str, element: &str) -> Resu
     ) {
         return Err(Stop::Fallback);
     }
-    let shown = pystr::repr_ascii(raw).ok_or(Stop::Fallback)?;
+    let shown = pystr::repr_str(raw);
     Err(schema_unsupported(
         document,
         element,
@@ -201,29 +202,6 @@ fn py_int_str(value: f64) -> String {
         digits.push_str(&format!("{limb:09}"));
     }
     digits
-}
-
-/// Python's `repr(float)`: shortest round-trip digits, exponent form below 1e-4 or from 1e16.
-pub fn py_float_repr(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".to_string();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "inf" } else { "-inf" }.to_string();
-    }
-    let abs = value.abs();
-    if abs != 0.0 && !(1e-4..1e16).contains(&abs) {
-        let text = format!("{value:e}");
-        let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
-        let exp: i32 = exp.parse().unwrap_or(0);
-        let sign = if exp < 0 { '-' } else { '+' };
-        return format!("{mantissa}e{sign}{:02}", exp.abs());
-    }
-    if value.fract() == 0.0 {
-        format!("{value:.1}")
-    } else {
-        format!("{value}")
-    }
 }
 
 /// Formats a float using Python's `f"{value:g}"` semantics (6 significant digits).

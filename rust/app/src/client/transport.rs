@@ -173,28 +173,23 @@ impl JsonTransport for TcpJsonlTransport {
             ));
         }
 
-        let text = std::str::from_utf8(&raw).map_err(|_| {
-            AppError::protocol_error(
-                "PROTOCOL_MALFORMED_JSON",
-                "Received malformed JSON from Remote Script",
-                "Check protocol implementation in Remote Script.",
-            )
-        })?;
-
-        let decoded: Value = serde_json::from_str(text).map_err(|_| {
-            AppError::protocol_error(
-                "PROTOCOL_MALFORMED_JSON",
-                "Received malformed JSON from Remote Script",
-                "Check protocol implementation in Remote Script.",
-            )
-        })?;
+        // After a bad or cut-off line the stream may be out of step, so the next request reconnects.
+        let decoded = serde_json::from_slice::<Value>(&raw);
+        if !raw.ends_with(b"\n") || !matches!(decoded, Ok(Value::Object(_))) {
+            self.close();
+        }
 
         match decoded {
-            Value::Object(map) => Ok(map),
-            _ => Err(AppError::protocol_error(
+            Ok(Value::Object(map)) => Ok(map),
+            Ok(_) => Err(AppError::protocol_error(
                 "PROTOCOL_INVALID_RESPONSE",
                 "Response must be a JSON object",
                 "Return object payloads from Remote Script.",
+            )),
+            Err(_) => Err(AppError::protocol_error(
+                "PROTOCOL_MALFORMED_JSON",
+                "Received malformed JSON from Remote Script",
+                "Check protocol implementation in Remote Script.",
             )),
         }
     }
@@ -558,6 +553,35 @@ mod tests {
         assert_eq!(resp["ok"], json!(true));
         assert_eq!(resp["result"]["pong"], json!(true));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_transport_reconnects_after_a_bad_or_cut_off_line() {
+        for (reply, code) in [
+            (&b"not json\n"[..], Some("PROTOCOL_MALFORMED_JSON")),
+            (b"\xff\n", Some("PROTOCOL_MALFORMED_JSON")),
+            (b"[1]\n", Some("PROTOCOL_INVALID_RESPONSE")),
+            (b"{\"ok\": true}", None),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = i64::from(listener.local_addr().unwrap().port());
+            let server = thread::spawn(move || {
+                for reply in [reply, b"{\"ok\": true}\n"] {
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    reader.read_line(&mut String::new()).unwrap();
+                    reader.get_mut().write_all(reply).unwrap();
+                }
+            });
+            let mut transport = TcpJsonlTransport::new("127.0.0.1".to_string(), port, 1000);
+            let req = output::object(json!({"name": "ping"}));
+            let first = transport.send(&req).err();
+            assert_eq!(first.as_ref().map(|e| e.code.as_ref()), code);
+            assert!(transport.reader.is_none());
+            assert_eq!(transport.send(&req).unwrap()["ok"], json!(true));
+            assert!(transport.reader.is_some());
+            server.join().unwrap();
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::client::AbletonClient;
 use crate::commands::Executed;
 use crate::errors::{AppError, ExitCode as AppExitCode, Stop};
 use crate::output;
+use crate::pystr;
 use crate::pystr::format_py_float;
 use crate::remote::{call, internal_error, parse_bool_arg, parse_float_arg, py_truthy};
 use crate::runtime::{Runtime, execute_command};
@@ -192,6 +193,13 @@ pub fn execute(command: &Transport, runtime: &Runtime) -> Option<ExitCode> {
             }
             Transport::PositionGet => call(client, "transport_position_get", json!({}))?,
             Transport::PositionSet(beats) => {
+                if *beats < 0.0 {
+                    return Err(AppError::invalid_argument(
+                        format!("beats must be >= 0, got {}", pystr::format_py_float(*beats)),
+                        "Use a non-negative beat position such as 0 or 32.",
+                    )
+                    .into());
+                }
                 call(client, "transport_position_set", json!({ "beats": beats }))?;
                 verified_position(client, *beats)?
             }
@@ -232,7 +240,6 @@ mod tests {
             "metronome set yes",
             "play now",
             "héllo",
-            "position set 1e3",
         ] {
             assert!(parse(&words(line)).is_none(), "{line}");
         }

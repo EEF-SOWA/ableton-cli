@@ -14,8 +14,8 @@ use crate::remote::{call, executed, parse_int_arg, parse_signed_float_arg};
 use crate::runtime::{Runtime, execute_command};
 
 use super::{
-    parse_mixed_args, parse_track_clip_from_pos, parse_track_clip_pos, repr_arg, run_track_clip,
-    take_val, validate_track_and_clip,
+    parse_mixed_args, parse_track_clip_from_pos, parse_track_clip_pos, run_track_clip, take_val,
+    validate_track_and_clip,
 };
 
 pub enum PropsCmd {
@@ -378,7 +378,7 @@ fn bool_option(name: &str, value: &str) -> Result<bool, Stop> {
         "true" | "1" | "yes" | "on" => Ok(true),
         "false" | "0" | "no" | "off" => Ok(false),
         _ => {
-            let shown = repr_arg(value)?;
+            let shown = pystr::repr_str(value);
             Err(AppError::invalid_argument(
                 format!("{name} must be true or false, got {shown}"),
                 &format!("Pass --{name} true or --{name} false."),

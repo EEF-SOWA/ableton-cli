@@ -81,7 +81,7 @@ pub fn parse(args: &[String]) -> Option<Mixer> {
         }
         ["cue-routing", "get"] => Some(Mixer::CueRoutingGet),
         // A blank routing is rejected before the envelope exists in the original: leave it there.
-        ["cue-routing", "set", routing] if !routing.starts_with('-') => {
+        ["cue-routing", "set", routing] if !crate::remote::is_option_like(routing) => {
             let stripped = pystr::strip(routing);
             (!stripped.is_empty()).then(|| Mixer::CueRoutingSet(stripped.to_string()))
         }
@@ -210,7 +210,6 @@ mod tests {
             "audit --unity-volume 0.8 --unity-volume 0.9",
             "crossfader set -0.5",
             "crossfader set",
-            "cue-volume set 1e3",
             "cue-routing set -x",
             "cue-routing get now",
         ] {

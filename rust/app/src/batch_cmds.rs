@@ -14,6 +14,7 @@ use crate::client::AbletonClient;
 use crate::command_registry;
 use crate::commands::Executed;
 use crate::errors::{AppError, ExitCode as AppExitCode, Stop};
+use crate::notes::py_json_decode_msg;
 use crate::output;
 use crate::pystr::{self, IntParse};
 use crate::remote::{internal_error, require_non_empty_string};
@@ -544,31 +545,16 @@ fn parse_batch_object(
 }
 
 fn parse_batch_payload(raw: &str, source_name: &str) -> Result<BatchSpec, Stop> {
-    // Python formats `json.JSONDecodeError.msg` on malformed JSON (and accepts NaN/Infinity);
-    // fall back so the exact syntax wording matches.
-    let payload: Value = serde_json::from_str(raw).map_err(|_| Stop::Fallback)?;
+    let payload: Value = serde_json::from_str(raw).map_err(|err| {
+        AppError::invalid_argument(
+            format!(
+                "{source_name} must be valid JSON: {}",
+                py_json_decode_msg(raw, &err)
+            ),
+            "Use JSON object format: {'steps': [{...}]}",
+        )
+    })?;
     parse_batch_object(&payload, source_name, true)
-}
-
-fn py_json_decode_msg(err: &serde_json::Error) -> String {
-    let text = err.to_string();
-    if text.starts_with("EOF while parsing an object") || text.starts_with("key must be a string") {
-        "Expecting property name enclosed in double quotes".to_string()
-    } else if text.starts_with("expected value")
-        || text.starts_with("expected ident")
-        || text.starts_with("EOF while parsing a list")
-        || text.starts_with("EOF while parsing a value")
-    {
-        "Expecting value".to_string()
-    } else if text.starts_with("EOF while parsing a string") {
-        "Unterminated string starting at".to_string()
-    } else if text.starts_with("trailing characters") {
-        "Extra data".to_string()
-    } else if text.starts_with("trailing comma") {
-        "Illegal trailing comma before end of object".to_string()
-    } else {
-        text
-    }
 }
 
 fn extract_path_value<'a>(payload: &'a Value, path: &str) -> Option<&'a Value> {
@@ -1131,7 +1117,7 @@ fn process_stream_line(
                 Err(AppError::invalid_argument(
                     format!(
                         "line {line_number} must be valid JSON: {}",
-                        py_json_decode_msg(&err)
+                        py_json_decode_msg(line, &err)
                     ),
                     "Use one JSON object per line: {'id': 'optional', 'steps': [{...}]}",
                 )),
@@ -1404,10 +1390,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_batch_payload_validates_schema_and_falls_back_on_bad_json() {
+    fn parse_batch_payload_validates_json_and_schema() {
         assert!(matches!(
-            parse_batch_payload("{", "steps json"),
-            Err(Stop::Fallback)
+            parse_batch_payload("{\"a\":", "steps json"),
+            Err(Stop::Error(e)) if e.code == "INVALID_ARGUMENT"
+                && e.message == "steps json must be valid JSON: Expecting value"
         ));
         assert!(matches!(
             parse_batch_payload("[]", "steps json"),

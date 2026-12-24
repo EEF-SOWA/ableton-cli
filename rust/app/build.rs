@@ -57,7 +57,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let mut code = String::new();
     code.push_str(&format!(
-        "pub const REPO_SKILL_PATH: &str = {:?};\n",
+        "#[cfg(debug_assertions)]\npub const REPO_SKILL_PATH: &str = {:?};\n",
         skill_file.to_string_lossy()
     ));
     code.push_str(&format!(

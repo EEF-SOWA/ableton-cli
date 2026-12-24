@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::pystr::{self, IntParse};
+use crate::remote::parse_signed_float_arg;
 
 const COMMAND_SURFACE_SNAPSHOT: &str =
     include_str!("../../../tests/snapshots/command_surface_snapshot.json");
@@ -32,12 +33,14 @@ pub struct Param {
     pub choices: Vec<String>,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    pub help: String,
 }
 
 #[derive(Clone, Debug)]
 pub struct Node {
     pub kind: String,
     pub path: Vec<String>,
+    pub help: String,
     pub help_text: Vec<String>,
     pub no_args_is_help: bool,
     pub subcommands: Vec<String>,
@@ -63,6 +66,11 @@ fn string_vec(val: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn help_field(val: &Value) -> String {
+    let help = val.get("help").and_then(Value::as_str);
+    help.unwrap_or("").to_string()
 }
 
 fn parse_param(val: &Value) -> Param {
@@ -106,6 +114,7 @@ fn parse_param(val: &Value) -> Param {
         choices,
         min,
         max,
+        help: help_field(val),
     }
 }
 
@@ -122,6 +131,7 @@ fn parse_node(val: &Value) -> Node {
             .unwrap_or("command")
             .to_string(),
         path: string_vec(val.get("path")),
+        help: help_field(val),
         help_text: string_vec(val.get("help_text")),
         no_args_is_help: val
             .get("no_args_is_help")
@@ -382,16 +392,11 @@ fn validate_param_value(param: &Param, opt_label: &str, raw: &str) -> Result<(),
             }
         }
         "FloatParamType" | "FloatRange" => {
-            let Ok(num) = raw.trim().parse::<f64>() else {
+            let Some(num) = parse_signed_float_arg(raw) else {
                 return Err(format!(
                     "Invalid value for '{opt_label}': '{raw}' is not a valid float."
                 ));
             };
-            if !num.is_finite() {
-                return Err(format!(
-                    "Invalid value for '{opt_label}': '{raw}' is not a valid float."
-                ));
-            }
             if let Some(min) = param.min
                 && num < min
             {
@@ -412,7 +417,7 @@ fn validate_param_value(param: &Param, opt_label: &str, raw: &str) -> Result<(),
     Ok(())
 }
 
-fn find_option<'a>(node: &'a Node, opt_name: &str) -> Option<&'a Param> {
+pub fn find_option<'a>(node: &'a Node, opt_name: &str) -> Option<&'a Param> {
     node.params.iter().find(|p| {
         p.kind == "option"
             && (p.opts.iter().any(|o| o == opt_name)
@@ -425,6 +430,22 @@ fn param_metavar(param: &Param) -> String {
         return m.clone();
     }
     param.name.to_ascii_uppercase()
+}
+
+/// The option that `token` names in the command that `name` and `args` lead to.
+pub fn command_option(name: &str, args: &[String], token: &str) -> Option<&'static Param> {
+    let commands = &surface().commands;
+    let mut path = name.to_string();
+    let mut leaf = commands.get(&path);
+    for arg in args {
+        path = format!("{path} {arg}");
+        match commands.get(&path) {
+            Some(child) => leaf = Some(child),
+            None => break,
+        }
+    }
+    let option = token.split_once('=').map_or(token, |(option, _)| option);
+    find_option(leaf?, option)
 }
 
 pub fn handle_command(args: &[String]) -> ExitCode {
@@ -676,7 +697,7 @@ fn detect_shell() -> Option<String> {
 /// Typer's `Shells` choices, in declaration order.
 pub const COMPLETION_SHELLS: [&str; 5] = ["bash", "zsh", "fish", "powershell", "pwsh"];
 
-fn completion_script(shell: &str) -> Option<String> {
+pub fn completion_script(shell: &str) -> Option<String> {
     let prog = "ableton-cli";
     let var = "_ABLETON_CLI_COMPLETE";
     let func = "_ableton_cli_completion";
@@ -702,14 +723,64 @@ fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)
 }
 
-/// An rc file's text, empty when missing; `None` when it exists but cannot be read, so it is
-/// never overwritten (Typer fails before writing).
-fn read_rc(path: &Path) -> Option<String> {
+/// An rc file's text, empty when missing; an unreadable one is an error, so it is never
+/// overwritten (Typer fails before writing).
+fn read_rc(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
-        Err(_) => None,
+        Ok(text) => Ok(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(err) => Err(format!("Could not read {}: {err}", path.display())),
     }
+}
+
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    fs::create_dir_all(parent)
+        .and_then(|()| fs::write(path, text))
+        .map_err(|err| format!("Could not write {}: {err}", path.display()))
+}
+
+/// Writes the rc file and script as `install_bash`/`install_zsh`/`install_fish` in Typer do.
+/// `None` is a shell with no installer here.
+fn install_script(shell: &str, home: &Path, script: &str) -> Result<Option<PathBuf>, String> {
+    let dest = match shell {
+        "bash" => {
+            let dest = home.join(".bash_completions").join("ableton-cli.sh");
+            let rc_path = home.join(".bashrc");
+            let mut rc = read_rc(&rc_path)?;
+            let line = format!("source '{}'", dest.display());
+            if !rc.contains(&line) {
+                rc.push_str(&format!("\n{line}"));
+            }
+            rc.push('\n');
+            // The script comes first, so a failure never leaves the rc file sourcing a missing one.
+            write_file(&dest, script)?;
+            write_file(&rc_path, &rc)?;
+            dest
+        }
+        "zsh" => {
+            let rc_path = home.join(".zshrc");
+            let mut rc = read_rc(&rc_path)?;
+            let line = "fpath+=~/.zfunc; autoload -Uz compinit; compinit";
+            if !rc.contains(line) {
+                rc.push_str(&format!("\n{line}\n"));
+            }
+            if !rc.contains("zstyle") {
+                rc.push_str("\nzstyle ':completion:*' menu select\n");
+            }
+            write_file(&rc_path, &format!("{}\n", pystr::strip(&rc)))?;
+            let dest = home.join(".zfunc").join("_ableton-cli");
+            write_file(&dest, script)?;
+            dest
+        }
+        "fish" => {
+            let dest = home.join(".config/fish/completions/ableton-cli.fish");
+            write_file(&dest, &format!("{script}\n"))?;
+            dest
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(dest))
 }
 
 pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>) -> ExitCode {
@@ -736,60 +807,14 @@ pub fn handle_completion(install: bool, show: bool, explicit_shell: Option<&str>
             crate::output::outln!("Shell {shell} is not supported.");
             return ExitCode::from(1);
         };
-        // The rc files and scripts are written as `install_bash`/`install_zsh` in Typer do.
-        let dest = match shell {
-            "bash" => {
-                let p = home.join(".bash_completions").join("ableton-cli.sh");
-                let rc_path = home.join(".bashrc");
-                let Some(mut rc) = read_rc(&rc_path) else {
-                    return ExitCode::from(1);
-                };
-                let line = format!("source '{}'", p.display());
-                if !rc.contains(&line) {
-                    rc.push_str(&format!("\n{line}"));
-                }
-                rc.push('\n');
-                let _ = fs::write(&rc_path, rc);
-                if let Some(parent) = p.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::write(&p, &script);
-                p
-            }
-            "zsh" => {
-                let rc_path = home.join(".zshrc");
-                let Some(mut rc) = read_rc(&rc_path) else {
-                    return ExitCode::from(1);
-                };
-                let line = "fpath+=~/.zfunc; autoload -Uz compinit; compinit";
-                if !rc.contains(line) {
-                    rc.push_str(&format!("\n{line}\n"));
-                }
-                if !rc.contains("zstyle") {
-                    rc.push_str("\nzstyle ':completion:*' menu select\n");
-                }
-                let _ = fs::write(&rc_path, format!("{}\n", pystr::strip(&rc)));
-                let p = home.join(".zfunc").join("_ableton-cli");
-                if let Some(parent) = p.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::write(&p, &script);
-                p
-            }
-            "fish" => {
-                let p = home
-                    .join(".config")
-                    .join("fish")
-                    .join("completions")
-                    .join("ableton-cli.fish");
-                if let Some(parent) = p.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::write(&p, format!("{script}\n"));
-                p
-            }
-            _ => {
+        let dest = match install_script(shell, &home, &script) {
+            Ok(Some(dest)) => dest,
+            Ok(None) => {
                 crate::output::outln!("Shell {shell} is not supported.");
+                return ExitCode::from(1);
+            }
+            Err(message) => {
+                eprintln!("{message}");
                 return ExitCode::from(1);
             }
         };
@@ -828,6 +853,24 @@ mod tests {
             get_close_matches("transients", &choices, 3, 0.6),
             vec!["transient"]
         );
+    }
+
+    #[test]
+    fn completion_install_reports_write_failures() {
+        let home = env::temp_dir().join(format!("ableton-cli-completion-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let dest = install_script("zsh", &home, "script").unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "script");
+        assert_eq!(install_script("pwsh", &home, "script"), Ok(None));
+
+        // Files where the script folders belong make `create_dir_all` fail.
+        for (shell, blocker) in [("bash", ".bash_completions"), ("fish", ".config")] {
+            fs::write(home.join(blocker), "").unwrap();
+            let error = install_script(shell, &home, "script").unwrap_err();
+            assert!(error.starts_with("Could not write "), "{error}");
+        }
+        assert!(!home.join(".bashrc").exists());
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

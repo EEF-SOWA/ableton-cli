@@ -20,6 +20,7 @@ use crate::gui::live_restart::{
 };
 use crate::gui::macos::{self, OsaError};
 use crate::gui::{expanduser, nfc_normalize, resolve_non_strict, unsupported_os_error};
+use crate::liveset::media::find_project_root;
 use crate::output;
 use crate::pystr;
 
@@ -470,14 +471,9 @@ pub fn new_set(mut ping: impl FnMut() -> bool) -> Result<Map<String, Value>, Sto
     Ok(output::object(json!({ "created": true, "via": "gui" })))
 }
 
-/// File > Save Live Set As... to a new .als; the open Set must then be that file.
-pub fn save_set_as(path: &str) -> Result<Map<String, Value>, Stop> {
-    require_macos()?;
-    let target = new_destination(path, Some(".als"))?;
-    click_menu("File", "Save Live Set As...")?;
-    wait_window(SAVE_WINDOW)?;
-    fill_save_panel(&target)?;
-    // Outside a Live project folder, Live saves into a new "<name> Project" folder.
+/// Where Live saves `target` outside a Live project folder: a "<name> Project" folder next to it.
+/// A Set already there would make Live ask to replace it, unless `target` is in a project folder.
+fn new_project_destination(target: &Path) -> Result<PathBuf, Stop> {
     let stem = target
         .file_stem()
         .map(|s| s.to_string_lossy())
@@ -487,6 +483,25 @@ pub fn save_set_as(path: &str) -> Result<Map<String, Value>, Stop> {
         .unwrap_or(Path::new("/"))
         .join(format!("{stem} Project"))
         .join(target.file_name().unwrap_or_default());
+    if find_project_root(target).is_none() && in_project.exists() {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("Destination already exists: {}", in_project.display()),
+            "Pass a new file name; Live's save panel would ask to replace it.",
+        )
+        .into());
+    }
+    Ok(in_project)
+}
+
+/// File > Save Live Set As... to a new .als; the open Set must then be that file.
+pub fn save_set_as(path: &str) -> Result<Map<String, Value>, Stop> {
+    require_macos()?;
+    let target = new_destination(path, Some(".als"))?;
+    let in_project = new_project_destination(&target)?;
+    click_menu("File", "Save Live Set As...")?;
+    wait_window(SAVE_WINDOW)?;
+    fill_save_panel(&target)?;
     let mut saved_path = None;
     let saved = wait_for(
         || {
@@ -909,6 +924,7 @@ pub fn restart_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::liveset::media::PROJECT_INFO_DIR;
 
     #[test]
     fn document_path_decodes_file_urls_and_normalizes_nfd_hangul() {
@@ -966,6 +982,26 @@ mod tests {
             }
             _ => panic!("expected INVALID_ARGUMENT"),
         }
+    }
+
+    #[test]
+    fn new_project_destination_rejects_an_existing_set() {
+        let dir = temp_dir("project-dest");
+        let target = dir.join("Demo.als");
+        let in_project = dir.join("Demo Project").join("Demo.als");
+        assert_eq!(
+            new_project_destination(&target).ok(),
+            Some(in_project.clone())
+        );
+        fs::create_dir_all(in_project.parent().unwrap()).unwrap();
+        fs::write(&in_project, b"x").unwrap();
+        assert_eq!(
+            invalid(new_project_destination(&target)),
+            format!("Destination already exists: {}", in_project.display())
+        );
+        // Inside a project folder Live saves at the target itself.
+        fs::create_dir_all(dir.join(PROJECT_INFO_DIR)).unwrap();
+        assert!(new_project_destination(&target).is_ok());
     }
 
     #[test]

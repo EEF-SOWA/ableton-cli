@@ -16,7 +16,7 @@ pub struct PlatformPaths {
 
 impl PlatformPaths {
     pub fn for_current_os() -> Result<Self, Stop> {
-        let home = current_home()?;
+        let home = home_dir()?;
         if cfg!(target_os = "macos") {
             Ok(Self {
                 home,
@@ -74,20 +74,62 @@ impl PlatformPaths {
     }
 }
 
-fn current_home() -> Result<PathBuf, Stop> {
-    if cfg!(windows) {
-        return Err(Stop::Fallback);
-    }
-    let home = std::env::var_os("HOME")
-        .and_then(|v| v.into_string().ok())
-        .filter(|s| !s.is_empty())
-        .ok_or(Stop::Fallback)?;
-    Ok(PathBuf::from(pystr::path_str(&home)))
+/// A non-empty UTF-8 environment variable.
+pub fn env_text(name: &str) -> Option<String> {
+    std::env::var_os(name)
+        .and_then(|value| value.into_string().ok())
+        .filter(|value| !value.is_empty())
+}
+
+/// `Path.home()`: `USERPROFILE`, then `HOMEDRIVE` + `HOMEPATH`, on Windows; `HOME` elsewhere.
+pub fn home_dir() -> Result<PathBuf, Stop> {
+    home_from(cfg!(windows), env_text)
+}
+
+pub fn home_from(windows: bool, var: impl Fn(&str) -> Option<String>) -> Result<PathBuf, Stop> {
+    let home = if windows {
+        var("USERPROFILE").or_else(|| {
+            let path = var("HOMEPATH")?;
+            Some(var("HOMEDRIVE").unwrap_or_default() + &path)
+        })
+    } else {
+        var("HOME").map(|home| pystr::path_str(&home))
+    };
+    home.map(PathBuf::from).ok_or_else(|| {
+        let name = if windows { "USERPROFILE" } else { "HOME" };
+        AppError::config_invalid(
+            "Could not determine the home directory".to_string(),
+            &format!("Set {name} to your user folder."),
+        )
+        .into()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_comes_from_the_variables_of_each_os() {
+        let home = |windows: bool, vars: &[(&str, &str)]| {
+            home_from(windows, |name| {
+                vars.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+        let profile = [("USERPROFILE", r"C:\Users\me"), ("HOME", "/other")];
+        assert_eq!(home(true, &profile).ok(), Some(r"C:\Users\me".into()));
+        assert_eq!(home(false, &profile).ok(), Some("/other".into()));
+        let drive = [("HOMEDRIVE", "D:"), ("HOMEPATH", r"\me")];
+        assert_eq!(home(true, &drive).ok(), Some(r"D:\me".into()));
+        for windows in [true, false] {
+            assert!(matches!(
+                home(windows, &[]),
+                Err(Stop::Error(e)) if e.code == "CONFIG_INVALID"
+            ));
+        }
+    }
 
     #[test]
     fn macos_candidate_dirs_match_python_order() {

@@ -219,6 +219,7 @@ pub fn install_skill(
     } else {
         "install"
     };
+    refuse_linked_target(&target_path)?;
     // A target linked to the checkout would get build-time bytes over newer edits;
     // Python's shutil.copyfile refuses the same file too.
     if is_same_file(&target_path, Path::new(&assets::skill_source_label())) {
@@ -249,6 +250,19 @@ pub fn install_skill(
     })))
 }
 
+/// Writing through a linked `SKILL.md`, or a linked skill folder, would overwrite the file it points
+/// to, such as a checkout's; release builds do not know the checkout path, so any link is refused.
+fn refuse_linked_target(target_path: &Path) -> Result<(), AppError> {
+    let folder = target_path.parent().unwrap_or(target_path);
+    match [target_path, folder].into_iter().find(|p| p.is_symlink()) {
+        Some(link) => Err(AppError::invalid_argument(
+            format!("Skill target is a symbolic link: {}", link.display()),
+            "Remove the link to install a copy.",
+        )),
+        None => Ok(()),
+    }
+}
+
 fn is_same_file(a: &Path, b: &Path) -> bool {
     matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
@@ -269,6 +283,26 @@ mod tests {
         std::os::unix::fs::symlink(&source, &link).unwrap();
         assert!(is_same_file(&link, &source));
         assert!(!is_same_file(&dir.join("missing.md"), &source));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn linked_skill_targets_are_refused() {
+        let dir = std::env::temp_dir().join(format!("ableton-cli-linked-{}", std::process::id()));
+        let checkout = dir.join("checkout");
+        let plain = dir.join("plain");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::create_dir_all(&plain).unwrap();
+        let source = checkout.join(SKILL_FILE_NAME);
+        fs::write(&source, "newer edits").unwrap();
+        assert!(refuse_linked_target(&plain.join(SKILL_FILE_NAME)).is_ok());
+
+        std::os::unix::fs::symlink(&source, plain.join(SKILL_FILE_NAME)).unwrap();
+        std::os::unix::fs::symlink(&checkout, dir.join("linked")).unwrap();
+        for target in [plain, dir.join("linked")] {
+            let error = refuse_linked_target(&target.join(SKILL_FILE_NAME)).unwrap_err();
+            assert_eq!(error.code, "INVALID_ARGUMENT");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

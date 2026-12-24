@@ -98,7 +98,7 @@ fn parse_pcm_wav_header(bytes: &[u8], audio_path: &Path) -> Result<WavHeader, St
         let payload_end = payload_start.saturating_add(chunk_size).min(bytes.len());
 
         if chunk_id == b"fmt " {
-            if chunk_size < 14 || payload_start + 14 > bytes.len() {
+            if chunk_size < 16 || payload_start + 16 > bytes.len() {
                 return Err(unsupported());
             }
             let format_tag = u16::from_le_bytes([bytes[payload_start], bytes[payload_start + 1]]);
@@ -123,9 +123,8 @@ fn parse_pcm_wav_header(bytes: &[u8], audio_path: &Path) -> Result<WavHeader, St
                 return Err(unsupported());
             };
             if ch == 0 || sw == 0 {
-                // Python's wave module divides chunksize by (nchannels * sampwidth) inside
-                // _read_data_chunk -> ZeroDivisionError -> INTERNAL_ERROR.
-                return Err(Stop::Fallback);
+                // Python's wave module rejects these in the fmt chunk ("bad # of channels").
+                return Err(unsupported());
             }
             data_chunk = Some((payload_start, payload_end - payload_start));
             break;
@@ -173,12 +172,6 @@ pub fn read_wav(raw_path: &str) -> Result<AudioData, Stop> {
     let bytes = fs::read(&audio_path).map_err(|_| Stop::Fallback)?;
     let header = parse_pcm_wav_header(&bytes, &audio_path)?;
 
-    if header.channels == 0 {
-        return Err(audio_error(
-            "audio file has no channels",
-            "Use a valid PCM WAV file.",
-        ));
-    }
     if !(1..=4).contains(&header.sample_width) {
         return Err(audio_error(
             format!("unsupported sample width: {}", header.sample_width),
@@ -256,5 +249,26 @@ mod tests {
         ));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn truncated_fmt_chunks_and_zero_channels_are_unsupported() {
+        let is_unsupported = |bytes: &[u8]| {
+            matches!(
+                parse_pcm_wav_header(bytes, Path::new("x.wav")),
+                Err(Stop::Error(e)) if e.message.starts_with("unsupported audio format")
+            )
+        };
+        let good = build_pcm_wav(44100, 1, 16, &[]);
+        for fmt_len in [14usize, 15] {
+            // The file ends inside the fmt chunk, so the bits-per-sample field is missing.
+            let mut short = good[..20 + fmt_len].to_vec();
+            short[16] = fmt_len as u8;
+            assert!(is_unsupported(&short), "{fmt_len}");
+            // The chunk claims 16 bytes but the file is cut.
+            assert!(is_unsupported(&good[..20 + fmt_len]), "{fmt_len}");
+        }
+        assert!(is_unsupported(&build_pcm_wav(44100, 0, 16, &[0; 8])));
+        assert!(is_unsupported(&build_pcm_wav(44100, 1, 0, &[0; 8])));
     }
 }
