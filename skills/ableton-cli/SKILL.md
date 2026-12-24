@@ -57,7 +57,7 @@ ableton-cli live-menu flatten 1 --yes  # macOS: Edit > Flatten on a frozen track
 ableton-cli live-menu bounce 1 --yes   # macOS: Edit > Bounce Track in Place. Needs --yes.
 ableton-cli live-menu to-midi slice 1 0   # macOS: Create > Slice to New MIDI Track. Kinds: slice, melody, harmony, drums.
 ableton-cli live-menu list [Edit]   # macOS: every Live menu item with its enabled state (read-only). Names change with state (Freeze/Unfreeze).
-ableton-cli live-menu run Edit "Unfreeze Track" --track 1   # macOS: click any menu item; --track clicks that track's header first. Items with Bounce/Flatten/Delete need --yes.
+ableton-cli live-menu run Edit "Unfreeze Track" --track 1   # macOS: click any menu item; --track clicks that track's header first. Items that discard or replace data (Bounce, Flatten, Delete, Save As, New Live Set, Quit, Cut, Crop, Consolidate, Revert) need --yes.
 ableton-cli screenshot
 ableton-cli screenshot --path ~/Desktop/live.png
 ableton-cli screenshot --window Live --path /tmp/live-window.png

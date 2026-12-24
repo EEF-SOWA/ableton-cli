@@ -17,10 +17,6 @@
       "digest": "d0905a64ed403f07f94e93542c48ca51ebbcfc6fb08c6276a9af1eb823905255",
       "wild": []
     },
-    "config-set-invalid-key": {
-      "digest": "542d8ab80d3c915a0df556b7d5ea59c5d10a8cec97438b8af1b3105ad15f9672",
-      "wild": []
-    },
     "config-set-port-json": {
       "digest": "ac2a28a8a7827aa4006acf775b9c1fbc1a9d30e128c3293744075fc49c8c8d90",
       "wild": []

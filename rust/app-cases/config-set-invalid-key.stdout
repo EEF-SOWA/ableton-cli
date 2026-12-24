@@ -1,1 +1,1 @@
-{"ok": false, "command": "config set", "args": {"key": "nope", "value": "1"}, "result": null, "error": {"code": "INVALID_ARGUMENT", "message": "unsupported config key: nope", "hint": "Use one of: host, port, timeout_ms, protocol_version, auth_token.", "details": null}}
+{"ok": false, "command": "config set", "args": {"key": "nope", "value": "***"}, "result": null, "error": {"code": "INVALID_ARGUMENT", "message": "unsupported config key: nope", "hint": "Use one of: host, port, timeout_ms, protocol_version, auth_token.", "details": null}}

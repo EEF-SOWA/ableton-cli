@@ -210,7 +210,7 @@ def live_menu_run(
     ] = None,
     yes: Annotated[
         bool,
-        typer.Option("--yes", help="Confirm items that bounce, flatten or delete."),
+        typer.Option("--yes", help="Confirm items that discard or replace data."),
     ] = False,
 ) -> None:
     """Click a Live menu item; fails if it is missing or greyed out. Moves the mouse pointer."""

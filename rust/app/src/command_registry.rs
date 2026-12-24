@@ -608,11 +608,11 @@ pub const COMMAND_DESCRIPTORS: &[CommandDescriptor] = &[
     d("remix generate drums", None, WRITE),
     d("remix import-assets", None, WRITE),
     d("remix init", None, WRITE),
-    d("remix inspect", None, WRITE),
+    d("remix inspect", None, READ),
     d("remix mastering apply", None, WRITE),
     d("remix mastering plan", None, WRITE),
     d("remix mastering profile list", None, READ),
-    d("remix mastering qa", None, WRITE),
+    d("remix mastering qa", None, READ),
     d("remix mastering reference add", None, WRITE),
     d("remix mastering reference list", None, READ),
     d("remix mastering reference remove", None, WRITE),
@@ -620,7 +620,7 @@ pub const COMMAND_DESCRIPTORS: &[CommandDescriptor] = &[
     d("remix mastering target set", None, WRITE),
     d("remix mix-macro", None, WRITE),
     d("remix plan", None, WRITE),
-    d("remix qa", None, WRITE),
+    d("remix qa", None, READ),
     d("remix set-target", None, WRITE),
     d("remix setup-mix", None, WRITE),
     d("remix setup-returns", None, WRITE),
@@ -674,7 +674,7 @@ pub const COMMAND_DESCRIPTORS: &[CommandDescriptor] = &[
     d("session capture-mix", None, WRITE),
     d("session capture-tracks", None, WRITE),
     d("session diff", None, READ),
-    d("session events", None, WRITE),
+    d("session events", None, READ),
     d("session info", Some("get_session_info"), READ),
     d("session snapshot", Some("session_snapshot"), READ),
     d("session stop-all-clips", Some("stop_all_clips"), WRITE),
@@ -875,6 +875,19 @@ mod tests {
         assert!(required_remote_commands().contains("set_tempo"));
         assert!(read_only_remote_commands().contains("ping"));
         assert!(!read_only_remote_commands().contains("song_new"));
+    }
+
+    #[test]
+    fn commands_that_only_read_are_marked_read() {
+        for name in [
+            "remix inspect",
+            "remix mastering qa",
+            "remix qa",
+            "session events",
+        ] {
+            let kind = descriptor_for(name).unwrap().side_effect.kind;
+            assert!(kind == SideEffectKind::Read, "{name}");
+        }
     }
 
     #[test]

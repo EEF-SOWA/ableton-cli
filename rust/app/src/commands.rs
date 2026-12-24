@@ -407,7 +407,7 @@ pub fn execute(command: &Command, runtime: &Runtime) -> Option<ExitCode> {
             })
         }),
         Command::ConfigSet { key, value } => {
-            let args = json!({ "key": key, "value": value });
+            let args = json!({ "key": key, "value": shown_config_value(key, value) });
             execute_command(runtime, "config set", args, || {
                 require_writable(runtime, "config set")?;
                 let (config_key, scalar) = parse_set_value(key, value)?;
@@ -755,6 +755,14 @@ fn require_writable(runtime: &Runtime, command: &str) -> Result<(), Stop> {
     Ok(())
 }
 
+/// An unknown key may be a misspelled auth_token, so only known plain keys show their value.
+fn shown_config_value<'a>(key: &str, value: &'a str) -> &'a str {
+    match pystr::strip(key).to_lowercase().replace('-', "_").as_str() {
+        "host" | "port" | "timeout_ms" | "protocol_version" | "log_level" => value,
+        _ => "***",
+    }
+}
+
 fn parse_set_value(raw_key: &str, raw_value: &str) -> Result<(String, Scalar), Stop> {
     let value = pystr::strip(raw_value);
     if value.is_empty() {
@@ -794,6 +802,22 @@ mod tests {
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn config_set_shows_only_known_plain_values() {
+        for key in [
+            "host",
+            " Timeout-MS ",
+            "log_level",
+            "port",
+            "protocol-version",
+        ] {
+            assert_eq!(shown_config_value(key, "v"), "v", "{key}");
+        }
+        for key in ["auth_token", "auth-token", "auth_tokn", ""] {
+            assert_eq!(shown_config_value(key, "v"), "***", "{key}");
+        }
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! Create a `GroupTrack` and assign regular tracks to it (`liveset/ops/groups.py`).
 
-use std::collections::HashSet;
-
 use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, Stop};
@@ -127,13 +125,9 @@ pub fn create_group(
             "Pass --track-index.",
         ));
     }
-    let mut seen = HashSet::new();
-    let mut unique_indices = Vec::new();
-    for &idx in track_indices {
-        if seen.insert(idx) {
-            unique_indices.push(idx);
-        }
-    }
+    let mut unique_indices = track_indices.to_vec();
+    unique_indices.sort_unstable();
+    unique_indices.dedup();
 
     let (regular_positions, group_id, send_count, mut next_id, members, insert_pos) = {
         let tracks_el = require(document, document.live_set(), "Tracks", "")?;
@@ -165,6 +159,12 @@ pub fn create_group(
                     "Select ungrouped tracks.",
                 ));
             }
+        }
+        if unique_indices.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+            return Err(invalid(
+                format!("tracks to group must be next to each other, got {unique_indices:?}"),
+                "Live groups only adjacent tracks. Pass consecutive --track-index values.",
+            ));
         }
 
         let mut max_track_id: Option<i64> = None;
@@ -323,5 +323,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn create_group_needs_adjacent_tracks_in_any_order() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/Song.als");
+        let load = || {
+            let mut doc = load_live_set(&fixture.to_string_lossy()).ok().unwrap();
+            let tracks = doc.live_set_mut().child_mut("Tracks").unwrap();
+            let first = tracks
+                .children
+                .iter()
+                .position(|tr| is_regular_track_tag(&tr.tag))
+                .unwrap();
+            let extra = tracks.children[first].clone();
+            tracks.children.insert(first, extra);
+            doc
+        };
+        assert!(matches!(
+            create_group(&mut load(), &[2, 0], "Drums", 0),
+            Err(Stop::Error(e)) if e.code == "INVALID_ARGUMENT"
+                && e.message == "tracks to group must be next to each other, got [0, 2]"
+        ));
+        assert!(create_group(&mut load(), &[2, 1, 0, 1], "Drums", 0).is_ok());
     }
 }
