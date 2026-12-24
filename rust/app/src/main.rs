@@ -11,6 +11,7 @@ mod clip_theory;
 mod command_registry;
 mod commands;
 mod compact;
+mod completion;
 mod config;
 mod device_cmds;
 mod device_family_cmds;

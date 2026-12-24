@@ -828,7 +828,7 @@ fn parse_arrangement_scene_durations(scenes: &str) -> Result<Vec<Value>, Stop> {
     let mut entries = Vec::with_capacity(tokens.len());
     for token in tokens {
         let Some((scene_raw, duration_raw)) = token.split_once(':') else {
-            let shown = pystr::repr_ascii(token).ok_or(Stop::Fallback)?;
+            let shown = pystr::repr_str(token);
             return Err(AppError::invalid_argument(
                 format!("Invalid scene:duration pair in --scenes: {shown}"),
                 "Use scene:duration pairs like 0:24,1:48.",
@@ -838,7 +838,7 @@ fn parse_arrangement_scene_durations(scenes: &str) -> Result<Vec<Value>, Stop> {
         let scene_text = py_strip(scene_raw).ok_or(Stop::Fallback)?;
         let duration_text = py_strip(duration_raw).ok_or(Stop::Fallback)?;
         if scene_text.is_empty() || duration_text.is_empty() {
-            let shown = pystr::repr_ascii(token).ok_or(Stop::Fallback)?;
+            let shown = pystr::repr_str(token);
             return Err(AppError::invalid_argument(
                 format!("Invalid scene:duration pair in --scenes: {shown}"),
                 "Use scene:duration pairs like 0:24,1:48.",
@@ -848,7 +848,7 @@ fn parse_arrangement_scene_durations(scenes: &str) -> Result<Vec<Value>, Stop> {
         let scene_index = match pystr::parse_int(scene_text) {
             IntParse::Value(v) => v,
             IntParse::Invalid => {
-                let shown = pystr::repr_ascii(scene_text).ok_or(Stop::Fallback)?;
+                let shown = pystr::repr_str(scene_text);
                 return Err(AppError::invalid_argument(
                     format!("scene index must be an integer, got {shown}"),
                     "Use scene indexes like 0:24,1:48.",
@@ -867,18 +867,12 @@ fn parse_arrangement_scene_durations(scenes: &str) -> Result<Vec<Value>, Stop> {
         let duration_beats = match parse_signed_float_arg(duration_text) {
             Some(v) => v,
             None => {
-                if duration_text.is_ascii()
-                    && !duration_text.contains('_')
-                    && duration_text.parse::<f64>().is_err()
-                {
-                    let shown = pystr::repr_ascii(duration_text).ok_or(Stop::Fallback)?;
-                    return Err(AppError::invalid_argument(
-                        format!("duration must be numeric, got {shown}"),
-                        "Use beat durations like 0:24,1:48.",
-                    )
-                    .into());
-                }
-                return Err(Stop::Fallback);
+                let shown = pystr::repr_str(duration_text);
+                return Err(AppError::invalid_argument(
+                    format!("duration must be numeric, got {shown}"),
+                    "Use beat durations like 0:24,1:48.",
+                )
+                .into());
             }
         };
         if duration_beats <= 0.0 {
@@ -1526,6 +1520,9 @@ mod tests {
             ("-1:24", "scene index must be >= 0, got -1"),
             ("0:abc", "duration must be numeric, got 'abc'"),
             ("0:0", "duration must be > 0, got 0.0"),
+            ("0:é", "duration must be numeric, got 'é'"),
+            ("0:1½", "duration must be numeric, got '1½'"),
+            ("½:1", "scene index must be an integer, got '½'"),
         ] {
             match parse_arrangement_scene_durations(bad) {
                 Err(Stop::Error(err)) => assert_eq!(err.message, expected_msg),

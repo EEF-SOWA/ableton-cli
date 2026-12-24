@@ -267,6 +267,7 @@ mod tests {
     use super::*;
     use crate::liveset::document::load_live_set;
     use crate::liveset::lint::lint_live_set;
+    use crate::liveset::media::PROJECT_INFO_DIR;
     use std::path::Path;
 
     #[test]
@@ -276,13 +277,23 @@ mod tests {
             .and_then(Path::parent)
             .unwrap()
             .join("rust/fixtures/Song.als");
-        let mut doc = load_live_set(&fixture.to_string_lossy()).ok().unwrap();
+        // Lint needs a Live project folder above the set, and git does not keep the empty marker.
+        let project =
+            std::env::temp_dir().join(format!("ableton-cli-group-{}", std::process::id()));
+        std::fs::create_dir_all(project.join(PROJECT_INFO_DIR)).unwrap();
+        std::fs::create_dir_all(project.join("Samples")).unwrap();
+        for file in ["Song.als", "Samples/Clip0.wav"] {
+            std::fs::copy(fixture.with_file_name(file), project.join(file)).unwrap();
+        }
+        let set_path = project.join("Song.als");
+        let mut doc = load_live_set(&set_path.to_string_lossy()).ok().unwrap();
         let res = create_group(&mut doc, &[0, 1], "E2E-Group", 0)
             .ok()
             .unwrap();
         assert_eq!(res["name"], "E2E-Group");
 
         let lint = lint_live_set(&doc);
+        std::fs::remove_dir_all(&project).unwrap();
         assert_eq!(lint["error_count"], 0);
         assert_eq!(lint["warning_count"], 0);
 

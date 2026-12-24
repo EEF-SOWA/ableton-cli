@@ -12,46 +12,47 @@ use crate::commands::Executed;
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::pystr::{self, IntParse};
 
-/// A float argument as typer's `float` accepts it, limited to plain unsigned decimals whose Python
-/// `repr` equals Rust's. Signs, exponents, underscores, `nan`/`inf` and extreme magnitudes return
-/// `None` so the original handles them.
+/// Whether click would read `text` as an option: a leading `-` before any `--`.
+pub fn is_option_like(text: &str) -> bool {
+    text.starts_with('-') && !DASH_TEXT_ALLOWED.get()
+}
+
+/// A positional float argument as typer's `float` accepts it; see `parse_signed_float_arg`.
 pub fn parse_float_arg(text: &str) -> Option<f64> {
-    if text.starts_with('-') {
+    if is_option_like(text) {
         return None;
     }
     parse_signed_float_arg(text)
 }
 
-/// Like `parse_float_arg`, but also accepts an optional leading `-` (for arguments after `--` or
-/// in `ignore_unknown_options` commands). Negative zero falls back to the original.
+/// Like `parse_float_arg`, but also accepts a leading `-` (for option values, arguments after `--`
+/// or in `ignore_unknown_options` commands). Takes what `float()` does, except `nan` and `inf`.
 pub fn parse_signed_float_arg(text: &str) -> Option<f64> {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    let plain = !digits.is_empty()
-        && digits.len() <= 15
-        && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
-        && digits.matches('.').count() <= 1
-        && digits.chars().any(|c| c.is_ascii_digit());
-    if !plain {
-        return None;
+    let trimmed = pystr::strip(text);
+    // `float()` allows an underscore only between two digits.
+    let mut parts = trimmed.split('_').peekable();
+    while let Some(part) = parts.next() {
+        if let Some(next) = parts.peek()
+            && !(part.ends_with(|c: char| c.is_ascii_digit())
+                && next.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            return None;
+        }
     }
-    let value: f64 = text.parse().ok()?;
-    if text.starts_with('-') && value == 0.0 {
-        return None;
-    }
-    (value == 0.0 || (1e-4..1e15).contains(&value.abs())).then_some(value)
+    let value: f64 = trimmed.replace('_', "").parse().ok()?;
+    value.is_finite().then_some(value)
 }
 
-/// A plain int argument as click's `INT` accepts it, limited to ASCII digits with an optional
-/// leading `-` when `allow_negative`. Signs other than `-`, underscores, spaces and unicode digits
-/// return `None`.
+/// An int argument as click's `INT` accepts it, within i64. A leading `-` needs `allow_negative`
+/// or a preceding `--`.
 pub fn parse_int_arg(text: &str, allow_negative: bool) -> Option<i64> {
-    let digits = text
-        .strip_prefix('-')
-        .filter(|_| allow_negative)
-        .unwrap_or(text);
-    let plain =
-        !digits.is_empty() && digits.len() <= 15 && digits.bytes().all(|b| b.is_ascii_digit());
-    if plain { text.parse().ok() } else { None }
+    if !allow_negative && is_option_like(text) {
+        return None;
+    }
+    match pystr::parse_int(text) {
+        IntParse::Value(value) => Some(value),
+        IntParse::Invalid | IntParse::Unsupported => None,
+    }
 }
 
 /// A bool argument as click's `BOOL` type accepts it (lowercase spellings only).
@@ -63,12 +64,6 @@ pub fn parse_bool_arg(text: &str) -> Option<bool> {
     }
 }
 
-/// Whether a string value is safe to hand to `str.strip()` without Python/Rust whitespace
-/// differences: no control characters and no non-ASCII text.
-pub fn is_plain_text(text: &str) -> bool {
-    text.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
-}
-
 /// `str.strip()`. Python also strips U+001C..U+001F, which Rust's `trim` does not, so text
 /// holding them returns `None`.
 pub fn py_strip(text: &str) -> Option<&str> {
@@ -78,10 +73,11 @@ pub fn py_strip(text: &str) -> Option<&str> {
 /// A free-text positional argument whose `str.strip()` matches `pystr::strip`, excluding a leading
 /// `-` that click would treat as an option.
 pub fn parse_text_arg(text: &str) -> Option<String> {
-    (!text.starts_with('-') || DASH_TEXT_ALLOWED.get()).then(|| text.to_string())
+    (!is_option_like(text)).then(|| text.to_string())
 }
 
-/// Set when the positionals came after `--`, where click takes `-Intro` as text, not an option.
+/// Set while parsing positionals that came after `--`, where click takes `-Intro` or `-1` as a
+/// value, not an option.
 pub fn allow_dash_text(allowed: bool) {
     DASH_TEXT_ALLOWED.set(allowed);
 }
@@ -374,33 +370,36 @@ mod tests {
         assert_eq!(parse_text_arg("-Intro"), None);
         allow_dash_text(true);
         assert_eq!(parse_text_arg("-Intro").as_deref(), Some("-Intro"));
+        assert_eq!(parse_float_arg("-1.5"), Some(-1.5));
+        assert_eq!(parse_int_arg("-1", false), Some(-1));
         allow_dash_text(false);
     }
 
     #[test]
-    fn float_args_accept_only_plain_decimals() {
-        assert_eq!(parse_float_arg("128"), Some(128.0));
-        assert_eq!(parse_float_arg("0.5"), Some(0.5));
-        assert_eq!(parse_float_arg("32."), Some(32.0));
-        assert_eq!(parse_float_arg("0"), Some(0.0));
+    fn float_args_accept_finite_python_floats() {
+        for (text, value) in [
+            ("128", 128.0),
+            ("32.", 32.0),
+            (".5", 0.5),
+            ("+1", 1.0),
+            ("1e2", 100.0),
+            ("1E-3", 1e-3),
+            ("1_0.2_5", 10.25),
+            ("0.00001", 1e-5),
+            ("1234567890123456", 1234567890123456.0),
+            (" 2 ", 2.0),
+        ] {
+            assert_eq!(parse_float_arg(text), Some(value), "{text:?}");
+        }
         for text in [
-            "",
-            "-1",
-            "+1",
-            "1e3",
-            "1_0",
-            "nan",
-            "inf",
-            "1.2.3",
-            ".",
-            "0.00001",
-            "1234567890123456",
+            "", "-1", "nan", "inf", "-inf", "1e999", "1.2.3", ".", "_1", "1_", "1__0", "1_.5",
+            "1e_5", "0x10",
         ] {
             assert_eq!(parse_float_arg(text), None, "{text:?}");
         }
         assert_eq!(parse_signed_float_arg("-0.25"), Some(-0.25));
-        assert_eq!(parse_signed_float_arg("-2.0"), Some(-2.0));
-        assert_eq!(parse_signed_float_arg("-0.0"), None);
+        let zero = parse_signed_float_arg("-0.0").unwrap();
+        assert!(zero == 0.0 && zero.is_sign_negative());
     }
 
     #[test]
@@ -408,8 +407,11 @@ mod tests {
         assert_eq!(parse_int_arg("42", false), Some(42));
         assert_eq!(parse_int_arg("-1", false), None);
         assert_eq!(parse_int_arg("-1", true), Some(-1));
-        assert_eq!(parse_int_arg("+1", true), None);
-        assert_eq!(parse_int_arg("1_0", true), None);
+        assert_eq!(parse_int_arg("+1", false), Some(1));
+        assert_eq!(parse_int_arg("1_000", false), Some(1000));
+        for text in ["", "1.0", "1__0", "0x10", "99999999999999999999"] {
+            assert_eq!(parse_int_arg(text, true), None, "{text:?}");
+        }
         assert_eq!(parse_bool_arg("true"), Some(true));
         assert_eq!(parse_bool_arg("0"), Some(false));
         assert_eq!(parse_bool_arg("TRUE"), None);

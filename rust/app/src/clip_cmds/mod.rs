@@ -221,10 +221,6 @@ pub(crate) fn require_int_in_range(
     Ok(value)
 }
 
-pub(crate) fn repr_arg(value: &str) -> Result<String, Stop> {
-    pystr::repr_ascii(value).ok_or(Stop::Fallback)
-}
-
 fn parse_create(rest: &[String]) -> Option<Clip> {
     let mut length: Option<f64> = None;
     let pos = parse_mixed_args(rest, 2, |name, inline, iter| {
@@ -536,7 +532,7 @@ fn parse_duplicate_destinations(
         let value = match pystr::parse_int(token) {
             IntParse::Value(v) => v,
             IntParse::Invalid => {
-                let shown = repr_arg(token)?;
+                let shown = pystr::repr_str(token);
                 return Err(AppError::invalid_argument(
                     format!("Invalid destination clip index in --to: {shown}"),
                     "Use comma-separated non-negative integers like 2,4,5.",
@@ -582,7 +578,7 @@ fn parse_scene_token_as_range(token: &str) -> Result<Option<(i64, i64)>, Stop> {
     let start: i64 = start_text.parse().map_err(|_| Stop::Fallback)?;
     let end: i64 = end_text.parse().map_err(|_| Stop::Fallback)?;
     if end < start {
-        let shown = repr_arg(token)?;
+        let shown = pystr::repr_str(token);
         return Err(AppError::invalid_argument(
             format!("Scene range must be ascending, got {shown}"),
             "Use scene ranges like 2-6.",
@@ -630,7 +626,7 @@ fn extract_scene_index_by_name(
         }
     }
     if matches.is_empty() {
-        let shown = repr_arg(name)?;
+        let shown = pystr::repr_str(name);
         return Err(AppError::invalid_argument(
             format!("Unknown scene name in --scenes: {shown}"),
             "Use scene indexes/ranges or existing scene names from 'ableton-cli scenes list'.",
@@ -638,7 +634,7 @@ fn extract_scene_index_by_name(
         .into());
     }
     if matches.len() > 1 {
-        let shown = repr_arg(name)?;
+        let shown = pystr::repr_str(name);
         return Err(AppError::invalid_argument(
             format!("Scene name is ambiguous in --scenes: {shown}"),
             "Use numeric scene indexes for duplicated scene names.",
@@ -723,7 +719,7 @@ fn parse_clip_name_assignments(mapping: &str) -> Result<Vec<(i64, String)>, Stop
     let mut seen = BTreeSet::new();
     for token in tokens {
         let Some((clip_token, name_token)) = token.split_once(':') else {
-            let shown = repr_arg(token)?;
+            let shown = pystr::repr_str(token);
             return Err(AppError::invalid_argument(
                 format!("Invalid clip:name pair in --map: {shown}"),
                 "Use clip:name pairs like 1:Main,2:Var.",
@@ -734,7 +730,7 @@ fn parse_clip_name_assignments(mapping: &str) -> Result<Vec<(i64, String)>, Stop
         let clip = match pystr::parse_int(clip_raw) {
             IntParse::Value(v) => v,
             IntParse::Invalid => {
-                let shown = repr_arg(clip_raw)?;
+                let shown = pystr::repr_str(clip_raw);
                 return Err(AppError::invalid_argument(
                     format!("Invalid clip index in --map: {shown}"),
                     "Use non-negative clip indexes like 1:Main.",
@@ -774,7 +770,7 @@ fn require_groove_target(target: &str) -> Result<String, Stop> {
     if parsed.contains('/') || parsed.contains(':') {
         return Ok(parsed);
     }
-    let shown = repr_arg(&parsed)?;
+    let shown = pystr::repr_str(&parsed);
     Err(AppError::invalid_argument(
         format!("target must include '/' (path) or ':' (uri), got {shown}"),
         "Use a path like grooves/Hip Hop Boom Bap 16ths 90 bpm.agr or groove URI.",

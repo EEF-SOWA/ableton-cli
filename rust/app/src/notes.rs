@@ -608,7 +608,7 @@ pub(crate) fn py_json_f64(value: &Value) -> Option<f64> {
 
 /// `json.JSONDecodeError.msg` for a serde error.
 // shortcut: unclosed objects/arrays use the last character only; Python tracks the parser state.
-fn py_json_decode_msg(raw: &str, err: &serde_json::Error) -> String {
+pub(crate) fn py_json_decode_msg(raw: &str, err: &serde_json::Error) -> String {
     let text = err.to_string();
     let text = text.split(" at line ").next().unwrap_or_default();
     let last = raw.trim_end().chars().last();

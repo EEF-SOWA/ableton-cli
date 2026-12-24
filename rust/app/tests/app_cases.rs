@@ -166,6 +166,7 @@ fn run_one_case(
     let mut cmd = Command::new(bin_path);
     cmd.args(&args)
         .env_remove("CODEX_HOME")
+        .env_remove("XDG_CONFIG_HOME")
         .env("HOME", ISO_HOME)
         .env("ABLETON_CLI_HOST", "127.0.0.1")
         .env("ABLETON_CLI_PORT", "19999")

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use super::{dumps_ascii, py_repr, py_truthy};
 
 const DEFAULT_PROCESS_TIMEOUT_S: f64 = 120.0;
 const INTERRUPT_GRACE_S: f64 = 10.0;
-const SERVER_VERSION: &str = "0.6.0";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
 
 #[cfg(unix)]
@@ -139,17 +139,10 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
     let deadline = Instant::now()
         .checked_add(wait)
         .unwrap_or_else(|| Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600));
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    break None;
-                }
-                thread::sleep(Duration::from_millis(15));
-            }
-            Err(_) => break None,
-        }
+    let status = match wait_until(&mut child, deadline) {
+        Ok(status) => status,
+        // Without a status the pid may already belong to another process, so nothing is signalled.
+        Err(err) => return RunOutcome::SpawnFailed(format!("failed to wait for {program}: {err}")),
     };
 
     if let Some(exit) = status {
@@ -176,7 +169,7 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
     {
         const SIGINT: i32 = 2;
         let pid = child.id() as i32;
-        // SAFETY: `child.id()` is a live child process not yet reaped (`try_wait` returned `Ok(None)`).
+        // SAFETY: `child.id()` is a live child process not yet reaped (`wait_until` returned `Ok(None)`).
         unsafe {
             kill(pid, SIGINT);
         }
@@ -187,18 +180,7 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
     }
 
     let grace_deadline = Instant::now() + Duration::from_secs_f64(grace_s.max(0.0));
-    let graced = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) => {
-                if Instant::now() >= grace_deadline {
-                    break None;
-                }
-                thread::sleep(Duration::from_millis(15));
-            }
-            Err(_) => break None,
-        }
-    };
+    let graced = wait_until(&mut child, grace_deadline).unwrap_or(None);
     if graced.is_none() {
         let _ = child.kill();
         let _ = child.wait();
@@ -213,6 +195,17 @@ pub fn run_subprocess(argv: &[String], timeout_s: f64, grace_s: f64) -> RunOutco
         timeout: timeout_s,
         output,
         stderr,
+    }
+}
+
+/// The child's exit status, or `None` when it still runs at `deadline`.
+fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+    loop {
+        let status = child.try_wait()?;
+        if status.is_some() || Instant::now() >= deadline {
+            return Ok(status);
+        }
+        thread::sleep(Duration::from_millis(15));
     }
 }
 
@@ -667,6 +660,37 @@ impl McpServer {
 
 const MAX_CONCURRENT_TOOL_CALLS: usize = 40;
 
+/// Counting semaphore around the runner, matching Python's 40-slot CapacityLimiter.
+#[derive(Default)]
+struct CallSlots {
+    active: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl CallSlots {
+    fn acquire(&self) -> CallSlot<'_> {
+        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        while *active >= MAX_CONCURRENT_TOOL_CALLS {
+            active = self
+                .freed
+                .wait(active)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *active += 1;
+        CallSlot(self)
+    }
+}
+
+/// Gives its slot back on drop, so a panicking runner cannot leak it.
+struct CallSlot<'a>(&'a CallSlots);
+
+impl Drop for CallSlot<'_> {
+    fn drop(&mut self) {
+        *self.0.active.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
 /// Each request runs on its own thread, so a long `tools/call` does not hold up `ping` or `tools/list`.
 pub fn serve_reader_writer<R: BufRead, W: Write + Send>(
     server: &McpServer,
@@ -675,20 +699,10 @@ pub fn serve_reader_writer<R: BufRead, W: Write + Send>(
     runner: &(dyn Fn(&[String], f64) -> RunOutcome + Sync),
 ) -> io::Result<()> {
     let writer = Mutex::new(writer);
-    // Counting semaphore around the runner, matching Python's 40-slot CapacityLimiter.
-    let running = (Mutex::new(0usize), Condvar::new());
+    let slots = CallSlots::default();
     let limited_runner = |argv: &[String], timeout: f64| {
-        let (count, freed) = &running;
-        let mut active = count.lock().unwrap_or_else(PoisonError::into_inner);
-        while *active >= MAX_CONCURRENT_TOOL_CALLS {
-            active = freed.wait(active).unwrap_or_else(PoisonError::into_inner);
-        }
-        *active += 1;
-        drop(active);
-        let outcome = runner(argv, timeout);
-        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        freed.notify_one();
-        outcome
+        let _slot = slots.acquire();
+        runner(argv, timeout)
     };
     let limited_runner = &limited_runner;
     thread::scope(|scope| {
@@ -1129,6 +1143,43 @@ mod tests {
         assert!(reached);
         assert_eq!(max_seen, MAX_CONCURRENT_TOOL_CALLS);
         assert_eq!(String::from_utf8(output).unwrap().lines().count(), total);
+    }
+
+    #[test]
+    fn server_version_is_the_cli_version() {
+        // `runtime::VERSION` is in the other binary; it is this same `CARGO_PKG_VERSION`.
+        let runtime = include_str!("../runtime.rs");
+        assert!(runtime.contains("pub const VERSION: &str = env!(\"CARGO_PKG_VERSION\");"));
+        assert_eq!(SERVER_VERSION, env!("CARGO_PKG_VERSION"));
+        let init = include_str!("../../../../src/ableton_cli/__init__.py");
+        assert!(init.contains(&format!("__version__ = \"{SERVER_VERSION}\"")));
+    }
+
+    #[test]
+    fn a_panicking_tool_call_gives_its_slot_back() {
+        let slots = CallSlots::default();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _slot = slots.acquire();
+            panic!("runner failed");
+        }));
+        assert!(result.is_err());
+        assert_eq!(*slots.active.lock().unwrap(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_until_reports_a_child_reaped_elsewhere() {
+        unsafe extern "C" {
+            fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+        }
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        // SAFETY: `pid` is this test's own unreaped child and a null status pointer is allowed.
+        assert_eq!(unsafe { waitpid(pid, std::ptr::null_mut(), 0) }, pid);
+        assert!(wait_until(&mut child, Instant::now()).is_err());
     }
 
     #[cfg(unix)]

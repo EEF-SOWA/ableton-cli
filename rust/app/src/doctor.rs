@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::{Map, Value, json};
 
@@ -12,6 +11,7 @@ use crate::capabilities;
 use crate::client::AbletonClient;
 use crate::command_registry;
 use crate::config::Settings;
+use crate::gui::live_dialog::read_live_dialog;
 use crate::installer::{REMOTE_SCRIPT_CONFIG_FILENAME, REMOTE_SCRIPT_DIR_NAME};
 use crate::output;
 use crate::platform_paths::PlatformPaths;
@@ -292,81 +292,6 @@ fn remote_checks(settings: &Settings, ping_result: &Map<String, Value>) -> Vec<D
     checks
 }
 
-struct LiveDialogInfo {
-    message: String,
-    buttons: Vec<String>,
-    recovery: bool,
-}
-
-#[cfg(target_os = "macos")]
-fn read_live_dialog_for_doctor() -> Option<LiveDialogInfo> {
-    const READ_SCRIPT: &str = r#"
-tell application "System Events"
-  if not (exists process "Live") then return ""
-  tell process "Live"
-    if (count of windows) is 0 then return ""
-    set g to missing value
-    try
-      set g to group 1 of window 1
-    end try
-    if g is missing value then return ""
-    set out to ""
-    repeat with t in (every static text of g)
-      set out to out & "T|" & (value of t as text) & linefeed
-    end repeat
-    repeat with b in (every button of g)
-      set label to description of b
-      if label is missing value then set label to title of b
-      if label is missing value then set label to name of b
-      set out to out & "B|" & (label as text) & linefeed
-    end repeat
-    return out
-  end tell
-end tell
-"#;
-
-    let output = Command::new("osascript")
-        .args(["-e", READ_SCRIPT])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut messages: Vec<String> = Vec::new();
-    let mut buttons: Vec<String> = Vec::new();
-    for line in stdout.lines() {
-        let Some((kind, text)) = line.split_once('|') else {
-            continue;
-        };
-        if kind == "T" && !messages.iter().any(|m| m == text) {
-            messages.push(text.to_string());
-        } else if kind == "B" && !text.is_empty() {
-            buttons.push(text.to_string());
-        }
-    }
-    if buttons.is_empty() {
-        return None;
-    }
-    let message = messages.join(" ");
-    let lower_msg = message.to_lowercase();
-    let has_recover_word = lower_msg.contains("recover") || lower_msg.contains("복구");
-    let has_recover_btn = buttons.iter().any(|b| {
-        let lb = b.to_lowercase();
-        matches!(lb.as_str(), "yes" | "recover" | "예" | "복구")
-    });
-    Some(LiveDialogInfo {
-        message,
-        buttons,
-        recovery: has_recover_word && has_recover_btn,
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn read_live_dialog_for_doctor() -> Option<LiveDialogInfo> {
-    None
-}
-
 pub fn run_doctor(
     settings: &Settings,
     platform_paths: &PlatformPaths,
@@ -524,8 +449,8 @@ pub fn run_doctor(
                     "port": settings.port,
                 })),
             ));
-            if let Some(dialog) = read_live_dialog_for_doctor() {
-                let tail = if dialog.recovery {
+            if let Some(dialog) = read_live_dialog() {
+                let tail = if dialog.is_recovery() {
                     "Run 'ableton-cli live-dialog recover' to answer it."
                 } else {
                     "Answer the dialog in Live."
@@ -538,7 +463,7 @@ pub fn run_doctor(
                     output::object(json!({
                         "message": dialog.message,
                         "buttons": dialog.buttons,
-                        "recovery": dialog.recovery,
+                        "recovery": dialog.is_recovery(),
                     })),
                 ));
             }

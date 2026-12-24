@@ -87,13 +87,18 @@ fn parse_return_meter(args: &[String]) -> Option<ReturnTrack> {
     let mut track: Option<i64> = None;
     let mut samples: Option<i64> = None;
     let mut interval_ms: Option<i64> = None;
+    let mut after_double_dash = false;
     let mut iter = args.iter();
     while let Some(token) = iter.next() {
-        if !token.starts_with('-') {
+        if after_double_dash || !token.starts_with('-') {
             if track.is_some() {
                 return None;
             }
-            track = Some(index(token)?);
+            track = Some(parse_int_arg(token, after_double_dash)?);
+            continue;
+        }
+        if token == "--" {
+            after_double_dash = true;
             continue;
         }
         let (name, inline) = match token.split_once('=') {
@@ -310,7 +315,6 @@ mod tests {
             "volume get",
             "volume get -1",
             "volume set 1 -0.5",
-            "volume set 1 1e0",
             "mute set 1 yes",
             "solo get 1 2",
         ] {

@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::clip_theory::pattern::{MAX_NATIVE_NESTING, MAX_NATIVE_REPEAT};
 use crate::errors::{AppError, Stop};
+use crate::notes::py_json_decode_msg;
 use crate::pystr;
 use crate::remix::harmony::{self, HarmonyFailure};
 use crate::remix::music_theory::{self, bjorklund, rotate_pattern};
@@ -31,14 +32,27 @@ pub fn load_song_spec(path: &str) -> Result<Map<String, Value>, Stop> {
             SPEC_LOAD_HINT,
         )
     })?;
-    let raw = String::from_utf8(bytes).map_err(|_| Stop::Fallback)?;
+    let invalid = |cause: String| {
+        AppError::invalid_argument(
+            format!("invalid song spec {display_path}: {cause}"),
+            SPEC_LOAD_HINT,
+        )
+    };
+    let raw = String::from_utf8(bytes).map_err(|_| invalid("not UTF-8 text".to_string()))?;
 
     if posix_suffix(path).eq_ignore_ascii_case(".toml") {
-        let table: toml::Table = toml::from_str(&raw).map_err(|_| Stop::Fallback)?;
+        let table: toml::Table =
+            toml::from_str(&raw).map_err(|err| invalid(err.message().to_string()))?;
         toml_table_to_json_map(table)
     } else {
-        // Malformed JSON falls back so Python reports the exact JSONDecodeError text.
-        let value: Value = serde_json::from_str(&raw).map_err(|_| Stop::Fallback)?;
+        let value: Value = serde_json::from_str(&raw).map_err(|err| {
+            invalid(format!(
+                "{}: line {} column {}",
+                py_json_decode_msg(&raw, &err),
+                err.line(),
+                err.column()
+            ))
+        })?;
         match value {
             Value::Object(map) => Ok(map),
             _ => Err(AppError::invalid_argument(
@@ -1760,6 +1774,30 @@ mod tests {
             err,
             Stop::Error(e) if e.code == "INVALID_ARGUMENT" && e.message == "clip target must be Track/Scene, got 'Drums'"
         ));
+    }
+
+    #[test]
+    fn malformed_spec_files_are_invalid_arguments() {
+        let dir = std::env::temp_dir().join(format!("ableton-cli-spec-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, content, message) in [
+            ("a.json", &b"{\"a\":"[..], "Expecting value: line 1"),
+            ("b.toml", b"a = = 1", ""),
+            ("c.json", b"\xff\xfe", "not UTF-8 text"),
+        ] {
+            let path = dir.join(name);
+            fs::write(&path, content).unwrap();
+            let path = path.to_string_lossy().into_owned();
+            match load_song_spec(&path) {
+                Err(Stop::Error(e)) => {
+                    assert_eq!(e.code, "INVALID_ARGUMENT");
+                    let prefix = format!("invalid song spec {path}: {message}");
+                    assert!(e.message.starts_with(&prefix), "{}", e.message);
+                }
+                _ => panic!("expected INVALID_ARGUMENT for {name}"),
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn occupied_plan(clip_spec: Value, existing: Value) -> Result<Map<String, Value>, Stop> {

@@ -29,7 +29,7 @@ pub fn parse(args: &[String]) -> Option<Tracks> {
         ["create", "midi", ..] => create_index(&args[2..]).map(Tracks::CreateMidi),
         ["create", "audio", ..] => create_index(&args[2..]).map(Tracks::CreateAudio),
         // a leading `-` makes click read the value as an option, so only plain digits go native
-        ["delete", track] if !track.starts_with('-') => {
+        ["delete", track] if !crate::remote::is_option_like(track) => {
             parse_int_arg(track, false).map(Tracks::Delete)
         }
         _ => None,
@@ -122,7 +122,6 @@ mod tests {
             "create midi 3",
             "create midi --index",
             "create midi --index x",
-            "create midi --index +1",
             "delete",
             "delete -1",
             "delete 1 2",

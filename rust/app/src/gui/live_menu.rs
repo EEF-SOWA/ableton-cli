@@ -754,6 +754,14 @@ fn check_quoted<'a>(label: &'a str, what: &str) -> Result<&'a str, Stop> {
         )
         .into());
     }
+    if label.contains(['\n', '\r']) {
+        return Err(fail(
+            "INVALID_ARGUMENT",
+            format!("{what} must not contain line breaks"),
+            "Use Live's exact name.",
+        )
+        .into());
+    }
     Ok(label)
 }
 
@@ -874,6 +882,20 @@ end tell
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quoted_labels_reject_characters_that_end_an_applescript_string() {
+        assert_eq!(
+            check_quoted("Freeze Track", "item").ok(),
+            Some("Freeze Track")
+        );
+        for label in ["a\"b", "a\\b", "a\nb", "a\rb"] {
+            assert!(matches!(
+                check_quoted(label, "item"),
+                Err(Stop::Error(e)) if e.code == "INVALID_ARGUMENT"
+            ));
+        }
+    }
 
     #[test]
     fn header_name_strips_frozen_and_deactivated_suffixes() {

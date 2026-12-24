@@ -11,6 +11,7 @@ use crate::client::AbletonClient;
 use crate::command_registry;
 use crate::commands::{self, Executed};
 use crate::compact::{self, LARGE_ARRAY_THRESHOLD};
+use crate::completion;
 use crate::config::{self, Overrides, Settings};
 use crate::errors::{AppError, Stop};
 use crate::output::{self, OutputMode};
@@ -18,8 +19,8 @@ use crate::platform_paths::PlatformPaths;
 use crate::plugins;
 use crate::pystr::{self, IntParse};
 
-/// `__version__` in `src/ableton_cli/__init__.py`.
-pub const VERSION: &str = "0.6.0";
+/// `__version__` in `src/ableton_cli/__init__.py`; `Cargo.toml` is the one source in `rust/app`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Runtime {
     pub settings: Settings,
@@ -123,6 +124,9 @@ fn fallback_internal_error() -> AppError {
 
 /// Runs `args` (argv without the program name) natively in Rust.
 pub fn run(args: &[String]) -> ExitCode {
+    if let Some(code) = completion::run_from_env() {
+        return code;
+    }
     let root_node = &cli_surface::surface().root;
     if args.is_empty() {
         cli_surface::print_help(root_node);
@@ -151,20 +155,7 @@ pub fn run(args: &[String]) -> ExitCode {
         cli_surface::print_help(root_node);
         return ExitCode::from(2);
     };
-    let command = commands::parse(name, command_args).or_else(|| {
-        let pos = command_args.iter().position(|a| a == "--")?;
-        // `--x` stays rejected: once `--` is stripped a native parser could read it as an option.
-        if command_args[pos + 1..].iter().any(|a| a.starts_with("--")) {
-            return None;
-        }
-        if command_args[pos + 1..].iter().any(|a| a.starts_with('-')) {
-            crate::remote::allow_dash_text(true);
-        }
-        let mut stripped = Vec::with_capacity(command_args.len() - 1);
-        stripped.extend_from_slice(&command_args[..pos]);
-        stripped.extend_from_slice(&command_args[pos + 1..]);
-        commands::parse(name, &stripped)
-    });
+    let command = parse_command(name, command_args);
     let Some(command) = command else {
         return cli_surface::handle_command(rest);
     };
@@ -191,6 +182,32 @@ pub fn run(args: &[String]) -> ExitCode {
             output,
         ),
     }
+}
+
+/// Parses a command; positionals after `--` may start with `-`, as in Click.
+fn parse_command(name: &str, args: &[String]) -> Option<commands::Command> {
+    commands::parse(name, args).or_else(|| {
+        let pos = args.iter().position(|a| a == "--")?;
+        let (before, after) = (&args[..pos], &args[pos + 1..]);
+        // Parsers without `--` support get the tokens without it and would read this as an option.
+        if after
+            .iter()
+            .any(|a| cli_surface::command_option(name, before, a).is_some())
+        {
+            return None;
+        }
+        // An option still waiting for its value takes `--` as that value in Click.
+        if before.last().is_some_and(|last| {
+            !last.contains('=')
+                && cli_surface::command_option(name, before, last).is_some_and(|p| !p.is_flag)
+        }) {
+            return None;
+        }
+        crate::remote::allow_dash_text(after.iter().any(|a| a.starts_with('-')));
+        let command = commands::parse(name, &[before, after].concat());
+        crate::remote::allow_dash_text(false);
+        command
+    })
 }
 
 fn parse_root(args: &[String]) -> Result<(Root, &[String]), String> {
@@ -326,11 +343,7 @@ fn bootstrap(root: Root) -> Result<Runtime, Stop> {
     let platform_paths = PlatformPaths::for_current_os()?;
 
     if let Some(log_path) = settings.log_file.as_deref().filter(|path| !path.is_empty()) {
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)
-            .map_err(|_| Stop::Fallback)?;
+        open_log_file(log_path)?;
     }
 
     Ok(Runtime {
@@ -349,6 +362,17 @@ fn bootstrap(root: Root) -> Result<Runtime, Stop> {
         replay_path: root.replay_path,
         plugins_enabled,
     })
+}
+
+/// Creates the log file up front, so a bad path fails before the command runs.
+fn open_log_file(path: &str) -> Result<(), AppError> {
+    match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(AppError::config_invalid(
+            format!("Could not open log file {path}: {err}"),
+            "Pass a writable path to --log-file or fix log_file in the config.",
+        )),
+    }
 }
 
 fn build_command_plan(
@@ -535,32 +559,102 @@ mod tests {
     }
 
     #[test]
-    fn mcp_double_dash_with_safe_positionals_parses_natively() {
-        let args = words("--output json --require-confirmation tracks list --");
-        let (_, rest) = parse_root(&args).unwrap();
-        let (name, cmd_args) = rest.split_first().unwrap();
-        assert!(commands::parse(name, cmd_args).is_none());
-        let pos = cmd_args.iter().position(|a| a == "--").unwrap();
-        assert!(!cmd_args[pos + 1..].iter().any(|a| a.starts_with('-')));
-        let stripped: Vec<String> = cmd_args.iter().filter(|a| *a != "--").cloned().collect();
-        assert!(commands::parse(name, &stripped).is_some());
+    fn log_file_failures_carry_the_io_error() {
+        let dir = std::env::temp_dir().join(format!("ableton-cli-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("cli.log");
+        assert!(open_log_file(&log.to_string_lossy()).is_ok());
+        assert!(log.exists());
+        let error = open_log_file(&dir.join("no/cli.log").to_string_lossy()).unwrap_err();
+        assert_eq!(error.code, "CONFIG_INVALID");
+        assert!(error.message.contains("No such file"), "{}", error.message);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn parses(line: &str) -> bool {
+        let args = words(line);
+        parse_command(&args[0], &args[1..]).is_some()
     }
 
     #[test]
-    fn mcp_double_dash_accepts_a_dash_prefixed_name() {
-        let parse = |line: &str| {
-            let args = words(line);
-            let pos = args.iter().position(|a| a == "--").unwrap();
-            if !args[pos + 1..].iter().any(|a| a.starts_with("--")) {
-                crate::remote::allow_dash_text(true);
+    fn positionals_after_double_dash_may_start_with_a_dash() {
+        for line in [
+            "tracks list --",
+            "scenes name set -- 0 -Intro",
+            "scenes name set -- 0 --Chorus",
+            "scenes name set -- 0 --help",
+            "return-tracks rename -- 0 --Verb",
+            "clip name set -- 0 0 --Chorus",
+            "transport position set -- -1.5",
+            "scenes fire -- -1",
+        ] {
+            assert!(parses(line), "{line}");
+        }
+        for line in [
+            "scenes name set 0 -Intro",
+            "scenes name set 0 --Chorus",
+            "scenes fire -1",
+            // `--index` would be read as the option once `--` is gone.
+            "scenes create -- --index 1",
+            // The option takes `--` as its value.
+            "scenes create --index -- 1",
+            "track volume set --track-index -- 0 0.5",
+        ] {
+            assert!(!parses(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn every_command_takes_dash_prefixed_positionals_after_double_dash() {
+        // These reject a negative send index while parsing, as Python does outside its envelope.
+        const REJECTED: [&str; 2] = ["track send get", "track send set"];
+        for (path, node) in &cli_surface::surface().commands {
+            let positionals: Vec<_> = node
+                .params
+                .iter()
+                .filter(|param| param.kind == "argument")
+                .collect();
+            if positionals.is_empty() || REJECTED.contains(&path.as_str()) {
+                continue;
             }
-            let stripped: Vec<String> = args.iter().filter(|a| *a != "--").cloned().collect();
-            let parsed = commands::parse("scenes", &stripped).is_some();
-            crate::remote::allow_dash_text(false);
-            parsed
-        };
-        assert!(parse("name set -- 0 -Intro"));
-        assert!(!commands::parse("scenes", &words("name set 0 -Intro")).is_some());
+            let mut line = path.clone();
+            for param in node
+                .params
+                .iter()
+                .filter(|p| p.kind == "option" && p.required)
+            {
+                let number =
+                    param.type_class.starts_with("Int") || param.type_class.starts_with("Float");
+                let value = if number { "1" } else { "x" };
+                line.push_str(&format!(" {} {value}", param.opts[0]));
+            }
+            line.push_str(" --");
+            for param in &positionals {
+                line.push_str(match param.type_class.as_str() {
+                    "BoolParamType" => " true",
+                    class if class.starts_with("Int") => " -1",
+                    class if class.starts_with("Float") => " -1.5",
+                    _ => " --Chorus",
+                });
+            }
+            assert!(parses(&line), "{line}");
+        }
+    }
+
+    #[test]
+    fn python_number_spellings_parse() {
+        for line in [
+            "mixer cue-volume set 1e-1",
+            "return-track volume set 1 1e0",
+            "scenes fire +1",
+            "scenes fire 1_0",
+            "scenes create --index=+1",
+            "tracks create midi --index +1",
+            "transport position set 1e3",
+            "transport position set 0.00001",
+        ] {
+            assert!(parses(line), "{line}");
+        }
     }
 
     #[test]

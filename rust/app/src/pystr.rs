@@ -16,14 +16,12 @@ pub enum IntParse {
     Value(i64),
     /// Python raises `ValueError`.
     Invalid,
-    /// Non-ASCII digits or spaces, or a value beyond i64: left to the original.
+    /// A well-formed ASCII integer beyond i64.
     Unsupported,
 }
 
 pub fn parse_int(text: &str) -> IntParse {
-    if !text.is_ascii() {
-        return IntParse::Unsupported;
-    }
+    // shortcut: Python also reads other Unicode decimal digits; add a digit table if one is needed.
     let trimmed = strip(text);
     let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
     let well_formed = !digits.is_empty()
@@ -86,15 +84,6 @@ pub fn path_str(text: &str) -> String {
     }
 }
 
-/// `repr(text)` for a plain ASCII string, or `None` when the original's printable-character
-/// rules for other text are needed.
-pub fn repr_ascii(text: &str) -> Option<String> {
-    if !text.is_ascii() {
-        return None;
-    }
-    Some(repr_str(text))
-}
-
 /// `repr(text)` matching Python's quoting and escaping for printable Unicode and ASCII controls.
 pub fn repr_str(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
@@ -131,13 +120,9 @@ pub fn repr_str(text: &str) -> String {
     repr
 }
 
-/// Formats a finite `f64` like Python's `str(float)` (e.g. `12.0` keeps `.0`).
+/// Formats an `f64` like Python's `str(float)` (e.g. `12.0` keeps `.0`).
 pub fn format_py_float(value: f64) -> String {
-    if value.fract() == 0.0 && value.is_finite() {
-        format!("{value:.1}")
-    } else {
-        format!("{value}")
-    }
+    crate::pyjson::py_float_repr(value)
 }
 
 #[cfg(test)]
@@ -149,10 +134,12 @@ mod tests {
         assert_eq!(parse_int(" 42\n"), IntParse::Value(42));
         assert_eq!(parse_int("-0_7"), IntParse::Value(-7));
         assert_eq!(parse_int("+9000"), IntParse::Value(9000));
-        for invalid in ["", "1__0", "_1", "1_", "0x10", "1.5", "- 1", "abc"] {
+        for invalid in [
+            "", "1__0", "_1", "1_", "0x10", "1.5", "- 1", "abc", "é", "1é", "1½", "\u{661}",
+        ] {
             assert_eq!(parse_int(invalid), IntParse::Invalid, "{invalid:?}");
         }
-        assert_eq!(parse_int("\u{661}"), IntParse::Unsupported);
+        assert_eq!(parse_int("\u{a0}7"), IntParse::Value(7));
         assert_eq!(parse_int("99999999999999999999"), IntParse::Unsupported);
     }
 
@@ -178,14 +165,11 @@ mod tests {
     }
 
     #[test]
-    fn repr_ascii_quotes_like_python() {
-        assert_eq!(repr_ascii("abc").as_deref(), Some("'abc'"));
-        assert_eq!(repr_ascii("it's").as_deref(), Some("\"it's\""));
-        assert_eq!(repr_ascii("a'b\"c").as_deref(), Some("'a\\'b\"c'"));
-        assert_eq!(
-            repr_ascii("a\\b\n\x01").as_deref(),
-            Some("'a\\\\b\\n\\x01'")
-        );
-        assert_eq!(repr_ascii("é"), None);
+    fn repr_str_quotes_like_python() {
+        assert_eq!(repr_str("abc"), "'abc'");
+        assert_eq!(repr_str("it's"), "\"it's\"");
+        assert_eq!(repr_str("a'b\"c"), "'a\\'b\"c'");
+        assert_eq!(repr_str("a\\b\n\x01"), "'a\\\\b\\n\\x01'");
+        assert_eq!(repr_str("é"), "'é'");
     }
 }

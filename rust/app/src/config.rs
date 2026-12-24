@@ -10,6 +10,7 @@ use toml::de::{DeTable, DeValue};
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::liveset::model::py_float_repr;
 use crate::output;
+use crate::platform_paths::{env_text, home_from};
 use crate::pystr::{self, IntParse};
 
 const ENV_PREFIX: &str = "ABLETON_CLI_";
@@ -274,28 +275,29 @@ type Values = BTreeMap<String, Scalar>;
 
 /// `platformdirs.user_config_dir("ableton-cli", "ableton-cli")` joined with `config.toml`.
 pub fn default_config_path() -> Result<String, Stop> {
-    if cfg!(windows) {
-        return Err(Stop::Fallback);
+    config_path_from(std::env::consts::OS, env_text)
+}
+
+fn config_path_from(os: &str, var: impl Fn(&str) -> Option<String>) -> Result<String, Stop> {
+    if os == "windows" {
+        let base = match var("LOCALAPPDATA") {
+            Some(base) => base,
+            None => format!(r"{}\AppData\Local", home_from(true, var)?.display()),
+        };
+        // platformdirs nests the app name under the author on Windows.
+        return Ok(format!(r"{base}\ableton-cli\ableton-cli\config.toml"));
     }
-    let base = match std::env::var_os("XDG_CONFIG_HOME") {
-        Some(xdg) => {
-            let xdg = xdg.into_string().map_err(|_| Stop::Fallback)?;
-            pystr::strip(&xdg).to_string()
-        }
-        None => String::new(),
-    };
-    let base = if base.is_empty() {
-        let home = std::env::var_os("HOME")
-            .and_then(|home| home.into_string().ok())
-            .ok_or(Stop::Fallback)?;
-        let user_dir = if cfg!(target_os = "macos") {
+    let xdg = var("XDG_CONFIG_HOME").unwrap_or_default();
+    let xdg = pystr::strip(&xdg);
+    let base = if xdg.is_empty() {
+        let user_dir = if os == "macos" {
             "Library/Application Support"
         } else {
             ".config"
         };
-        format!("{}/{user_dir}", home.trim_end_matches('/'))
+        format!("{}/{user_dir}", home_from(false, var)?.display())
     } else {
-        base
+        xdg.to_string()
     };
     Ok(pystr::path_str(&format!("{base}/ableton-cli/config.toml")))
 }
@@ -350,12 +352,11 @@ fn normalize_int(name: &str, value: &Scalar) -> Result<PyInt, Stop> {
             IntParse::Value(value) => Ok(PyInt::Small(value)),
             IntParse::Invalid => Err(invalid()),
             // An ASCII integer that parse_int accepted the form of, but that overflows i64.
-            IntParse::Unsupported if text.is_ascii() => {
+            IntParse::Unsupported => {
                 let trimmed = pystr::strip(text);
                 let sign = if trimmed.starts_with('-') { "-" } else { "" };
                 Ok(PyInt::Big(format!("{sign}{}", big_decimal(trimmed, 10))))
             }
-            IntParse::Unsupported => Err(Stop::Fallback),
         },
         // `int()` truncates; NaN is a ValueError.
         Scalar::Float(value) if value.is_nan() => Err(invalid()),
@@ -622,6 +623,45 @@ mod tests {
         let values = load_file_values(path.to_str().unwrap());
         fs::remove_dir_all(&dir).unwrap();
         values
+    }
+
+    #[test]
+    fn default_config_path_follows_platformdirs_on_each_os() {
+        let path = |os: &str, vars: &[(&str, &str)]| {
+            config_path_from(os, |name| {
+                vars.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+            .ok()
+        };
+        let local = r"C:\Users\me\AppData\Local";
+        let expected = format!(r"{local}\ableton-cli\ableton-cli\config.toml");
+        assert_eq!(
+            path("windows", &[("LOCALAPPDATA", local)]),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            path("windows", &[("USERPROFILE", r"C:\Users\me")]),
+            Some(expected)
+        );
+        assert_eq!(path("windows", &[]), None);
+        assert_eq!(
+            path("macos", &[("HOME", "/Users/me/")]).as_deref(),
+            Some("/Users/me/Library/Application Support/ableton-cli/config.toml")
+        );
+        assert_eq!(
+            path("linux", &[("HOME", "/home/me")]).as_deref(),
+            Some("/home/me/.config/ableton-cli/config.toml")
+        );
+        assert_eq!(
+            path(
+                "linux",
+                &[("HOME", "/home/me"), ("XDG_CONFIG_HOME", " /x ")]
+            )
+            .as_deref(),
+            Some("/x/ableton-cli/config.toml")
+        );
     }
 
     #[test]

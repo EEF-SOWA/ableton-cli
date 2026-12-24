@@ -309,7 +309,7 @@ pub fn parse_arrange(args: &[String]) -> Option<LomGroup> {
                 time: parse_signed_float_arg(time)?,
             })
         }
-        ["cue-jump", direction] if !direction.starts_with('-') => {
+        ["cue-jump", direction] if !crate::remote::is_option_like(direction) => {
             Some(LomGroup::ArrangeCueJump(direction.to_string()))
         }
         ["jump-by", beats] if !matches!(beats, "--help" | "-h") => {
@@ -335,6 +335,7 @@ pub fn parse_clip_edit(args: &[String]) -> Option<LomGroup> {
     }
 }
 
+/// The `--index` value and the positionals, which start with `-` only after `--`.
 fn parse_rack_index_and_pos(args: &[String]) -> Option<(Option<i64>, Vec<String>)> {
     let mut index: Option<i64> = None;
     let mut pos = Vec::new();
@@ -378,8 +379,8 @@ pub fn parse_rack(args: &[String]) -> Option<LomGroup> {
                 return None;
             };
             Some(LomGroup::RackChainInsert {
-                track: parse_int_arg(track, false)?,
-                device: parse_int_arg(device, false)?,
+                track: parse_int_arg(track, true)?,
+                device: parse_int_arg(device, true)?,
                 index,
             })
         }
@@ -388,12 +389,9 @@ pub fn parse_rack(args: &[String]) -> Option<LomGroup> {
             let [track, device, action] = pos.as_slice() else {
                 return None;
             };
-            if action.starts_with('-') {
-                return None;
-            }
             Some(LomGroup::RackVariation {
-                track: parse_int_arg(track, false)?,
-                device: parse_int_arg(device, false)?,
+                track: parse_int_arg(track, true)?,
+                device: parse_int_arg(device, true)?,
                 action: action.clone(),
                 index,
             })
@@ -443,7 +441,9 @@ pub fn parse_view(args: &[String]) -> Option<LomGroup> {
                 device,
             })
         }
-        ["show", view] if !view.starts_with('-') => Some(LomGroup::ViewShow(view.to_string())),
+        ["show", view] if !crate::remote::is_option_like(view) => {
+            Some(LomGroup::ViewShow(view.to_string()))
+        }
         ["follow", enabled] => parse_bool_arg(enabled).map(LomGroup::ViewFollow),
         _ => None,
     }

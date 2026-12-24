@@ -157,7 +157,9 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
             ("init", []) => Some(Command::ConfigInit { dry_run: false }),
             ("init", [flag]) if flag == "--dry-run" => Some(Command::ConfigInit { dry_run: true }),
             ("show", []) => Some(Command::ConfigShow),
-            ("set", [key, value]) if !key.starts_with('-') && !value.starts_with('-') => {
+            ("set", [key, value])
+                if !crate::remote::is_option_like(key) && !crate::remote::is_option_like(value) =>
+            {
                 Some(Command::ConfigSet {
                     key: key.clone(),
                     value: value.clone(),
@@ -175,7 +177,7 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
         ("plugins", [sub, rest @ ..]) => match (sub.as_str(), rest) {
             ("list", []) => Some(Command::PluginsList),
             ("sync", []) => Some(Command::PluginsSync),
-            ("info", [plugin_name]) if !plugin_name.starts_with('-') => {
+            ("info", [plugin_name]) if !crate::remote::is_option_like(plugin_name) => {
                 Some(Command::PluginsInfo {
                     name: plugin_name.clone(),
                 })
@@ -184,7 +186,7 @@ pub fn parse(name: &str, args: &[String]) -> Option<Command> {
                 .map(|(url, git_ref)| Command::PluginsInstall { url, git_ref }),
             ("update", options) => parse_plugin_ref_args(options)
                 .map(|(name, git_ref)| Command::PluginsUpdate { name, git_ref }),
-            ("uninstall", [plugin_name]) if !plugin_name.starts_with('-') => {
+            ("uninstall", [plugin_name]) if !crate::remote::is_option_like(plugin_name) => {
                 Some(Command::PluginsUninstall {
                     name: plugin_name.clone(),
                 })
@@ -210,7 +212,7 @@ fn parse_plugin_ref_args(args: &[String]) -> Option<(String, Option<String>)> {
         match split_option(token) {
             ("--ref", Some(value)) => git_ref = Some(value.to_string()),
             ("--ref", None) => git_ref = Some(tokens.next()?.clone()),
-            _ if token.starts_with('-') || target.is_some() => return None,
+            _ if crate::remote::is_option_like(token) || target.is_some() => return None,
             _ => target = Some(token.clone()),
         }
     }
@@ -769,7 +771,7 @@ fn parse_set_value(raw_key: &str, raw_value: &str) -> Result<(String, Scalar), S
         "port" | "timeout_ms" | "protocol_version" => match pystr::parse_int(value) {
             IntParse::Value(number) => Ok((key, Scalar::Int(number))),
             IntParse::Invalid => {
-                let shown = pystr::repr_ascii(raw_value).ok_or(Stop::Fallback)?;
+                let shown = pystr::repr_str(raw_value);
                 Err(AppError::invalid_argument(
                     format!("value for {key} must be an integer, got {shown}"),
                     &format!("Pass an integer value for '{key}'."),
@@ -792,6 +794,15 @@ mod tests {
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn config_set_rejects_non_ascii_integers() {
+        assert!(matches!(
+            parse_set_value("port", "1½"),
+            Err(Stop::Error(e)) if e.code == "INVALID_ARGUMENT"
+                && e.message == "value for port must be an integer, got '1½'"
+        ));
     }
 
     #[test]
