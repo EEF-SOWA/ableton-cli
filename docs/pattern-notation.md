@@ -3,7 +3,7 @@
 `--pattern` on `clip notes add` and `arrangement clip create` compiles a small
 Strudel/TidalCycles-inspired mini-notation string into `notes-json`, offline,
 with zero remote round-trips. The compiler lives in
-`src/ableton_cli/pattern_notation.py` (`parse` + `compile_pattern`).
+`rust/app/src/clip_theory/pattern.rs`.
 
 ## Grammar (EBNF)
 

@@ -1,31 +1,29 @@
 # Releasing
 
-Releases are fully automated: merging a version bump to `main` triggers the
-`Release` workflow (`.github/workflows/release.yml`), which creates the git tag
-and the GitHub Release with built `sdist`/`wheel` artifacts attached. No manual
-tagging is required.
+Releases are automated: merging a version bump to `main` triggers the `Release` workflow
+(`.github/workflows/release.yml`), which creates the git tag and the GitHub Release with the Rust
+binaries attached. No manual tagging is required.
 
-There is a single version for the whole repository: the CLI package version
-(`ableton_cli.__version__`) and the Remote Script version
-(`REMOTE_SCRIPT_VERSION`) must always be equal. A unit test enforces this.
+There is a single version for the whole repository: the CLI version (`version` in
+`rust/app/Cargo.toml`) and the Remote Script version (`REMOTE_SCRIPT_VERSION`) must always be equal.
+Unit tests and the release workflow enforce this.
 
 ## Steps
 
 1. In a PR, bump the version in both places to the same `X.Y.Z`:
-   - `src/ableton_cli/__init__.py` — `__version__` (single source for the
-     package version; `pyproject.toml` reads it via `[tool.hatch.version]`)
-   - `remote_script/AbletonCliRemote/command_backend_contract.py` —
-     `REMOTE_SCRIPT_VERSION` (kept as a literal because the Remote Script runs
-     standalone inside Ableton Live and cannot import `ableton_cli`)
+   - `rust/app/Cargo.toml` — `version`
+   - `remote_script/AbletonCliRemote/command_backend_contract.py` — `REMOTE_SCRIPT_VERSION`
 2. Refresh version strings in doc examples if they reference the old version:
    - `skills/ableton-cli/SKILL.md` (ping example payload)
    - `docs/skills/examples/ping.json`
-3. Refresh the lockfile and run the checks:
+3. Refresh `Cargo.lock` and run the checks (see [CONTRIBUTING.md](CONTRIBUTING.md#development)):
 
    ```bash
-   uv lock
-   uv run python -m ableton_cli.dev_checks
+   cargo test --workspace
+   uv run pytest
    ```
+
+   Recorded cases in `rust/app-cases/` that print the version need the new version too.
 
 4. Merge the PR into `main`.
 
@@ -33,25 +31,24 @@ There is a single version for the whole repository: the CLI package version
 
 On every push to `main`:
 
-1. `check` job reads `__version__` and looks for an existing `vX.Y.Z` tag.
-   If the tag exists (no version bump), the workflow stops — normal merges are
-   a no-op.
-2. `build` job (only when the tag is new):
-   - verifies package version == Remote Script version
-   - runs `ableton_cli.dev_checks`
-   - builds sdist + wheel with `uv build`
-   - asserts the wheel bundles `remote_script/` and `skills/` assets under
-     `ableton_cli/_bundled/` with no bytecode
-   - smoke-tests the wheel: `uv tool install`, `--version`,
-     `install-remote-script`, `install-skill --dry-run`
-3. `smoke-macos` job runs the same smoke test on macOS with the wheel from `build`.
-4. `release` job (only when both passed):
-   - creates the tag and the GitHub Release (`gh release create vX.Y.Z dist/*
-     --generate-notes`)
+1. `check` reads the version from `rust/app/Cargo.toml`, fails if it differs from
+   `REMOTE_SCRIPT_VERSION`, and looks for an existing `vX.Y.Z` tag. If the tag exists (no version
+   bump), the workflow stops, so normal merges are a no-op.
+2. `test-remote-script` runs the Remote Script lint, format, Python 3.11 and pytest checks.
+3. `build`, on macOS and Linux:
+   - runs `cargo fmt`, `clippy` and `cargo test`
+   - builds `ableton-cli` and `ableton-cli-mcp` and packages them as
+     `ableton-cli-vX.Y.Z-<target>.tar.gz`
+   - smoke-tests the unpacked archive outside the checkout: `--version`,
+     `install-remote-script --yes`, `install-skill --target claude --dry-run --yes`
+4. `release` (only when everything passed) creates the tag and the GitHub Release with both archives
+   (`gh release create vX.Y.Z dist/* --generate-notes`).
 
 ## Verifying a release
 
+Download the archive for your platform from the GitHub Release, then:
+
 ```bash
-uv tool install "git+<repo-url>@vX.Y.Z"
-ableton-cli --version
+tar -xzf ableton-cli-vX.Y.Z-<target>.tar.gz
+./ableton-cli --version
 ```

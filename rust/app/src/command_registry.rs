@@ -891,9 +891,77 @@ mod tests {
     }
 
     #[test]
-    fn descriptors_match_python_registry_count() {
-        let py = include_str!("../../../src/ableton_cli/command_registry.py");
-        let py_count = py.matches("    _d(").count();
-        assert_eq!(COMMAND_DESCRIPTORS.len(), py_count);
+    fn required_remote_commands_match_the_remote_script_handlers() {
+        let served = remote_script_handler_names();
+        let required: BTreeSet<String> = required_remote_commands()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let missing: Vec<_> = required.difference(&served).collect();
+        let undeclared: Vec<_> = served.difference(&required).collect();
+        assert!(
+            missing.is_empty(),
+            "not served by the Remote Script: {missing:?}"
+        );
+        assert!(
+            undeclared.is_empty(),
+            "not declared by the CLI: {undeclared:?}"
+        );
+    }
+
+    /// The names `command_backend_registry.py` puts in `_HANDLERS`: its own entries and every
+    /// `*_HANDLERS` table it merges, with the `f"..{family}.."` keys of the device families expanded.
+    fn remote_script_handler_names() -> BTreeSet<String> {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../remote_script/AbletonCliRemote"
+        );
+        let read = |name: &str| std::fs::read_to_string(format!("{dir}/{name}.py")).unwrap();
+        let registry = read("command_backend_registry");
+        let mut names = BTreeSet::new();
+        for line in registry.lines() {
+            let entry = line
+                .strip_prefix("        \"")
+                .or_else(|| line.strip_prefix("    handlers[\""));
+            if let Some((name, _)) = entry.and_then(|rest| rest.split_once('"')) {
+                names.insert(name.to_string());
+            }
+            let Some(table) = line
+                .strip_prefix("    handlers.update(")
+                .and_then(|rest| rest.strip_suffix(')'))
+            else {
+                continue;
+            };
+            let import = registry
+                .lines()
+                .find(|line| line.ends_with(&format!(" import {table}")))
+                .unwrap_or_else(|| panic!("no import of {table}"));
+            let module = import.split_whitespace().nth(1).unwrap();
+            let source = read(module.trim_start_matches('.'));
+            let (_, body) = source
+                .split_once(&format!("\n{table}: dict[str, Handler] = {{\n"))
+                .unwrap_or_else(|| panic!("no {table} table"));
+            let body = body.split("\n}").next().unwrap();
+            let templates: Vec<&str> = source
+                .lines()
+                .filter_map(|line| line.trim_start().strip_prefix("f\""))
+                .filter_map(|rest| rest.split_once("\": _").map(|(name, _)| name))
+                .collect();
+            let mut in_family = false;
+            for line in body.lines() {
+                if let Some((name, _)) = line
+                    .strip_prefix("    \"")
+                    .and_then(|rest| rest.split_once('"'))
+                {
+                    names.insert(name.to_string());
+                }
+                if in_family {
+                    let family = line.trim().trim_end_matches(',').trim_matches('"');
+                    names.extend(templates.iter().map(|t| t.replace("{family}", family)));
+                }
+                in_family = line == "    **_device_family_handlers(";
+            }
+        }
+        names
     }
 }

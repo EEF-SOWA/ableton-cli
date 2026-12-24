@@ -236,7 +236,7 @@ ableton-cli doctor
 
 `--restart-live` asks Live to quit, waits `--restart-grace-seconds`, then force-kills Live and relaunches it. A quit request that fails or times out (Live is stuck on a dialog or an unsaved Set) counts as ignored, so the force-kill still happens. A force-kill discards unsaved changes, and the result then carries a `note` that Live may show a crash-recovery dialog (answered automatically, see `live-dialog recover`). `--no-recover` declines it instead, so Live opens a clean set and the crashed session's unsaved work is discarded. Startup dialogs with a single button (for example "Audio is disabled") are clicked away either way.
 
-`live-set start`, `live-set hide`, `live-set open`, `live-set save` and `live-set restart --yes` manage Live's lifecycle and answer Live's blocking dialogs with one policy table (`DIALOG_POLICY` in `src/ableton_cli/live_dialog.py`), listing each one in `result.dialogs` as `{text, buttons, clicked}`. Single-button notices and missing-media, plug-in-load and audio-device notices are dismissed (OK, Close, Skip). The crash-recovery dialog is answered No unless `--recover` is passed. The "save changes?" dialog follows `--unsaved save|discard|fail` (default `fail`: the dialog is left and the command exits with `CONFIRMATION_REQUIRED`; `discard` needs `--yes`). Any other dialog is left alone and reported as an error with its text and buttons. `live-set start` launches Live if it is not running (use `--headless` to launch hidden in the background) and waits until the Remote Script answers `ping`, optionally opening `--path`. `live-set hide` hides Live's windows without quitting. `live-set restart` takes `--save` (save first), `--path` (Set to reopen, default the open one) and `--live-app`, then waits until the Remote Script answers `ping`. It force-kills a Live that does not quit only with `--unsaved discard`; otherwise it fails with `TIMEOUT` and leaves Live running. After a force-kill without `--recover`, the crash-recovery dialog is left open for you to answer, because No would discard the recovered work.
+`live-set start`, `live-set hide`, `live-set open`, `live-set save` and `live-set restart --yes` manage Live's lifecycle and answer Live's blocking dialogs with one policy table (`DIALOG_POLICY` in `rust/app/src/gui/live_dialog.rs`), listing each one in `result.dialogs` as `{text, buttons, clicked}`. Single-button notices and missing-media, plug-in-load and audio-device notices are dismissed (OK, Close, Skip). The crash-recovery dialog is answered No unless `--recover` is passed. The "save changes?" dialog follows `--unsaved save|discard|fail` (default `fail`: the dialog is left and the command exits with `CONFIRMATION_REQUIRED`; `discard` needs `--yes`). Any other dialog is left alone and reported as an error with its text and buttons. `live-set start` launches Live if it is not running (use `--headless` to launch hidden in the background) and waits until the Remote Script answers `ping`, optionally opening `--path`. `live-set hide` hides Live's windows without quitting. `live-set restart` takes `--save` (save first), `--path` (Set to reopen, default the open one) and `--live-app`, then waits until the Remote Script answers `ping`. It force-kills a Live that does not quit only with `--unsaved discard`; otherwise it fails with `TIMEOUT` and leaves Live running. After a force-kill without `--recover`, the crash-recovery dialog is left open for you to answer, because No would discard the recovered work.
 
 Pass global `--headless` before the subcommand (or set `ABLETON_CLI_HEADLESS=1`) to run GUI commands in the background without stealing focus or moving the pointer: `live-set start|open|restart` and `install-remote-script --restart-live` launch Live with `open -g -j -a` and hide it via System Events; `live-menu` skips `activate` and track-header mouse clicks (multi-track `live-menu group` and `plugin-window` reject `--headless` with `INVALID_ARGUMENT`, pointing to `set group create` or `set plugins`).
 
@@ -656,54 +656,24 @@ This currently applies to `remix setup-sound`, `remix mix-macro`, `remix setup-m
 
 ## Plugins
 
-Features that do not belong in the core CLI (for example a local music generator or a
-gating tool) ship as plugins: separate Python packages that add a top-level command group,
-`ableton-cli <plugin> ...`. Plugin commands use the core JSON envelope, exit codes,
-`--plan`/`--dry-run`, `--read-only` and `--require-confirmation`.
-
-Install a plugin from its GitHub repository:
+The CLI is a standalone Rust binary and does not load dynamic Python plugins.
 
 ```bash
-ableton-cli --plan plugins install https://github.com/<owner>/<repo>
-ableton-cli plugins install https://github.com/<owner>/<repo>
-ableton-cli plugins install https://github.com/<owner>/<repo>/tree/v1.2.0
 ableton-cli plugins list
 ableton-cli plugins info <name>
-ableton-cli plugins update <name> --ref <branch|tag|sha>
-ableton-cli plugins uninstall <name>
-ableton-cli plugins sync
 ```
 
-- Only `https://github.com/<owner>/<repo>` URLs are accepted, optionally ending in
-  `/tree/<ref>` (or pass `--ref`). The ref is resolved with `git ls-remote` to a full commit
-  SHA, and the install is pinned to that commit. `--plan` shows the commit without installing.
-- The package is installed with `uv pip install` into the Python environment that runs
-  `ableton-cli`. Every package already installed is pinned through a constraints file, so a
-  plugin can add dependencies but never change ableton-cli's or another plugin's. `git` and
-  `uv` must be on `PATH` (`CONFIG_INVALID` otherwise).
-- After installing, the plugin is loaded in a fresh interpreter. If it does not load (wrong
-  plugin API version, name clash, import error, ...) the install is rolled back and the command
-  fails with `PLUGIN_INVALID`.
-- Installed plugins are recorded in `plugins.toml` next to the config file (override the path
-  with `ABLETON_CLI_PLUGIN_MANIFEST`). Recreating the environment (reinstalling ableton-cli,
-  `uv sync`) removes plugin packages; `doctor` then fails its `plugins` check and
-  `plugins sync` reinstalls the recorded commits.
-- Installing a plugin runs its code with the same access as `ableton-cli`, including write
-  access to the Live Set. Only install repositories you trust; `plugins install`,
-  `update`, `uninstall` and `sync` are destructive commands, so `--require-confirmation`
-  makes them require `--yes`.
-- A plugin that fails to load answers every call with `PLUGIN_LOAD_FAILED` and the reason in
-  `error.details.load_failure`; core commands keep working. `ABLETON_CLI_PLUGINS=off`
-  disables all plugins (`on` is the default; any other value is `CONFIG_INVALID`).
-- Plugin error codes are prefixed with the plugin name, for example
-  `ACE_STEP_GENERATION_FAILED`.
-- `install-skill` also installs the skills of loaded plugins (`result.plugin_skills`).
-
-Writing a plugin: see [plugins.md](plugins.md).
+- `plugins list` and `plugins info` read the plugins recorded in `plugins.toml` next to the
+  config file (override the path with `ABLETON_CLI_PLUGIN_MANIFEST`). Their commands do not run.
+- `plugins install`, `plugins update` and `plugins uninstall` check their arguments, support
+  `--plan` and `--dry-run`, then fail with `NOT_IMPLEMENTED`. `plugins sync` fails the same way
+  when `plugins.toml` records any plugin.
+- `ABLETON_CLI_PLUGINS=off` turns plugin lookup off (`on` is the default; any other value is
+  `CONFIG_INVALID`).
 
 ## Completion
 
-Typer built-in completion is available:
+Shell completion is built in:
 
 ```bash
 ableton-cli --install-completion

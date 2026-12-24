@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 README_DOC = REPO_ROOT / "README.md"
 PROTOCOL_DOC = REPO_ROOT / "docs" / "protocol.md"
-QUALITY_HARNESS_TODO_DOC = REPO_ROOT / "docs" / "quality-harness-todo.md"
+PLUGINS_DOC = REPO_ROOT / "docs" / "plugins.md"
 GENERATED_MAN_DOC = REPO_ROOT / "docs" / "man" / "generated" / "ableton-cli.1"
 SKILL_DOC = REPO_ROOT / "skills" / "ableton-cli" / "SKILL.md"
 AGENTS_DOC = REPO_ROOT / "AGENTS.md"
@@ -41,7 +43,7 @@ def _environment_independent_docs() -> tuple[Path, ...]:
 
 def test_removed_docs_do_not_exist() -> None:
     assert not PROTOCOL_DOC.exists()
-    assert not QUALITY_HARNESS_TODO_DOC.exists()
+    assert not PLUGINS_DOC.exists()
 
 
 def test_agent_docs_do_not_reference_host_specific_paths() -> None:
@@ -82,7 +84,6 @@ def test_no_outdated_live_11_version_floor_references() -> None:
         "docs/**/*.md",
         "skills/ableton-cli/SKILL.md",
         "remote_script/**/*.py",
-        "src/**/*.py",
     )
     violations = []
     for pattern in scan_globs:
@@ -130,15 +131,48 @@ def test_computer_use_docs_are_linked_from_index() -> None:
     assert unlinked == []
 
 
-def test_release_smoke_tests_macos_before_publishing() -> None:
+def test_release_smoke_tests_the_archives_before_publishing() -> None:
     workflow = _read(REPO_ROOT / ".github" / "workflows" / "release.yml")
-    smoke = workflow.index("\n  smoke-macos:\n")
+    build = workflow.index("\n  build:\n")
     release = workflow.index("\n  release:\n")
 
-    assert "runs-on: macos-latest" in workflow[smoke:release]
-    assert "actions/download-artifact@" in workflow[smoke:release]
-    assert "needs: [check, build, smoke-macos]" in workflow[release:]
+    assert "os: [macos-latest, ubuntu-latest]" in workflow[build:release]
+    assert "./ableton-cli --output json install-remote-script --yes" in workflow[build:release]
+    assert "needs: [check, test-remote-script, build]" in workflow[release:]
     assert workflow.index("gh release create") > release
+
+
+def test_relative_markdown_links_resolve() -> None:
+    tracked = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.md"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    broken = []
+    for name in tracked:
+        path = REPO_ROOT / name
+        if not path.is_file():
+            continue
+        prose = re.sub(r"```.*?```|`[^`\n]*`", "", _read(path), flags=re.DOTALL)
+        for target in re.findall(r"\]\(([^)\s]+)\)", prose):
+            link, _, anchor = target.partition("#")
+            if re.match(r"[a-z][a-z0-9+.-]*:", link):
+                continue
+            linked = (path.parent / link) if link else path
+            if not linked.exists():
+                broken.append(f"{name}: {target}")
+            elif anchor and linked.suffix == ".md" and anchor not in _heading_anchors(linked):
+                broken.append(f"{name}: {target} (no such heading)")
+
+    assert broken == []
+
+
+def _heading_anchors(path: Path) -> set[str]:
+    prose = re.sub(r"```.*?```", "", _read(path), flags=re.DOTALL)
+    headings = re.findall(r"^#+ (.+)$", prose, flags=re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings}
 
 
 def test_skill_does_not_send_agents_to_install_the_unpublished_analysis_plugin() -> None:

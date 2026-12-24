@@ -11,6 +11,9 @@ if ! command -v help2man >/dev/null 2>&1; then
   exit 1
 fi
 
+(cd "${ROOT_DIR}" && cargo build --release --bin ableton-cli)
+export ABLETON_CLI_BIN="${ROOT_DIR}/rust/app/target/release/ableton-cli"
+
 mkdir -p "${OUTPUT_DIR}"
 WRAPPER_DIR="$(mktemp -d)"
 WRAPPER_SCRIPT="${WRAPPER_DIR}/ableton-cli"
@@ -19,7 +22,7 @@ trap 'rm -rf "${WRAPPER_DIR}"' EXIT
 cat >"${WRAPPER_SCRIPT}" <<'WRAP'
 #!/usr/bin/env bash
 set -euo pipefail
-uv run ableton-cli "$@"
+exec "${ABLETON_CLI_BIN}" "$@"
 WRAP
 chmod +x "${WRAPPER_SCRIPT}"
 

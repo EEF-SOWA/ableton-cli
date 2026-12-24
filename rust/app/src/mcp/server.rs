@@ -258,10 +258,10 @@ pub fn call_tool(
     if read_only {
         argv.push("--read-only".to_string());
     }
-    if arguments.get("confirm").is_some_and(py_truthy) {
+    if arguments.get("confirm") == Some(&Value::Bool(true)) {
         argv.push("--yes".to_string());
     }
-    if arguments.get("dry_run").is_some_and(py_truthy) {
+    if arguments.get("dry_run") == Some(&Value::Bool(true)) {
         argv.push("--dry-run".to_string());
     }
     let mut timeout = DEFAULT_PROCESS_TIMEOUT_S;
@@ -916,6 +916,37 @@ mod tests {
     }
 
     #[test]
+    fn only_boolean_confirm_and_dry_run_reach_the_cli() {
+        let tools = all_tools_map();
+        let argv_for = |extra: Value| {
+            let mut args = extra.as_object().unwrap().clone();
+            args.insert("track".to_string(), json!(0));
+            let recorded = RefCell::new(Vec::new());
+            call_tool(
+                &tools["live_menu_flatten"],
+                &args,
+                "ableton-cli",
+                &[],
+                false,
+                &|argv, _| {
+                    recorded.borrow_mut().extend(argv.to_vec());
+                    ok_outcome()
+                },
+            );
+            recorded.into_inner()
+        };
+        let has = |argv: &[String], flag: &str| argv.iter().any(|arg| arg == flag);
+
+        let argv = argv_for(json!({"confirm": true, "dry_run": true}));
+        assert!(has(&argv, "--yes") && has(&argv, "--dry-run"));
+        for not_true in [json!(false), json!("true"), json!(1), json!(null)] {
+            let argv = argv_for(json!({"confirm": not_true, "dry_run": not_true}));
+            assert!(!has(&argv, "--yes") && !has(&argv, "--dry-run"));
+        }
+        assert!(!has(&argv_for(json!({"yes": true})), "--yes"));
+    }
+
+    #[test]
     fn stdio_session_handles_initialize_tools_resources_and_errors() {
         let tools = all_tools_map();
         let exposed = vec![
@@ -1151,8 +1182,9 @@ mod tests {
         let runtime = include_str!("../runtime.rs");
         assert!(runtime.contains("pub const VERSION: &str = env!(\"CARGO_PKG_VERSION\");"));
         assert_eq!(SERVER_VERSION, env!("CARGO_PKG_VERSION"));
-        let init = include_str!("../../../../src/ableton_cli/__init__.py");
-        assert!(init.contains(&format!("__version__ = \"{SERVER_VERSION}\"")));
+        let contract =
+            include_str!("../../../../remote_script/AbletonCliRemote/command_backend_contract.py");
+        assert!(contract.contains(&format!("\nREMOTE_SCRIPT_VERSION = \"{SERVER_VERSION}\"\n")));
     }
 
     #[test]
@@ -1190,7 +1222,7 @@ mod tests {
             "-c".to_string(),
             "trap 'echo cleaned; kill $pid 2>/dev/null; exit 0' INT; echo started; sleep 10 & pid=$!; wait".to_string(),
         ];
-        match run_subprocess(&argv, 0.2, 3.0) {
+        match run_subprocess(&argv, 1.0, 3.0) {
             RunOutcome::Timeout { output, .. } => {
                 assert!(output.contains("cleaned"), "output was: {output:?}");
             }

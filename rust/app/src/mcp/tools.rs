@@ -8,8 +8,7 @@ use crate::command_registry::{COMMAND_DESCRIPTORS, SideEffectKind};
 
 use super::{dumps, py_truthy, py_value_repr};
 
-const COMMAND_SURFACE_SNAPSHOT: &str =
-    include_str!("../../../../tests/snapshots/command_surface_snapshot.json");
+const COMMAND_SURFACE_SNAPSHOT: &str = include_str!("../../assets/command_surface_snapshot.json");
 
 /// Shell setup, plugin management and streaming commands make no sense as tool calls.
 pub const EXCLUDED_COMMANDS: &[&str] = &[
@@ -23,6 +22,7 @@ pub const EXCLUDED_COMMANDS: &[&str] = &[
     "plugins sync",
     "plugins uninstall",
     "plugins update",
+    "session events",
     "session watch",
 ];
 
@@ -308,7 +308,10 @@ pub fn build_tools(groups: Option<&BTreeSet<String>>, read_only: bool) -> Vec<To
             .map(|arr| {
                 arr.iter()
                     .filter(|p| {
-                        p.get("name").and_then(Value::as_str) != Some("help")
+                        let name = p.get("name").and_then(Value::as_str);
+                        name != Some("help")
+                            // `confirm` is the only way to confirm a destructive tool call.
+                            && !(name == Some("yes") && kind == SideEffectKind::Destructive)
                             && p.get("expose_value")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false)
@@ -588,6 +591,18 @@ mod tests {
                 .and_then(|p| p.get("confirm"))
                 .is_some();
             assert_eq!(has_confirm, spec.side_effect == SideEffectKind::Destructive);
+            if has_confirm {
+                assert!(spec.input_schema["properties"].get("yes").is_none());
+                assert!(spec.params.iter().all(|p| p.name != "yes"), "{}", spec.name);
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_commands_are_not_tools() {
+        let tools = build_tools(Some(&all_command_groups()), false);
+        for name in ["batch_stream", "session_events", "session_watch"] {
+            assert!(tools.iter().all(|t| t.name != name), "{name}");
         }
     }
 

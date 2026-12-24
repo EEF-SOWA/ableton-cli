@@ -728,22 +728,10 @@ ableton-cli --show-completion
 ```bash
 ableton-cli plugins list
 ableton-cli plugins info <name>
-ableton-cli --plan plugins install https://github.com/<owner>/<repo>
-ableton-cli plugins install https://github.com/<owner>/<repo> --ref v1.2.0
-ableton-cli plugins update <name> --ref <branch|tag|sha>
-ableton-cli plugins uninstall <name>
-ableton-cli plugins sync
 ```
 
-- Installed plugins add top-level groups (`ableton-cli <plugin> ...`); `plugins list`
-  shows their commands and declared side effects. Plugin commands use the same envelope,
-  exit codes, `--plan`, `--read-only` and `--require-confirmation` rules as core commands.
-- Plugin error codes are prefixed with the plugin name (`ACE_STEP_GENERATION_FAILED`). A plugin
-  that fails to load answers every call with `PLUGIN_LOAD_FAILED`; core commands keep working.
-- Installing runs third-party code. Run `--plan plugins install` first: it shows the commit the
-  ref resolves to without installing. Installs are pinned to that commit.
-- When `doctor` reports plugins `out_of_sync` (the environment lost them, e.g. after reinstalling
-  ableton-cli), run `plugins sync`.
+- This CLI does not support dynamic Python plugins. `plugins install`, `update` and `uninstall` fail
+  with `NOT_IMPLEMENTED`; do not try to install one.
 
 ## Operational notes
 

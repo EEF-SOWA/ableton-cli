@@ -13,7 +13,7 @@
 3. `ableton-cli --output json set diff --from <복사본.als> --to <저장본.als>`를 실행한다. → 파라미터 변경이 나오지 않는다.
 
 ## 관찰된 사실
-- `src/ableton_cli/liveset/diff.py`의 `_diffable`은 `inspect_live_set` 요약(version, song, tracks, return_tracks, scenes, locators, plugins)만 비교한다. 파라미터 값은 요약에 없다.
+- `rust/app/src/liveset/diff.rs`의 `diffable`은 `inspect_live_set` 요약(version, song, tracks, return_tracks, scenes, locators, plugins)만 비교한다. 파라미터 값은 요약에 없다.
 - 변경을 확인하려고 .als XML을 직접 풀어 읽어야 했다.
 
 ## 기대 동작

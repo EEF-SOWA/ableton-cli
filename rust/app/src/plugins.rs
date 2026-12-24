@@ -235,9 +235,12 @@ pub fn managed_entry(name: &str) -> Result<ManifestEntry, Stop> {
 pub fn not_implemented(operation: &str, verb: &str) -> AppError {
     AppError::with_code(
         "NOT_IMPLEMENTED",
-        format!("{operation} is not implemented: the Rust ableton-cli cannot {verb} Python plugins"),
+        format!(
+            "{operation} is not implemented: the Rust ableton-cli cannot {verb} Python plugins"
+        ),
         Some(
-            "Manage Python plugins with the Python ableton-cli ('uv tool install -e . --force' in the repository).".to_string(),
+            "Dynamic Python plugins are not supported by this CLI. See docs/reference.md#plugins."
+                .to_string(),
         ),
         crate::errors::ExitCode::ExecutionFailed,
         Some(crate::output::object(serde_json::json!({

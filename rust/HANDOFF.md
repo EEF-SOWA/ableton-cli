@@ -1,6 +1,13 @@
 # Handoff — `ableton-cli` Whole-App Rust Port
 
-## Current Status (2026-12-09)
+## Current Status (2026-12-24)
+- **Rust-only cutover:** the Python CLI (`src/ableton_cli/`), its tests, generators and quality harness are removed. The repository is the Rust CLI/MCP (`rust/app`, `rust/audio-analysis-rs`, root Cargo workspace) plus the Python 3.11 Remote Script (`remote_script/`, tested by `tests/`).
+- **Moved:** `command_surface_snapshot.json` and `group_track_template.xml` are in `rust/app/assets/`. `rust/audio-analysis-rs` is pure Rust (no PyO3) and replays its recorded cases in `cargo test`.
+- **Plugins:** dynamic Python plugins are not supported (ADR-003); there is no Python CLI to fall back to.
+- **Reference source:** `src/ableton_cli/...` paths in Rust comments and in the port history below name the original Python files. Read them with `git show c2659e8:<path>`.
+- **`rust/app-cases/` is now the oracle:** it can no longer be re-recorded from Python. Replay it; edit a case by hand only for an intentional contract change.
+
+## Port History (as of 2026-12-09)
 - **Branch / HEAD:** `main` (Waves 0–8 landed — standalone pure-Rust `ableton-cli` and `ableton-cli-mcp`; `rust/app/Cargo.toml` dependencies unchanged: `audio-analysis-rs`, `clap`, `flate2`, `quick-xml`, `serde`, `serde_json`, `toml`; added `[[bin]] name = "ableton-cli-mcp"`).
 - **Completed Waves:**
   - **Wave 0 (`rust/audio-analysis-rs`):** `onset_candidates` gated (18/18 gate, 432/432 cases).
@@ -38,7 +45,7 @@
 
 ### 1. Cutover & Housekeeping (Complete except optional live/packaging steps)
 - **Worktree cleanup:** Done — all 20 integrated wave worktrees (17 subagent + 3 Codex wave worktrees) and their temporary branches were removed.
-- **Release build & `~/.local/bin` cutover:** Done (2026-12-09) — `~/.local/bin/{ableton-cli,ableton-cli-mcp}` now point to the standalone Rust release binaries. Rollback to Python CLI anytime via `uv tool install -e . --force`.
+- **Release build & `~/.local/bin` cutover:** Done (2026-12-09) — `~/.local/bin/{ableton-cli,ableton-cli-mcp}` now point to the standalone Rust release binaries.
 - **Manual E2E tests that need Ableton Live open (status per item):**
   - Wave 2 / Wave 5 / Wave 7 / Wave 8 live RPC & MCP verification: **done 2026-12-09** (including destructive `tracks delete`/`clip delete`, routing changes, `song undo-step`, `clip {chords,melody} set --mode replace`; `song save`/`song export audio`/`song new` confirmed `not_supported_by_live_api` in Live 12.4.6).
   - Wave 3 real-DAW `.als` compatibility: **done 2026-12-09** (`set tempo set`, `set locators replace`, and `set group create` all verified in real Ableton Live 12.4.6).
@@ -58,12 +65,11 @@
 ---
 
 ## Critical Safety & Harness Rules
-- **NEVER run `rust-anything app record|replay|front-door|wire|lift` directly!** ALWAYS wrap with `./rust/safe-env.sh`:
+- **NEVER run `rust-anything app record|replay|front-door|wire|lift` directly!** ALWAYS wrap with `./rust/safe-env.sh` (only `replay` still applies: `record` needs the removed Python CLI):
   ```sh
   ./rust/safe-env.sh rust-anything app replay . --build "$PWD/rust/app/target/debug/ableton-cli"
   ```
   `safe-env.sh` isolates `HOME` (`/tmp/ableton-cli-isolated-home`), forces `ABLETON_CLI_PORT=19999` and `ABLETON_CLI_TIMEOUT_MS=150`, and shadows `osascript`, `screencapture`, `open`, and `agent-desktop` via `rust/isolated-bin/`.
-- **Differential harnesses:** Invoke `.venv/bin/ableton-cli` (under `./rust/safe-env.sh`) instead of `uv run ableton-cli` to avoid macOS `CFPropertyListCreateFromXMLData()` stderr warnings polluting stderr comparisons.
 - **Public build:** Rebuild `rust/app/target/debug/ableton-cli` (`cd rust/app && cargo build`) before every `app replay`.
 - **Single source of truth:** Keep port status in tracked `rust/HANDOFF.md` and `rust/MAP.md` only (untracked root duplicates removed).
 

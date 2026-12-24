@@ -12,7 +12,7 @@ class LiveBackendClipEnvelopesMixin:
     The remote surface stays primitive: it receives a breakpoint list and
     calls ``clip.create_automation_envelope``/``envelope.create_event``. Curve
     mathematics (ramps, easing, LFOs) live in the CLI layer
-    (``ableton_cli.envelope_shapes``), which is testable without Live.
+    (``rust/app/src/clip_cmds/envelope.rs``), which is testable without Live.
     """
 
     def _clip_for_envelope(self, track: int, clip: int) -> Any:

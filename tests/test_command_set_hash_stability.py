@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from remote_script.AbletonCliRemote.command_backend_registry import (
+    _command_set_hash,
+    _supported_command_names,
+)
+from tests.rust_sources import required_remote_commands
+
 #: The command-set hash the CLI expects an installed Remote Script to report.
 #:
 #: This value is NOT an internal detail. ``doctor`` and ``ping`` compare it
@@ -38,18 +44,10 @@ EXPECTED_REMOTE_COMMAND_COUNT = 214
 
 
 def test_command_set_hash_is_unchanged() -> None:
-    from ableton_cli.capabilities import compute_command_set_hash
-    from ableton_cli.command_specs import remote_command_names
-
-    names = remote_command_names()
+    names = required_remote_commands()
     assert len(names) == EXPECTED_REMOTE_COMMAND_COUNT
-    assert compute_command_set_hash(names) == EXPECTED_COMMAND_SET_HASH
+    assert _command_set_hash(sorted(names)) == EXPECTED_COMMAND_SET_HASH
 
 
 def test_remote_script_registry_reports_the_same_hash() -> None:
-    from remote_script.AbletonCliRemote.command_backend_registry import (
-        _command_set_hash,
-        _supported_command_names,
-    )
-
     assert _command_set_hash(_supported_command_names()) == EXPECTED_COMMAND_SET_HASH

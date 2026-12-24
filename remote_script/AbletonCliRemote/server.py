@@ -15,7 +15,7 @@ from .events import Subscription
 _REQUEST_KEYS = {"type", "name", "args", "meta", "request_id", "protocol_version"}
 _REQUEST_TYPES = ("command", "subscribe")
 
-#: Mirrors ableton_cli.client.protocol.IDEMPOTENCY_KEY_MAX_LENGTH. The Remote
+#: Mirrors IDEMPOTENCY_KEY_MAX_LENGTH in rust/app/src/client/protocol.rs. The Remote
 #: Script cannot import from the CLI package, so the bound is restated here and
 #: pinned by a test.
 IDEMPOTENCY_KEY_MAX_LENGTH = 128

@@ -11,5 +11,8 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "[pre-commit] Running Ruff checks..."
-uv run ruff check .
-uv run ruff format --check .
+uv run ruff check remote_script tests tools
+uv run ruff format --check remote_script tests tools
+
+echo "[pre-commit] Checking Rust formatting..."
+cargo fmt --all --check

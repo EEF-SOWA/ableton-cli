@@ -6,13 +6,13 @@ JSON envelope, error codes and exit codes.
 
 ## Install
 
-    uv tool install -e '/path/to/ableton-cli[mcp]' --reinstall
+Install the CLI as described in the [README](../README.md#install): release archives and
+`cargo install --path rust/app` both include `ableton-cli-mcp`. Then register it:
+
     codex mcp add ableton -- ableton-cli-mcp
     claude mcp add ableton -- ableton-cli-mcp
 
-Without a tool install:
-
-    codex mcp add ableton -- uv --directory /path/to/ableton-cli run --extra mcp ableton-cli-mcp
+`ableton-cli-mcp` runs the `ableton-cli` in its own directory, so keep the two together.
 
 The Remote Script must be installed and Live running, as for the CLI.
 

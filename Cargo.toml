@@ -1,0 +1,3 @@
+[workspace]
+members = ["rust/app", "rust/audio-analysis-rs"]
+resolver = "3"

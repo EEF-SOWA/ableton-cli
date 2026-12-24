@@ -284,7 +284,7 @@ fn query_rows(resolved: &str, sql: &str) -> Result<Vec<Map<String, Value>>, Stop
 }
 
 /// A minimal Live plug-in DB at `dir/name` with `extra_sql` run after the schema.
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn test_db(dir: &Path, name: &str, extra_sql: &str) -> String {
     let path = dir.join(name);
     let _ = fs::remove_file(&path);

@@ -102,3 +102,9 @@ Status: accepted (2026-12-09)
 Context: `rust-anything app lift` expects units wired in `units/mod.rs` via `app wire` and an unmodified `main.rs` front door. Per ADR-008 and ADR-009, Waves 1–8 ported the entire CLI directly inside `rust/app/src/` and linked `audio-analysis-rs` as a Cargo library dependency instead of generating `app wire` shims, reaching 809/809 passing cases at 0.0% fallback.
 Decision: Lift `rust/app` to a standalone pure-Rust binary directly by removing `src/original.rs`, `src/cli.rs`, `src/units/`, `mod original`/`cli`/`units` in `main.rs`, and the `RUST_ANYTHING_UNIT_CORE` kill switch in `runtime.rs`, while retaining `clap` for `ableton-cli-mcp`.
 Consequences: `ableton-cli` and `ableton-cli-mcp` compile and run as standalone Rust binaries with zero fallback to the Python CLI.
+
+## ADR-015: Remove the Python CLI
+Status: accepted (2026-12-24), supersedes the "keep Python as reference" part of ADR-002
+Context: The Rust binaries have replaced the Python CLI since ADR-014, and keeping both meant fixing every bug twice.
+Decision: Delete `src/ableton_cli/` with its tests, generators and quality harness. Keep only the Python Remote Script and its tests. Move the command surface snapshot and the group track template into `rust/app/assets/`, and drop the PyO3 bridge from `rust/audio-analysis-rs`.
+Consequences: Dynamic Python plugins (ADR-003) are not supported at all. `rust/app-cases/` can no longer be re-recorded from Python, so it is the contract oracle.

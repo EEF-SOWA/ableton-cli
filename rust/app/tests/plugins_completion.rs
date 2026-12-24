@@ -126,7 +126,7 @@ fn plugin_changes_match_python_before_the_install_step() {
     assert_eq!(out.status.code(), Some(20));
     assert_eq!(
         text(&out.stdout),
-        "{\"ok\": false, \"command\": \"plugins sync\", \"args\": {}, \"result\": null, \"error\": {\"code\": \"NOT_IMPLEMENTED\", \"message\": \"plugins sync is not implemented: the Rust ableton-cli cannot install Python plugins\", \"hint\": \"Manage Python plugins with the Python ableton-cli ('uv tool install -e . --force' in the repository).\", \"details\": {\"reason\": \"not_implemented\", \"operation\": \"plugins sync\"}}}\n"
+        "{\"ok\": false, \"command\": \"plugins sync\", \"args\": {}, \"result\": null, \"error\": {\"code\": \"NOT_IMPLEMENTED\", \"message\": \"plugins sync is not implemented: the Rust ableton-cli cannot install Python plugins\", \"hint\": \"Dynamic Python plugins are not supported by this CLI. See docs/reference.md#plugins.\", \"details\": {\"reason\": \"not_implemented\", \"operation\": \"plugins sync\"}}}\n"
     );
     for (operation, args) in [
         ("plugins update", ["update", "demo", "--ref", SHA]),

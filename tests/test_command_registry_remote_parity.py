@@ -5,15 +5,17 @@ compare `command_set_hash` against the *installed* Remote Script, so a CLI
 command pointing at a handler that does not exist ships green and fails on a
 user's machine. These tests move that check to the build.
 
-The Remote Script cannot import `src/`, so its handler tables are necessarily
-a separate copy spread over `command_backend_handlers_*.py`. Merging them is
-not the fix — asserting parity is.
+The CLI is Rust (`rust/app/src/command_registry.rs`) and the Remote Script is
+Python, so its handler tables are necessarily a separate copy spread over
+`command_backend_handlers_*.py`. These tests assert parity.
 """
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
+
+from tests.rust_sources import required_remote_commands
 
 _REMOTE_DIR = Path(__file__).resolve().parents[1] / "remote_script" / "AbletonCliRemote"
 
@@ -47,10 +49,9 @@ def _backend_attributes_used() -> set[str]:
 
 
 def test_remote_handlers_cover_exactly_the_declared_remote_commands() -> None:
-    from ableton_cli.command_specs import remote_command_names
     from remote_script.AbletonCliRemote.command_backend_registry import _HANDLERS
 
-    declared = remote_command_names()
+    declared = required_remote_commands()
     served = set(_HANDLERS)
 
     assert not declared - served, (

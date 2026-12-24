@@ -1,6 +1,6 @@
 # Remix Support Matrix
 
-This matrix defines the remix workflow boundary. `ableton-cli` keeps Ableton Live operations as explicit primitives and adds remix orchestration in the Python CLI layer.
+This matrix defines the remix workflow boundary. `ableton-cli` keeps Ableton Live operations as explicit primitives and adds remix orchestration in the Rust CLI layer.
 
 | Operation | Session MIDI | Session Audio | Arrangement MIDI | Arrangement Audio | Policy |
 | --- | --- | --- | --- | --- | --- |

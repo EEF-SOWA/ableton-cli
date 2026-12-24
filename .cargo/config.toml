@@ -1,0 +1,3 @@
+# Keep build output at rust/app/target, whichever directory cargo runs from.
+[build]
+target-dir = "rust/app/target"

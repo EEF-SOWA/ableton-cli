@@ -12,8 +12,7 @@ use super::super::model::{parse_int, require, require_mut_by_path, require_value
 use super::super::xml::{XmlNode, parse_xml, require_xml_text};
 use super::automation::is_regular_track_tag;
 
-const GROUP_TRACK_TEMPLATE: &str =
-    include_str!("../../../../../src/ableton_cli/liveset/ops/group_track_template.xml");
+const GROUP_TRACK_TEMPLATE: &str = include_str!("../../../assets/group_track_template.xml");
 
 fn invalid(message: impl Into<String>, hint: &str) -> Stop {
     AppError::invalid_argument(message, hint).into()

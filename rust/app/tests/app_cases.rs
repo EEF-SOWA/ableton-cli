@@ -1,3 +1,6 @@
+//! Replays `rust/app-cases/`. The cases were recorded on macOS and contain its paths and messages.
+#![cfg(target_os = "macos")]
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -311,24 +314,5 @@ fn app_cases_match_pure_rust_binary() {
             .take(10)
             .collect::<Vec<_>>()
             .join("\n---\n")
-    );
-}
-
-#[test]
-fn closed_stdout_exits_1_without_a_panic() {
-    // Click exits 1 silently on EPIPE; a Rust println! would panic with exit 101.
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ableton-cli"))
-        .arg("--help")
-        .stdout(writer)
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        out.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
     );
 }

@@ -1,12 +1,7 @@
-"""Single source of truth for MIDI note field validation rules.
+"""MIDI note field validation rules of the Remote Script.
 
-The CLI (``src/ableton_cli``) and the Remote Script
-(``remote_script/AbletonCliRemote``) run in two separate Python runtimes: the
-Remote Script executes inside Ableton Live's embedded interpreter and cannot
-import the ``ableton_cli`` package. Each side therefore keeps its own copy of
-this module. ``tests/test_note_field_specs.py`` asserts the two copies stay
-identical, so any change here must be mirrored in
-``remote_script/AbletonCliRemote/note_fields.py``.
+The Rust CLI keeps its own copy (``NOTE_FIELD_SPECS`` in ``rust/app/src/notes.rs``).
+``tests/test_rust_parity.py`` asserts the two stay identical.
 """
 
 from __future__ import annotations

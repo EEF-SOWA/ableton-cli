@@ -1,7 +1,7 @@
 # Whole-App Rust Port Map — `ableton-cli`
 
 ## Goal
-Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone pure Rust binary (`rust/app`) with zero Python/uv runtime dependencies, keeping `remote_script/AbletonCliRemote/` in Python (bundled as static assets) and keeping the original Python code as reference until cutover.
+Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone pure Rust binary (`rust/app`) with zero Python/uv runtime dependencies, keeping `remote_script/AbletonCliRemote/` in Python (bundled as static assets). Cutover is done: the original Python CLI was removed on 2026-12-24 (`git show c2659e8:<path>` reads it).
 
 ## ADR Index (`rust/DECISIONS.md`)
 - **ADR-001**: Keep `remote_script/` in Python; bundle as static assets
@@ -18,6 +18,7 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 - **ADR-012**: Fix 6 exit-99 bugs (`song undo-step`, `clip {chords,melody} set --mode replace`, `live-set` `OSError`s) in Python + Rust
 - **ADR-013**: Remove host-screen-dependent `example-210-screenshot` from `rust/app-cases/` (809 deterministic cases)
 - **ADR-014**: Direct standalone pure-Rust lift for `rust/app` (`original.rs`, `cli.rs`, `units/`, `KILL_SWITCH` removed)
+- **ADR-015**: Remove the Python CLI; Rust CLI/MCP plus the Python Remote Script only
 
 ## Research Topics (`rust/research/`)
 - [platformdirs.md](research/platformdirs.md) — `user_config_dir` path exact match on macOS/Linux/Windows
@@ -50,8 +51,11 @@ Rewrite the `ableton-cli` CLI (and Phase 2 `ableton-cli-mcp`) into a standalone 
 
 ## Out of Scope (Kept in Python)
 - `remote_script/` and `remote_script/AbletonCliRemote/` (runs inside Ableton Live Python 3.11)
-- `tools/`, `scripts/`, `src/ableton_cli/quality_harness/`, `dev_checks*.py`, `contract_checks.py`, `ci_summary.py`
-- `src/ableton_cli/plugin_api/` and dynamic Python plugin loading in `src/ableton_cli/plugins/` (ADR-003)
+- `tools/check_remote_script_runtime.py`, `tools/latency_probe.py` and `tests/` (Remote Script checks)
+
+## Not Ported (Removed)
+- Python quality harness, `dev_checks*.py`, `contract_checks.py`, `ci_summary.py`, snapshot and skill-doc generators
+- `src/ableton_cli/plugin_api/` and dynamic Python plugin loading (ADR-003): not supported by the Rust CLI
 
 ## Open Questions
 - None (both `example-210-screenshot` and `example-105/106-*-completion` resolved in Wave 8 via ADR-013 and `cli_surface.rs`).

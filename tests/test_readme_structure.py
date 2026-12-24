@@ -13,8 +13,7 @@ def _read(path: Path) -> str:
 
 def test_readme_excludes_developer_only_sections() -> None:
     markdown = _read(README_DOC)
-    assert "## Commit Hook (Ruff)" not in markdown
-    assert "## Quality Harness (Phase 2)" not in markdown
+    assert "## Commit Hook" not in markdown
     assert "## Development" not in markdown
     assert "## Merge Gate" not in markdown
 
@@ -32,6 +31,5 @@ def test_readme_has_skill_installation_path_and_contributing_reference() -> None
 def test_contributing_collects_developer_sections() -> None:
     markdown = _read(CONTRIBUTING_DOC)
     assert "## Development" in markdown
-    assert "## Commit Hook (Ruff)" in markdown
-    assert "## Quality Harness (Phase 2)" in markdown
+    assert "## Commit Hook" in markdown
     assert "## Merge Gate" in markdown

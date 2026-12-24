@@ -5,7 +5,6 @@ from contextlib import contextmanager
 
 import pytest
 
-from ableton_cli.capabilities import required_remote_commands
 from remote_script.AbletonCliRemote.command_backend import (
     CommandError,
     RemoteErrorCode,
@@ -19,6 +18,7 @@ from remote_script.AbletonCliRemote.command_backend_validators import (
     _track_ref,
 )
 from remote_script.AbletonCliRemote.live_backend_parts import services as services_module
+from tests.rust_sources import required_remote_commands
 
 
 def _track_selector(index: int) -> dict[str, object]:

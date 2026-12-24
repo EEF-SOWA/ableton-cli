@@ -5,37 +5,41 @@ inside Live receives the commands over a local socket. Humans and automation (ag
 skills, scripts) use the same commands. Every command gives stable JSON output and a fixed
 exit code.
 
-The repository has three parts:
+The repository has two parts:
 
-- A Python CLI and MCP server (`src/ableton_cli`).
-- The Live Remote Script `AbletonCliRemote` (`remote_script/`).
-- A Rust build of the same CLI and MCP server (`rust/app`). Its output is byte-identical to
-  the Python CLI. See [Rust build](#rust-build).
+- The CLI and MCP server, written in Rust (`rust/app`): two standalone binaries, `ableton-cli`
+  and `ableton-cli-mcp`.
+- The Live Remote Script `AbletonCliRemote` (`remote_script/`), written in Python. It runs on the
+  Python 3.11 interpreter inside Live 12, so you do not install Python yourself.
 
 ## Prerequisites
 
 - Ableton Live 12+ (the Remote Script uses dataclass `slots=True`, which requires the
   Python 3.11 interpreter bundled with Live 12. Live 11 ships Python 3.7 and cannot
   load this Remote Script.)
-- Python 3.14+
-- [uv](https://docs.astral.sh/uv/)
 - macOS for the GUI commands (`live-set`, `live-menu`, `live-dialog`, `plugin-window`,
   `screenshot`) and the GUI fallbacks. All other commands work on any OS that runs Live.
 
 ## Install
 
-Install as a standalone tool with uv (no checkout needed). Use this repository's
-URL (shown under the GitHub "Code" button) as `<repo-url>`:
+Download the archive for your platform from this repository's GitHub Releases page, then unpack it
+into a directory on your `PATH`:
 
 ```bash
-uv tool install "git+<repo-url>"
-# or pin a release tag:
-uv tool install "git+<repo-url>@vX.Y.Z"
+tar -xzf ableton-cli-vX.Y.Z-<target>.tar.gz -C ~/.local/bin
 ```
 
-Release tags and prebuilt artifacts are published on this repository's GitHub Releases
-page. To work from
-source, clone the repository and run `uv sync`.
+The archive holds `ableton-cli` and `ableton-cli-mcp`. Keep them in the same directory: the MCP
+server runs the `ableton-cli` beside it.
+
+Or build both from a checkout with a [Rust toolchain](https://rustup.rs/) (1.92+):
+
+```bash
+cargo install --path rust/app
+```
+
+The Remote Script and the agent skill are built into `ableton-cli`, so running it needs no
+checkout, Python or uv.
 
 ## Quick Setup
 
@@ -117,7 +121,7 @@ Run `ableton-cli --help` and `ableton-cli <command> --help` for every command an
 | `batch` | Run many steps in one process, with retries |
 | `lom` | Read and call Live Object Model members that have no dedicated command |
 | `live-set`, `live-menu`, `live-dialog`, `plugin-window`, `screenshot` | Drive Live's own window on macOS |
-| `plugins` | Install and manage command plugins |
+| `plugins` | List recorded plugins (installing is not supported) |
 
 ## Composition Workflow
 
@@ -198,10 +202,10 @@ Host, port and token settings, and Remote Script backups, are in
 
 ## MCP Server
 
-`ableton-cli-mcp` exposes every public command as an MCP tool over stdio. Install the `mcp` extra and register it:
+`ableton-cli-mcp` exposes every public command as an MCP tool over stdio. It is installed
+with the CLI. Register it:
 
 ```bash
-uv tool install -e '/path/to/ableton-cli[mcp]' --reinstall
 codex mcp add ableton -- ableton-cli-mcp
 claude mcp add ableton -- ableton-cli-mcp
 ```
@@ -239,34 +243,8 @@ All skill command examples assume the `ableton-cli ...` form.
 
 ## Plugins
 
-Features that do not belong in the core CLI ship as plugins: separate Python packages that
-add a top-level command group, `ableton-cli <plugin> ...`. Install one from its GitHub
-repository:
-
-```bash
-ableton-cli plugins install https://github.com/<owner>/<repo>
-ableton-cli plugins list
-```
-
-A plugin runs with the same access as `ableton-cli`, including write access to the Live
-Set. Install only repositories you trust. See [docs/reference.md](docs/reference.md#plugins)
-for pinning, updates and errors, and [docs/plugins.md](docs/plugins.md) to write a plugin.
-
-## Rust build
-
-`rust/app` is a Rust build of `ableton-cli` and `ableton-cli-mcp`. It gives the same output
-as the Python CLI, byte for byte, and starts faster. 809 recorded cases check this
-(`rust/app-cases`). Build it from source:
-
-```bash
-cd rust/app
-cargo build --release --bins
-```
-
-The binaries are `rust/app/target/release/ableton-cli` and
-`rust/app/target/release/ableton-cli-mcp`. In the Rust build, `plugins install`, `update`,
-`uninstall`, and `sync` with recorded plugins, fail with `NOT_IMPLEMENTED`. Use the Python CLI for them. Port
-status is in [rust/HANDOFF.md](rust/HANDOFF.md).
+The CLI does not support dynamic Python plugins. `plugins install`, `update` and `uninstall` fail
+with `NOT_IMPLEMENTED`. See [docs/reference.md](docs/reference.md#plugins).
 
 ## Documentation
 
@@ -277,7 +255,7 @@ status is in [rust/HANDOFF.md](rust/HANDOFF.md).
   mastering and remix workflows.
 - [docs/computer-use/README.md](docs/computer-use/README.md): steps that need the Live GUI.
 - [docs/mcp.md](docs/mcp.md): MCP server.
-- [docs/plugins.md](docs/plugins.md): plugin API.
+- [rust/MAP.md](rust/MAP.md): how the Rust CLI was built and where each part lives.
 
 ## Contributing
 

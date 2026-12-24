@@ -1,5 +1,5 @@
 //! Native `--help`, `--install-completion`/`--show-completion`, and Click/Rich usage error
-//! formatting driven by `tests/snapshots/command_surface_snapshot.json`.
+//! formatting driven by `assets/command_surface_snapshot.json`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::env;
@@ -13,8 +13,7 @@ use serde_json::Value;
 use crate::pystr::{self, IntParse};
 use crate::remote::parse_signed_float_arg;
 
-const COMMAND_SURFACE_SNAPSHOT: &str =
-    include_str!("../../../tests/snapshots/command_surface_snapshot.json");
+const COMMAND_SURFACE_SNAPSHOT: &str = include_str!("../assets/command_surface_snapshot.json");
 
 const BOX_INNER_WIDTH: usize = 76;
 

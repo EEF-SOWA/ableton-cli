@@ -1,7 +1,6 @@
 {
   "permissions": {
     "allow": [
-      "Bash(uv run ableton-cli:*)",
       "Bash(ableton-cli:*)",
       "Bash(sleep:*)",
       "Bash(gh issue list:*)",

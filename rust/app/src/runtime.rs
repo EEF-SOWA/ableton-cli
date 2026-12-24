@@ -540,9 +540,10 @@ mod tests {
     }
 
     #[test]
-    fn version_matches_the_original() {
-        let init = include_str!("../../../src/ableton_cli/__init__.py");
-        assert!(init.contains(&format!("__version__ = \"{VERSION}\"")));
+    fn version_matches_the_remote_script() {
+        let contract =
+            include_str!("../../../remote_script/AbletonCliRemote/command_backend_contract.py");
+        assert!(contract.contains(&format!("\nREMOTE_SCRIPT_VERSION = \"{VERSION}\"\n")));
     }
 
     #[test]

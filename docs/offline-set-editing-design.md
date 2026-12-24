@@ -5,6 +5,9 @@ Status: phase 1 (`set inspect`, `set lint`, `set diff`) is implemented, and so i
 rest of phases 2-4 are proposals. Every item here changes the public surface and lands through the normal
 TDD + contract-update workflow in `CONTRIBUTING.md`.
 
+This proposal was written for the original Python CLI. The code now lives in
+`rust/app/src/liveset/`; the `.py` module names below are the original layout.
+
 ## 1. Why
 
 `ableton-cli` today drives Live exclusively through the Remote Script and the

@@ -1,11 +1,12 @@
 ---
-description: Python coding standards in ableton-cli
+description: Python coding standards for the Ableton Live Remote Script
 globs: **/*.py
 alwaysApply: false
 ---
 
-- Use `from __future__ import annotations` in new modules, mirroring src/ableton_cli/*.
+- Remote Script code runs on the Python 3.11 inside Live 12: no newer syntax, standard library only.
+- Use `from __future__ import annotations` in new modules.
 - Format with ruff; do not introduce alternative tools.
-- Raise `AppError` with explicit `error_code`/`exit_code` per `src/ableton_cli/errors.py`; do not catch and ignore.
+- Raise `CommandError` with an explicit `RemoteErrorCode` and hint; do not catch and ignore.
 - No compatibility shims.
-- Put new tests in `tests/` beside the existing tests for the same area; follow existing fixtures in `tests/conftest.py`.
+- Put new tests in `tests/` beside the existing tests for the same area.

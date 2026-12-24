@@ -1,6 +1,6 @@
 # Remix Workflow
 
-The remix layer is manifest-first. The Python CLI owns project state, asset paths, analysis metadata, arrangement plans, QA, and provider integration. Ableton Live receives only explicit primitive commands or batch steps.
+The remix layer is manifest-first. The Rust CLI owns project state, asset paths, analysis metadata, arrangement plans, QA, and provider integration. Ableton Live receives only explicit primitive commands or batch steps.
 
 ## MVP Flow
 

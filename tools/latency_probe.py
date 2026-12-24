@@ -169,7 +169,7 @@ def _benchmark_stream(cli_prefix: list[str], iterations: int, warmup: int) -> li
 
 def _build_parser() -> argparse.ArgumentParser:
     repo_root = Path(__file__).resolve().parents[1]
-    default_cli = str(repo_root / ".venv" / "bin" / "ableton-cli")
+    default_cli = str(repo_root / "rust" / "app" / "target" / "release" / "ableton-cli")
 
     parser = argparse.ArgumentParser(
         description="Compare single-shot CLI latency against batch stream latency.",
@@ -196,7 +196,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--cli",
         nargs="+",
         default=[default_cli],
-        help="CLI command prefix, e.g. '.venv/bin/ableton-cli' or 'uv run ableton-cli'.",
+        help="CLI command prefix, e.g. 'ableton-cli' (default: the release build).",
     )
     parser.add_argument(
         "--json",

@@ -14,12 +14,10 @@ name = "ableton-cli-mcp"
 path = "src/bin/ableton_cli_mcp.rs"
 
 [dependencies]
-audio-analysis-rs = { path = "../audio-analysis-rs", default-features = false }
+audio-analysis-rs = { path = "../audio-analysis-rs" }
 clap = "4"
 flate2 = "1"
 quick-xml = "0.37"
 serde = "1"
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "preserve_order"] }
-
-[workspace]
