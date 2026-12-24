@@ -10,7 +10,6 @@ use crate::errors::{AppError, ExitCode, Stop};
 use crate::gui::macos;
 use crate::liveset::model::format_py_g;
 use crate::output;
-use crate::pystr;
 
 pub const DEFAULT_APP: &str = "Ableton Live 12 Suite";
 pub const DEFAULT_GRACE_SECONDS: f64 = 10.0;
@@ -57,39 +56,13 @@ pub fn launch_args(app: &str, path: Option<&str>, headless: bool) -> Vec<String>
 pub fn launch_live(app: &str, path: Option<&str>, headless: bool) -> Result<(), AppError> {
     let args = launch_args(app, path, headless);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    run_checked_app_error("open", &refs)
+    macos::run_checked("open", &refs)
 }
 
 fn pgrep(app: &str) -> Result<Vec<i64>, Stop> {
     let out = macos::run_command_timeout("ps", &["-axo", "pid=,comm="], Duration::from_secs(10))
         .map_err(|_| Stop::Fallback)?;
     Ok(app_pids(app, &out.stdout))
-}
-
-fn run_checked_app_error(program: &str, args: &[&str]) -> Result<(), AppError> {
-    match macos::run_command_timeout(program, args, Duration::from_secs(15)) {
-        Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => {
-            let detail = macos::format_non_zero_exit(program, args, out.status);
-            Err(AppError::with_code(
-                "INTERNAL_ERROR",
-                format!("command {} failed: {detail}", pystr::repr_str(program)),
-                Some("Check that Live is installed and the app name matches --app.".to_string()),
-                ExitCode::ExecutionFailed,
-                None,
-            ))
-        }
-        Err(err) => {
-            let detail = macos::format_subprocess_error(program, args, &err);
-            Err(AppError::with_code(
-                "INTERNAL_ERROR",
-                format!("command {} failed: {detail}", pystr::repr_str(program)),
-                Some("Check that Live is installed and the app name matches --app.".to_string()),
-                ExitCode::ExecutionFailed,
-                None,
-            ))
-        }
-    }
 }
 
 fn quit_app(app: &str) -> Result<(), Stop> {
@@ -106,7 +79,7 @@ fn quit_app(app: &str) -> Result<(), Stop> {
         app,
     ];
     // Timeout or non-zero exit means Live ignored the quit (e.g. blocked on a dialog).
-    let _ = run_checked_app_error("osascript", &args);
+    let _ = macos::run_checked("osascript", &args);
     Ok(())
 }
 
@@ -203,7 +176,7 @@ pub fn restart_live(
         quit_app,
         |pid| {
             let pid_str = pid.to_string();
-            run_checked_app_error("kill", &["-9", &pid_str]).map_err(Stop::from)
+            macos::run_checked("kill", &["-9", &pid_str]).map_err(Stop::from)
         },
         |name, path, headless| launch_live(name, path, headless).map_err(Stop::from),
         thread::sleep,

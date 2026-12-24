@@ -10,10 +10,8 @@ use serde_json::{Map, Value, json};
 use crate::client::AbletonClient;
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::gui::live_dialog::{
-    PROCESS_NAME, click_button, escape_applescript_string, find_ref, read_live_dialog,
-    snapshot_tree,
+    PROCESS_NAME, click_button, find_ref, read_live_dialog, snapshot_tree,
 };
-use crate::gui::live_restart::DEFAULT_APP;
 use crate::gui::macos::{self, OsaError};
 use crate::gui::unsupported_os_error;
 use crate::output;
@@ -193,13 +191,22 @@ pub(crate) fn click_menu(menu: &str, item: &str) -> Result<(), Stop> {
     }
 }
 
+/// Brings Live forward by process name, which every Live edition shares.
+pub const ACTIVATE_SCRIPT: &str =
+    r#"tell application "System Events" to set frontmost of process "Live" to true"#;
+
 fn activate() -> Result<(), Stop> {
-    let script = format!(
-        "tell application \"{}\" to activate",
-        escape_applescript_string(DEFAULT_APP)
-    );
-    macos::osascript(&script, Duration::from_secs(15)).map_err(|_| Stop::Fallback)?;
-    Ok(())
+    match macos::osascript(ACTIVATE_SCRIPT, Duration::from_secs(15)) {
+        Ok(_) => Ok(()),
+        // The callers' next step handles a missing Accessibility grant.
+        Err(err) if err.is_assistive_denied() => Ok(()),
+        Err(err) => Err(fail(
+            "INTERNAL_ERROR",
+            format!("Could not bring Live to the front: {}", err.message()),
+            "Check that Live is running, then try again.",
+        )
+        .into()),
+    }
 }
 
 pub fn header_name(mut title: &str) -> &str {

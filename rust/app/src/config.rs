@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use toml::de::{DeTable, DeValue};
 
+use crate::atomic_file;
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::liveset::model::py_float_repr;
 use crate::output;
@@ -314,8 +316,13 @@ fn parse_env() -> Result<Values, Stop> {
         "auth_token",
     ] {
         let name = format!("{ENV_PREFIX}{}", key.to_uppercase());
-        if let Some(value) = std::env::var_os(name) {
-            let value = value.into_string().map_err(|_| Stop::Fallback)?;
+        if let Some(value) = std::env::var_os(&name) {
+            let value = value.into_string().map_err(|_| {
+                AppError::config_invalid(
+                    format!("Environment variable {name} is not valid UTF-8"),
+                    FIX_VALUE_HINT,
+                )
+            })?;
             values.insert(key.to_string(), Scalar::Str(value));
         }
     }
@@ -405,17 +412,24 @@ fn normalize_str(name: &str, value: &Scalar) -> Result<String, Stop> {
 }
 
 fn load_file_values(path: &str) -> Result<Values, Stop> {
-    if !Path::new(path).exists() {
-        return Ok(Values::new());
-    }
+    const HINT: &str = "Check the TOML syntax and file permissions.";
     let unreadable = || {
         Stop::from(AppError::config_invalid(
             format!("Failed to read config file: {path}"),
-            "Check the TOML syntax and file permissions.",
+            HINT,
         ))
     };
-    let bytes = fs::read(path).map_err(|_| unreadable())?;
-    let text = String::from_utf8(bytes).map_err(|_| Stop::Fallback)?;
+    let failed = |cause: String| {
+        AppError::config_invalid(format!("Failed to read config file: {path}: {cause}"), HINT)
+    };
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(Values::new());
+        }
+        Err(err) => return Err(failed(err.to_string()).into()),
+    };
+    let text = String::from_utf8(bytes).map_err(|err| failed(err.to_string()))?;
     // Python's text mode reads \r\n and lone \r as \n.
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     // tomllib rejects the byte order mark that the toml crate skips.
@@ -567,7 +581,7 @@ pub fn init_config_file(path: &str, dry_run: bool) -> Result<Map<String, Value>,
         .into());
     }
     if !dry_run {
-        write_config(path, DEFAULT_CONFIG)?;
+        write_config(path, DEFAULT_CONFIG, false)?;
     }
     Ok(output::object(json!({
         "path": path,
@@ -577,13 +591,14 @@ pub fn init_config_file(path: &str, dry_run: bool) -> Result<Map<String, Value>,
     })))
 }
 
-/// Creates the parent directories and writes the file. An I/O failure is left to the original,
-/// which reports it as an internal error with a traceback.
-fn write_config(path: &str, content: &str) -> Result<(), Stop> {
-    if let Some(parent) = Path::new(path).parent() {
-        fs::create_dir_all(parent).map_err(|_| Stop::Fallback)?;
-    }
-    fs::write(path, content).map_err(|_| Stop::Fallback)
+/// Replaces the config file; one that holds `auth_token` is readable by its owner only.
+fn write_config(path: &str, content: &str, has_token: bool) -> Result<(), AppError> {
+    atomic_file::write(Path::new(path), content.as_bytes(), has_token).map_err(|err| {
+        AppError::config_invalid(
+            format!("Failed to write config file: {path}: {err}"),
+            "Check the folder's permissions and free space, or pass another --config path.",
+        )
+    })
 }
 
 pub fn update_config_value(
@@ -594,7 +609,11 @@ pub fn update_config_value(
     let mut merged = load_file_values(path)?;
     merged.insert(key.to_string(), value);
     let settings = settings_from_merged(&merged, path)?;
-    write_config(path, &render_config_content(&merged)?)?;
+    write_config(
+        path,
+        &render_config_content(&merged)?,
+        merged.contains_key("auth_token"),
+    )?;
 
     let public = settings.to_public_dict();
     Ok(output::object(json!({
@@ -623,6 +642,65 @@ mod tests {
         let values = load_file_values(path.to_str().unwrap());
         fs::remove_dir_all(&dir).unwrap();
         values
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_set_replaces_the_file_and_protects_the_token() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let dir = std::env::temp_dir().join(format!("ableton-cli-config-{}", std::process::id()));
+        let path = dir.join("sub/config.toml");
+        let text = path.to_str().unwrap();
+        assert!(init_config_file(text, false).is_ok());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let inode = fs::metadata(&path).unwrap().ino();
+
+        let token = Scalar::Str("secret".to_string());
+        assert!(update_config_value(text, "auth_token", token).is_ok());
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_ne!(meta.ino(), inode, "the file was rewritten in place");
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+
+        // A later change of another key still writes the token.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(update_config_value(text, "port", Scalar::Int(9000)).is_ok());
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(fs::read_to_string(&path).unwrap().contains("secret"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn config_io_failures_are_config_invalid_with_path_and_cause() {
+        let dir =
+            std::env::temp_dir().join(format!("ableton-cli-config-io-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("file");
+        fs::write(&blocker, b"host = \"\xff\"").unwrap();
+        let below = blocker.join("config.toml");
+        let set = |path: &Path| {
+            update_config_value(path.to_str().unwrap(), "port", Scalar::Int(9000)).map(|_| ())
+        };
+        // Under a file, not UTF-8, and a folder.
+        for (path, cause) in [
+            (&below, "Failed to write config file: "),
+            (&blocker, "invalid utf-8"),
+            (&dir, "directory"),
+        ] {
+            let Err(Stop::Error(error)) = set(path) else {
+                panic!("expected CONFIG_INVALID for {}", path.display());
+            };
+            assert_eq!(error.code, "CONFIG_INVALID");
+            assert!(
+                error.message.contains(path.to_str().unwrap()),
+                "{}",
+                error.message
+            );
+            assert!(error.message.contains(cause), "{}", error.message);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

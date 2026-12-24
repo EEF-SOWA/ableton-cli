@@ -736,7 +736,7 @@ pub fn open_set(
     let target_str = target.to_string_lossy().into_owned();
     let open_args = launch_args(app, Some(&target_str), headless);
     let open_refs: Vec<&str> = open_args.iter().map(String::as_str).collect();
-    macos::run_checked_fallback("open", &open_refs)?;
+    macos::run_checked("open", &open_refs)?;
     let opened = handle_dialogs(|| is_open(&target), wait_seconds, recover, unsaved, handled)?;
     if headless {
         hide_best_effort();
@@ -752,7 +752,7 @@ pub fn start_set(
     mut ping: impl FnMut() -> bool,
     path: Option<&str>,
     unsaved: &str,
-    recover: bool,
+    recover: Option<bool>,
     app: &str,
     headless: bool,
     wait_seconds: f64,
@@ -773,7 +773,7 @@ pub fn start_set(
     if !already_running {
         let open_args = launch_args(app, None, headless);
         let open_refs: Vec<&str> = open_args.iter().map(String::as_str).collect();
-        macos::run_checked_fallback("open", &open_refs)?;
+        macos::run_checked("open", &open_refs)?;
     }
     let mut handled: Vec<Map<String, Value>> = Vec::new();
     let wait_ready = |ping_fn: &mut dyn FnMut() -> bool,
@@ -782,7 +782,7 @@ pub fn start_set(
         let ready = handle_dialogs(
             || Ok(ping_fn()),
             wait_seconds,
-            Some(recover),
+            recover,
             unsaved,
             handled_buf,
         )?;
@@ -812,7 +812,7 @@ pub fn start_set(
         let open_res = open_set(
             target_path,
             unsaved,
-            Some(recover),
+            recover,
             app,
             headless,
             wait_seconds,

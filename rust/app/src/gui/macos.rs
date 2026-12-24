@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::errors::{AppError, ExitCode, Stop};
+use crate::errors::{AppError, ExitCode};
 use crate::pystr;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +169,14 @@ pub fn format_non_zero_exit(program: &str, args: &[&str], status: ExitStatus) ->
     format!("Command '{cmd_repr}' returned non-zero exit status {code}.")
 }
 
+fn non_zero_exit_with_stderr(program: &str, args: &[&str], out: &CmdOutput) -> String {
+    let detail = format_non_zero_exit(program, args, out.status);
+    match out.stderr.trim() {
+        "" => detail,
+        stderr => format!("{detail} {stderr}"),
+    }
+}
+
 /// Run `osascript -e <script>` with timeout.
 pub fn osascript(script: &str, timeout: Duration) -> Result<String, OsaError> {
     osascript_args(&["-e", script], timeout)
@@ -275,12 +283,20 @@ pub fn open_app(app: &str) -> Result<(), AppError> {
     }
 }
 
-/// Run a command with `check=True, timeout=15` as in `live_set.py` (`Stop::Fallback` on error).
-pub fn run_checked_fallback(program: &str, args: &[&str]) -> Result<(), Stop> {
-    match run_command_timeout(program, args, Duration::from_secs(15)) {
-        Ok(out) if out.status.success() => Ok(()),
-        _ => Err(Stop::Fallback),
-    }
+/// Run a command that must exit 0 within 15 seconds; a failure carries its stderr.
+pub fn run_checked(program: &str, args: &[&str]) -> Result<(), AppError> {
+    let detail = match run_command_timeout(program, args, Duration::from_secs(15)) {
+        Ok(out) if out.status.success() => return Ok(()),
+        Ok(out) => non_zero_exit_with_stderr(program, args, &out),
+        Err(err) => format_subprocess_error(program, args, &err),
+    };
+    Err(AppError::with_code(
+        "INTERNAL_ERROR",
+        format!("command {} failed: {detail}", pystr::repr_str(program)),
+        Some("Check that Live is installed and the app name matches --live-app.".to_string()),
+        ExitCode::ExecutionFailed,
+        None,
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -538,6 +554,23 @@ mod tests {
     fn timeout_runner_kills_long_running_command() {
         let err = run_command_timeout("sleep", &["5"], Duration::from_millis(50)).unwrap_err();
         assert!(matches!(err, CmdError::Timeout(_)));
+    }
+
+    #[test]
+    fn a_failed_command_reports_its_stderr() {
+        assert!(run_checked("sh", &["-c", "exit 0"]).is_ok());
+        let error = run_checked("sh", &["-c", "echo no such app >&2; exit 1"]).unwrap_err();
+        assert_eq!(error.code, "INTERNAL_ERROR");
+        assert_eq!(error.exit_code, ExitCode::ExecutionFailed);
+        assert!(
+            error
+                .message
+                .ends_with("non-zero exit status 1. no such app"),
+            "{}",
+            error.message
+        );
+        let missing = run_checked("ableton-cli-no-such-program", &[]).unwrap_err();
+        assert_eq!(missing.exit_code, ExitCode::ExecutionFailed);
     }
 
     #[test]

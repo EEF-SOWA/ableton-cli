@@ -126,6 +126,20 @@ impl AppError {
         )
     }
 
+    pub fn remote_script_not_installed(
+        message: impl Into<String>,
+        hint: &str,
+        details: Option<Map<String, Value>>,
+    ) -> Self {
+        Self::with_code(
+            "REMOTE_SCRIPT_NOT_INSTALLED",
+            message,
+            Some(hint.to_string()),
+            ExitCode::RemoteScriptNotDetected,
+            details,
+        )
+    }
+
     pub fn read_only_violation(command: &str) -> Self {
         let mut details = Map::new();
         details.insert("command".to_string(), Value::String(command.to_string()));

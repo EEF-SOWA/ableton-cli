@@ -1,5 +1,6 @@
 mod arrangement_cmds;
 mod assets;
+mod atomic_file;
 mod audio_engine;
 mod batch_cmds;
 mod browser_cmds;

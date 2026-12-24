@@ -468,7 +468,8 @@ where
         return Ok(false);
     };
     let Some(label) = choose_button(&dialog, recover, unsaved) else {
-        let unsaved_prompt = dialog_kind(&dialog) == Some("unsaved");
+        let kind = dialog_kind(&dialog);
+        let unsaved_prompt = kind == Some("unsaved");
         let msg_repr = pystr::repr_str(&dialog.message);
         let btns_repr = py_repr_str_list(&dialog.buttons);
         let message = if unsaved_prompt {
@@ -478,6 +479,8 @@ where
         };
         let hint = if unsaved_prompt {
             "Pass --unsaved save or --unsaved discard, or answer it in Live."
+        } else if kind == Some("recovery") {
+            "Pass --recover to restore the unsaved work, or answer it in Live."
         } else {
             "Answer the dialog in Live, then retry."
         };

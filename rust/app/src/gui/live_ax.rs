@@ -9,9 +9,8 @@ use serde_json::{Map, Value, json};
 
 use crate::client::AbletonClient;
 use crate::errors::{AppError, Stop};
-use crate::gui::live_dialog::{PROCESS_NAME, escape_applescript_string};
-use crate::gui::live_menu::{fail, select_clip};
-use crate::gui::live_restart::DEFAULT_APP;
+use crate::gui::live_dialog::PROCESS_NAME;
+use crate::gui::live_menu::{ACTIVATE_SCRIPT, fail, select_clip};
 use crate::gui::macos;
 use crate::output;
 use crate::pystr;
@@ -90,6 +89,32 @@ fn run(script: &str) -> Result<String, Stop> {
     }
 }
 
+/// Key codes go to the frontmost app, so each one is sent only while that is Live.
+fn keys_script(codes: &[u16]) -> String {
+    let lines: String = codes
+        .iter()
+        .map(|code| {
+            format!(
+                "  if not (frontmost of process \"{PROCESS_NAME}\") then return \"focus_lost\"\n  \
+                 key code {code}\n  delay 0.05\n"
+            )
+        })
+        .collect();
+    format!("tell application \"System Events\"\n{lines}  return \"sent\"\nend tell")
+}
+
+fn keys_outcome(output: &str) -> Result<(), Stop> {
+    if output == "sent" {
+        return Ok(());
+    }
+    Err(fail(
+        "INTERNAL_ERROR",
+        "Another app came to the front, so no more keys were sent to Live's chooser",
+        "The chooser may be open or changed. Check it in Live, then retry and leave Live in front.",
+    )
+    .into())
+}
+
 impl LiveWindow for Osa {
     fn value(&mut self, identifier: &str) -> Result<Option<String>, Stop> {
         let out = run(&find_script(
@@ -105,15 +130,7 @@ impl LiveWindow for Osa {
     }
 
     fn keys(&mut self, codes: &[u16]) -> Result<(), Stop> {
-        let lines: Vec<String> = codes
-            .iter()
-            .map(|code| format!("  key code {code}\n  delay 0.05"))
-            .collect();
-        run(&format!(
-            "tell application \"System Events\"\n{}\nend tell",
-            lines.join("\n")
-        ))?;
-        Ok(())
+        keys_outcome(&run(&keys_script(codes))?)
     }
 
     fn close_settings(&mut self) -> Result<bool, Stop> {
@@ -130,10 +147,7 @@ end tell
     }
 
     fn activate(&mut self) -> Result<(), Stop> {
-        run(&format!(
-            "tell application \"{}\" to activate",
-            escape_applescript_string(DEFAULT_APP)
-        ))?;
+        run(ACTIVATE_SCRIPT)?;
         Ok(())
     }
 
@@ -306,6 +320,7 @@ mod tests {
         choosers: BTreeMap<&'static str, Chooser>,
         hidden: bool,
         settings_open: bool,
+        focus_lost: bool,
         log: Vec<String>,
     }
 
@@ -353,6 +368,9 @@ mod tests {
 
         fn keys(&mut self, codes: &[u16]) -> Result<(), Stop> {
             self.log.push(format!("keys {codes:?}"));
+            if self.focus_lost {
+                return keys_outcome("focus_lost");
+            }
             for chooser in self.choosers.values_mut() {
                 let Some(mut cursor) = chooser.cursor else {
                     continue;
@@ -439,6 +457,43 @@ mod tests {
                 "keys [115, 125, 125, 36]",
             ]
         );
+    }
+
+    #[test]
+    fn set_stops_when_another_app_takes_the_focus() {
+        let mut win = cue_window(0);
+        win.focus_lost = true;
+        let Err(Stop::Error(err)) = set_cue_routing(&mut win, &mut || Ok(()), "2") else {
+            panic!("expected an error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+        assert!(err.message.contains("came to the front"));
+        assert_eq!(win.log.iter().filter(|l| l.starts_with("keys")).count(), 1);
+        assert_eq!(win.current(CUE_OUT), "1/2");
+    }
+
+    #[test]
+    fn every_key_is_guarded_by_a_frontmost_check() {
+        let script = keys_script(&[KEY_HOME, KEY_RETURN]);
+        let lines: Vec<&str> = script.lines().map(str::trim).collect();
+        let keys: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].starts_with("key code"))
+            .collect();
+        assert_eq!(keys.len(), 2);
+        for i in keys {
+            assert_eq!(
+                lines[i - 1],
+                r#"if not (frontmost of process "Live") then return "focus_lost""#
+            );
+        }
+        assert!(keys_outcome("sent").is_ok());
+    }
+
+    #[test]
+    fn activation_names_no_live_edition() {
+        assert!(ACTIVATE_SCRIPT.contains(&format!("process \"{PROCESS_NAME}\"")));
+        assert!(!ACTIVATE_SCRIPT.contains("Ableton"));
     }
 
     #[test]

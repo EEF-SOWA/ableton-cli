@@ -41,14 +41,25 @@ On every push to `main`:
      `ableton-cli-vX.Y.Z-<target>.tar.gz`
    - smoke-tests the unpacked archive outside the checkout: `--version`,
      `install-remote-script --yes`, `install-skill --target claude --dry-run --yes`
-4. `release` (only when everything passed) creates the tag and the GitHub Release with both archives
-   (`gh release create vX.Y.Z dist/* --generate-notes`).
+4. `release` (only when everything passed) writes `SHA256SUMS.txt` for the archives, then creates the
+   tag and the GitHub Release with both archives and the checksums (`gh release create`).
+
+The archives are `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. Intel macOS and Windows have
+none; users build from source with `cargo install --path rust/app`.
 
 ## Verifying a release
 
-Download the archive for your platform from the GitHub Release, then:
+Download the archive for your platform and `SHA256SUMS.txt` from the GitHub Release, then:
 
 ```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt
 tar -xzf ableton-cli-vX.Y.Z-<target>.tar.gz
 ./ableton-cli --version
+```
+
+The macOS binaries are not signed or notarized. After a browser download, remove the quarantine
+attribute before running them:
+
+```bash
+xattr -d com.apple.quarantine ableton-cli ableton-cli-mcp
 ```

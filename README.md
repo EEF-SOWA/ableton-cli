@@ -22,12 +22,32 @@ The repository has two parts:
 
 ## Install
 
-Download the archive for your platform from this repository's GitHub Releases page, then unpack it
-into a directory on your `PATH`:
+Releases have prebuilt archives for two targets:
+
+| Platform | `<target>` |
+|---|---|
+| macOS on Apple silicon (arm64) | `aarch64-apple-darwin` |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` |
+
+There is no archive for Intel Macs or Windows; build from source there with
+`cargo install --path rust/app` (below).
+
+Download the archive and `SHA256SUMS.txt` from this repository's GitHub Releases page, check the
+archive, then unpack it into a directory on your `PATH`:
 
 ```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt
 tar -xzf ableton-cli-vX.Y.Z-<target>.tar.gz -C ~/.local/bin
 ```
+
+The macOS binaries are not signed or notarized. If you downloaded the archive with a browser, macOS
+blocks them until you remove the quarantine attribute:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/ableton-cli ~/.local/bin/ableton-cli-mcp
+```
+
+`No such xattr` means the file was not quarantined.
 
 The archive holds `ableton-cli` and `ableton-cli-mcp`. Keep them in the same directory: the MCP
 server runs the `ableton-cli` beside it.

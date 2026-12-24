@@ -80,6 +80,8 @@ pub enum LiveSetCmd {
     Open {
         path: String,
         unsaved: String,
+        recover: bool,
+        app: String,
         yes: bool,
     },
     Restart {
@@ -477,13 +479,18 @@ pub fn parse_live_set(args: &[String]) -> Option<LiveSetCmd> {
             })
         }
         "open" => {
-            let parsed = scan_args(rest, &["--yes"], &["--unsaved"])?;
+            let parsed = scan_args(rest, &["--recover", "--yes"], &["--unsaved", "--live-app"])?;
             let [path] = parsed.positionals.as_slice() else {
                 return None;
             };
             Some(LiveSetCmd::Open {
                 path: positional_text(path)?,
                 unsaved: parsed.get_value("--unsaved").unwrap_or("fail").to_string(),
+                recover: parsed.has_flag("--recover"),
+                app: parsed
+                    .get_value("--live-app")
+                    .unwrap_or(DEFAULT_APP)
+                    .to_string(),
                 yes: parsed.has_flag("--yes"),
             })
         }
@@ -534,6 +541,13 @@ fn check_unsaved(unsaved: &str, yes: bool) -> Result<(), Stop> {
     Ok(())
 }
 
+/// The answer to Live's crash-recovery dialog; `None` leaves it open and reports it.
+/// Declining discards unsaved work, so it takes the command's own `--yes`: the global one only
+/// confirms running the command, and MCP's `confirm` always sends it.
+fn recovery_answer(recover: bool, yes: bool) -> Option<bool> {
+    (recover || yes).then_some(recover)
+}
+
 pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode> {
     let (name, args): (&str, Value) = match cmd {
         LiveSetCmd::Save => ("live-set save", json!({})),
@@ -556,9 +570,21 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                 "yes": yes,
             }),
         ),
-        LiveSetCmd::Open { path, unsaved, yes } => (
+        LiveSetCmd::Open {
+            path,
+            unsaved,
+            recover,
+            app,
+            yes,
+        } => (
             "live-set open",
-            json!({ "path": path, "unsaved": unsaved, "yes": yes }),
+            json!({
+                "path": path,
+                "unsaved": unsaved,
+                "recover": recover,
+                "app": app,
+                "yes": yes,
+            }),
         ),
         LiveSetCmd::Restart {
             save,
@@ -611,13 +637,19 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                     ping_fn,
                     path.as_deref(),
                     unsaved,
-                    *recover,
+                    recovery_answer(*recover, *yes),
                     app,
                     *headless || runtime.headless,
                     RESTART_WAIT_SECONDS,
                 )?
             }
-            LiveSetCmd::Open { path, unsaved, yes } => {
+            LiveSetCmd::Open {
+                path,
+                unsaved,
+                recover,
+                app,
+                yes,
+            } => {
                 let confirmed = *yes || runtime.confirm_destructive;
                 check_unsaved(unsaved, confirmed)?;
                 if unsaved != "fail" {
@@ -627,8 +659,8 @@ pub fn execute_live_set(cmd: &LiveSetCmd, runtime: &Runtime) -> Option<ExitCode>
                 open_set(
                     path,
                     unsaved,
-                    Some(false),
-                    DEFAULT_APP,
+                    recovery_answer(*recover, *yes),
+                    app,
                     runtime.headless,
                     60.0,
                     &mut handled,
@@ -850,7 +882,20 @@ mod tests {
         ));
         assert!(matches!(
             parse_live_set(&words("open ~/Music/Idea.als")),
-            Some(LiveSetCmd::Open { yes: false, .. })
+            Some(LiveSetCmd::Open {
+                recover: false,
+                yes: false,
+                app,
+                ..
+            }) if app == DEFAULT_APP
+        ));
+        assert!(matches!(
+            parse_live_set(&words("open Idea.als --recover --live-app Live-Intro")),
+            Some(LiveSetCmd::Open {
+                recover: true,
+                app,
+                ..
+            }) if app == "Live-Intro"
         ));
         assert!(matches!(
             parse_live_set(&words("restart --save --yes")),
@@ -873,6 +918,14 @@ mod tests {
             })
         ));
         assert!(parse_screenshot(&words("--region 0,0,1440,900 --path /tmp/a.png")).is_some());
+    }
+
+    #[test]
+    fn crash_recovery_is_left_open_without_an_explicit_choice() {
+        assert_eq!(recovery_answer(false, false), None);
+        assert_eq!(recovery_answer(true, false), Some(true));
+        assert_eq!(recovery_answer(true, true), Some(true));
+        assert_eq!(recovery_answer(false, true), Some(false));
     }
 
     #[test]

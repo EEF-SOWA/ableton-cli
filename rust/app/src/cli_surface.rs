@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::atomic_file;
 use crate::pystr::{self, IntParse};
 use crate::remote::parse_signed_float_arg;
 
@@ -733,9 +734,7 @@ fn read_rc(path: &Path) -> Result<String, String> {
 }
 
 fn write_file(path: &Path, text: &str) -> Result<(), String> {
-    let parent = path.parent().unwrap_or(Path::new("/"));
-    fs::create_dir_all(parent)
-        .and_then(|()| fs::write(path, text))
+    atomic_file::write(path, text.as_bytes(), false)
         .map_err(|err| format!("Could not write {}: {err}", path.display()))
 }
 

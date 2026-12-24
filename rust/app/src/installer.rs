@@ -1,6 +1,7 @@
 //! Remote Script and agent-skill installers, as in `src/ableton_cli/installer.py`.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -73,16 +74,96 @@ fn utc_timestamp_compact() -> String {
     format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}")
 }
 
-fn write_bundled_remote_script(target: &Path) -> Result<(), Stop> {
-    fs::create_dir_all(target).map_err(|_| Stop::Fallback)?;
+fn write_bundled_remote_script(target: &Path) -> io::Result<()> {
+    fs::create_dir_all(target)?;
     for (rel_path, bytes) in assets::remote_script_files() {
         let dest = target.join(rel_path);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|_| Stop::Fallback)?;
+            fs::create_dir_all(parent)?;
         }
-        fs::write(&dest, bytes).map_err(|_| Stop::Fallback)?;
+        fs::write(&dest, bytes)?;
     }
     Ok(())
+}
+
+/// Whether anything is at `path`, a dangling symlink included.
+fn occupied(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn new_backup_path(target_root: &Path, timestamp: &str) -> PathBuf {
+    let base = target_root
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .join(REMOTE_SCRIPT_BACKUP_DIR_NAME);
+    let name = format!("{REMOTE_SCRIPT_DIR_NAME}.backup-{timestamp}");
+    let mut path = base.join(&name);
+    let mut suffix = 0;
+    while occupied(&path) {
+        suffix += 1;
+        path = base.join(format!("{name}-{suffix}"));
+    }
+    path
+}
+
+/// Moves the installed script to `backup` and writes the new one with `write`; on failure the
+/// previous script is put back, so Live keeps a working one.
+fn replace_remote_script(
+    target: &Path,
+    backup: Option<&Path>,
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Some(backup) = backup {
+        if let Some(parent) = backup.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(target, backup)?;
+    }
+    let installed = write(target).and_then(|()| {
+        // The bundled script has no config, so an update would reset the port and token.
+        match backup.map(|dir| dir.join(REMOTE_SCRIPT_CONFIG_FILENAME)) {
+            Some(config) if config.exists() => {
+                fs::copy(config, target.join(REMOTE_SCRIPT_CONFIG_FILENAME)).map(|_| ())
+            }
+            _ => Ok(()),
+        }
+    });
+    if installed.is_err() {
+        // The write error is the one to report; `install_failed` names a backup left behind.
+        let _ = fs::remove_dir_all(target);
+        if let Some(backup) = backup {
+            let _ = fs::rename(backup, target);
+        }
+    }
+    installed
+}
+
+fn install_failed(target: &Path, backup: Option<&Path>, err: &io::Error) -> AppError {
+    let mut details = output::object(json!({
+        "target": target.to_string_lossy(),
+        "error": err.to_string(),
+    }));
+    let mut hint = "Check the permissions and free space of the Remote Scripts folder, then retry."
+        .to_string();
+    // Only there when putting the previous script back failed as well.
+    if let Some(backup) = backup.filter(|path| occupied(path)) {
+        details.insert("backup".to_string(), json!(backup.to_string_lossy()));
+        hint.push_str(&format!(
+            " The previous Remote Script is in {}.",
+            backup.display()
+        ));
+    }
+    AppError::remote_script_not_installed(
+        format!(
+            "Remote Script could not be installed: {}: {err}",
+            target.display()
+        ),
+        &hint,
+        Some(details),
+    )
 }
 
 pub fn install_remote_script(
@@ -91,11 +172,9 @@ pub fn install_remote_script(
     platform_paths: &PlatformPaths,
 ) -> Result<Map<String, Value>, Stop> {
     if assets::remote_script_files().is_empty() {
-        return Err(AppError::with_code(
-            "REMOTE_SCRIPT_NOT_INSTALLED",
+        return Err(AppError::remote_script_not_installed(
             "Remote Script source not found: <bundled>",
-            Some("Reinstall ableton-cli package including remote_script assets.".to_string()),
-            ExitCode::RemoteScriptNotDetected,
+            "Reinstall ableton-cli package including remote_script assets.",
             None,
         )
         .into());
@@ -111,35 +190,17 @@ pub fn install_remote_script(
     for target_root in target_roots {
         let target = target_root.join(REMOTE_SCRIPT_DIR_NAME);
         let mut backup_path: Option<PathBuf> = None;
-        if target.exists() {
+        if occupied(&target) {
             action = "update";
-            let timestamp = utc_timestamp_compact();
-            let parent = target_root.parent().unwrap_or(Path::new("/"));
-            let bp = parent
-                .join(REMOTE_SCRIPT_BACKUP_DIR_NAME)
-                .join(format!("{REMOTE_SCRIPT_DIR_NAME}.backup-{timestamp}"));
+            let bp = new_backup_path(&target_root, &utc_timestamp_compact());
             backups.push(bp.to_string_lossy().into_owned());
             backup_path = Some(bp);
         }
 
         if !dry_run {
-            fs::create_dir_all(&target_root).map_err(|_| Stop::Fallback)?;
-            if target.exists()
-                && let Some(ref bp) = backup_path
-            {
-                if let Some(bp_parent) = bp.parent() {
-                    fs::create_dir_all(bp_parent).map_err(|_| Stop::Fallback)?;
-                }
-                fs::rename(&target, bp).map_err(|_| Stop::Fallback)?;
-            }
-            write_bundled_remote_script(&target)?;
-            if let Some(ref bp) = backup_path {
-                let carried_config = bp.join(REMOTE_SCRIPT_CONFIG_FILENAME);
-                if carried_config.exists() {
-                    fs::copy(&carried_config, target.join(REMOTE_SCRIPT_CONFIG_FILENAME))
-                        .map_err(|_| Stop::Fallback)?;
-                }
-            }
+            let backup = backup_path.as_deref();
+            replace_remote_script(&target, backup, write_bundled_remote_script)
+                .map_err(|err| install_failed(&target, backup, &err))?;
         }
 
         targets.push(target.to_string_lossy().into_owned());
@@ -304,6 +365,81 @@ mod tests {
             assert_eq!(error.code, "INVALID_ARGUMENT");
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An empty `Remote Scripts` folder in its own temp folder.
+    fn target_root(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ableton-cli-install-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("Remote Scripts");
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn backups_in_the_same_second_get_their_own_path() {
+        let root = target_root("collision");
+        let first = new_backup_path(&root, "20260101000000");
+        assert!(first.ends_with("Remote Script Backups/AbletonCliRemote.backup-20260101000000"));
+        fs::create_dir_all(&first).unwrap();
+        let second = new_backup_path(&root, "20260101000000");
+        assert!(second.ends_with("AbletonCliRemote.backup-20260101000000-1"));
+        // A dangling link takes the name too.
+        std::os::unix::fs::symlink("missing", &second).unwrap();
+        let third = new_backup_path(&root, "20260101000000");
+        assert!(third.ends_with("AbletonCliRemote.backup-20260101000000-2"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_puts_the_previous_script_back() {
+        let root = target_root("rollback");
+        let target = root.join(REMOTE_SCRIPT_DIR_NAME);
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("old.py"), "old").unwrap();
+        let backup = new_backup_path(&root, "20260101000000");
+        let partial_write = |target: &Path| {
+            fs::create_dir_all(target)?;
+            fs::write(target.join("new.py"), "half")?;
+            Err(io::Error::other("disk full"))
+        };
+
+        let err = replace_remote_script(&target, Some(&backup), partial_write).unwrap_err();
+        assert_eq!(fs::read_to_string(target.join("old.py")).unwrap(), "old");
+        assert!(!target.join("new.py").exists());
+        assert!(!occupied(&backup));
+
+        let error = install_failed(&target, Some(&backup), &err);
+        assert_eq!(error.code, "REMOTE_SCRIPT_NOT_INSTALLED");
+        assert_eq!(error.exit_code, ExitCode::RemoteScriptNotDetected);
+        assert!(error.message.contains("disk full"), "{}", error.message);
+        assert!(!error.details.unwrap().contains_key("backup"));
+
+        // A first install leaves nothing behind.
+        fs::remove_dir_all(&target).unwrap();
+        assert!(replace_remote_script(&target, None, partial_write).is_err());
+        assert!(!occupied(&target));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_dangling_link_is_backed_up_and_replaced_and_the_config_is_carried() {
+        let root = target_root("dangling");
+        let target = root.join(REMOTE_SCRIPT_DIR_NAME);
+        std::os::unix::fs::symlink(root.join("gone"), &target).unwrap();
+        assert!(!target.exists() && occupied(&target));
+        let backup = new_backup_path(&root, "20260101000000");
+        replace_remote_script(&target, Some(&backup), write_bundled_remote_script).unwrap();
+        assert!(backup.is_symlink());
+        assert!(!target.is_symlink());
+        assert!(target.join("__init__.py").is_file());
+
+        fs::write(target.join(REMOTE_SCRIPT_CONFIG_FILENAME), "{}").unwrap();
+        let backup = new_backup_path(&root, "20260101000000");
+        replace_remote_script(&target, Some(&backup), write_bundled_remote_script).unwrap();
+        assert!(target.join(REMOTE_SCRIPT_CONFIG_FILENAME).is_file());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
     #[test]

@@ -22,6 +22,8 @@ use crate::pystr::{self, IntParse};
 /// `__version__` in `src/ableton_cli/__init__.py`; `Cargo.toml` is the one source in `rust/app`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+const INSTALL_COMPLETION: &str = "--install-completion";
+
 pub struct Runtime {
     pub settings: Settings,
     pub platform_paths: PlatformPaths,
@@ -144,6 +146,14 @@ pub fn run(args: &[String]) -> ExitCode {
         crate::output::outln!("{VERSION}");
         return ExitCode::SUCCESS;
     }
+    if let Some(error) = read_only_completion_error(&root) {
+        return report_error(
+            INSTALL_COMPLETION,
+            Value::Object(Default::default()),
+            &error,
+            root.output,
+        );
+    }
     if root.install_completion || root.show_completion {
         return cli_surface::handle_completion(
             root.install_completion,
@@ -182,6 +192,12 @@ pub fn run(args: &[String]) -> ExitCode {
             output,
         ),
     }
+}
+
+/// Installing completion rewrites shell rc files before any command's read-only check runs.
+fn read_only_completion_error(root: &Root) -> Option<AppError> {
+    (root.read_only && root.install_completion)
+        .then(|| AppError::read_only_violation(INSTALL_COMPLETION))
 }
 
 /// Parses a command; positionals after `--` may start with `-`, as in Click.
@@ -745,6 +761,18 @@ mod tests {
             assert!(!ran, "{command}");
             assert_eq!(code, ExitCode::from(20), "{command}");
         }
+    }
+
+    #[test]
+    fn read_only_blocks_completion_install_but_not_show() {
+        let error_of =
+            |line: &str| read_only_completion_error(&parse_root(&words(line)).unwrap().0);
+        let error = error_of("--read-only --install-completion").unwrap();
+        assert_eq!(error.code, "READ_ONLY_VIOLATION");
+        assert_eq!(error.exit_code as u8, 20);
+        assert!(error_of("--install-completion --read-only").is_some());
+        assert!(error_of("--install-completion").is_none());
+        assert!(error_of("--read-only --show-completion").is_none());
     }
 
     #[test]

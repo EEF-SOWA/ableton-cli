@@ -599,6 +599,19 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_set_is_destructive_and_gated_by_confirm() {
+        let tools = build_tools(None, false);
+        for name in ["live_set_open", "live_set_start"] {
+            let spec = tools.iter().find(|t| t.name == name).unwrap();
+            assert_eq!(spec.annotations()["destructiveHint"], true, "{name}");
+            let properties = &spec.input_schema["properties"];
+            assert_eq!(properties["confirm"]["type"], "boolean", "{name}");
+            assert!(properties.get("yes").is_none(), "{name}");
+            assert_eq!(properties["recover"]["type"], "boolean", "{name}");
+        }
+    }
+
+    #[test]
     fn streaming_commands_are_not_tools() {
         let tools = build_tools(Some(&all_command_groups()), false);
         for name in ["batch_stream", "session_events", "session_watch"] {
