@@ -156,9 +156,9 @@ def _bounded_float(
     return parsed
 
 
-def _tempo(value: Any) -> float:
+def _tempo(name: str, value: Any) -> float:
     return _bounded_float(
-        name="bpm",
+        name=name,
         value=value,
         minimum=MIN_BPM,
         maximum=MAX_BPM,

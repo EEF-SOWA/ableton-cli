@@ -115,7 +115,7 @@ def _handle_transport_tempo_get(backend: CommandBackend, _args: dict[str, Any]) 
 
 
 def _handle_transport_tempo_set(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
-    return backend.transport_tempo_set(_tempo(args.get("bpm")))
+    return backend.transport_tempo_set(_tempo("bpm", args.get("bpm")))
 
 
 def _handle_tap_tempo(backend: CommandBackend, _args: dict[str, Any]) -> dict[str, Any]:
@@ -172,7 +172,7 @@ def _handle_transport_rewind(
 
 
 def _handle_set_tempo(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:
-    return backend.set_tempo(_tempo(args.get("tempo")))
+    return backend.set_tempo(_tempo("tempo", args.get("tempo")))
 
 
 def _handle_track_meter_get(backend: CommandBackend, args: dict[str, Any]) -> dict[str, Any]:

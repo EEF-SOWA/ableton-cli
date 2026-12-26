@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from contextlib import contextmanager
+from unittest.mock import Mock
 
 import pytest
 
@@ -2860,6 +2861,15 @@ def test_remote_as_int_rejects_infinity() -> None:
     with pytest.raises(CommandError) as exc_info:
         _as_int("value", float("inf"))
     assert exc_info.value.code == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize(
+    ("command", "argument"), [("transport_tempo_set", "bpm"), ("set_tempo", "tempo")]
+)
+def test_dispatch_names_the_invalid_tempo_argument(command: str, argument: str) -> None:
+    with pytest.raises(CommandError) as exc_info:
+        dispatch_command(Mock(), command, {argument: "fast"})
+    assert exc_info.value.message == f"{argument} must be a number"
 
 
 def test_dispatch_rejects_nan_tempo() -> None:
