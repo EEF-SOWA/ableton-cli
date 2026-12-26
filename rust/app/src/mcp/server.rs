@@ -310,8 +310,14 @@ pub fn call_tool(
     };
 
     match serde_json::from_str::<Value>(&done.stdout) {
-        Ok(envelope @ Value::Object(_)) => {
+        Ok(mut envelope @ Value::Object(_)) => {
             let ok = envelope.get("ok").is_some_and(py_truthy);
+            // Only the --require-confirmation gate reports a side_effect; dialog errors keep their hint.
+            if envelope.pointer("/error/code") == Some(&json!("CONFIRMATION_REQUIRED"))
+                && envelope.pointer("/error/details/side_effect").is_some()
+            {
+                envelope["error"]["hint"] = json!("Pass confirm: true to run this tool.");
+            }
             (ok, envelope)
         }
         _ => {
@@ -913,6 +919,41 @@ mod tests {
         );
         assert!(!ok_timeout);
         assert_eq!(err_timeout["error"]["code"], "TIMEOUT");
+    }
+
+    #[test]
+    fn confirmation_gate_hint_names_the_confirm_argument() {
+        let tools = all_tools_map();
+        let hint_for = |details: Value| {
+            let stdout = json!({"ok": false, "error": {
+                "code": "CONFIRMATION_REQUIRED",
+                "message": "m",
+                "hint": "cli hint",
+                "details": details,
+            }})
+            .to_string();
+            let (ok, envelope) = call_tool(
+                &tools["live_set_open"],
+                &Map::new(),
+                "ableton-cli",
+                &[],
+                false,
+                &|_, _| {
+                    RunOutcome::Ok(CompletedProcess {
+                        returncode: 20,
+                        stdout: stdout.clone(),
+                        stderr: String::new(),
+                    })
+                },
+            );
+            assert!(!ok);
+            envelope["error"]["hint"].clone()
+        };
+        assert_eq!(
+            hint_for(json!({"side_effect": {}})),
+            "Pass confirm: true to run this tool."
+        );
+        assert_eq!(hint_for(json!({"dialog": {}})), "cli hint");
     }
 
     #[test]
