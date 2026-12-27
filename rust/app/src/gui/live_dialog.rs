@@ -18,6 +18,9 @@ const RECOVER_BUTTON_LABELS: [&str; 4] = ["yes", "recover", "예", "복구"];
 const AX_DIALOG_SURFACES: [&str; 2] = ["alert", "sheet"];
 pub const UNSAVED_CHOICES: [&str; 3] = ["save", "discard", "fail"];
 
+/// Live's dialog, or its main window: a shown plug-in window floats above both as window 1.
+pub(crate) const FRONT_WINDOW: &str = r#"(first window whose subrole is not "AXFloatingWindow")"#;
+
 const READ_SCRIPT: &str = r#"
 tell application "System Events"
   if not (exists process "Live") then return ""
@@ -25,7 +28,7 @@ tell application "System Events"
     if (count of windows) is 0 then return ""
     set g to missing value
     try
-      set g to group 1 of window 1
+      set g to group 1 of (first window whose subrole is not "AXFloatingWindow")
     end try
     if g is missing value then return ""
     set out to ""
@@ -282,7 +285,7 @@ fn map_osa_error(
     }
 }
 
-fn read_error(err: &OsaError) -> Stop {
+pub(crate) fn read_error(err: &OsaError) -> Stop {
     map_osa_error(
         err,
         |message| format!("Could not read Live's window: {message}"),
@@ -324,7 +327,7 @@ pub fn click_button(label: &str) -> Result<(), Stop> {
     let escaped = escape_applescript_string(label);
     let script = format!(
         "tell application \"System Events\" to tell process \"{PROCESS_NAME}\" to click \
-         (first button of group 1 of window 1 whose description is \"{escaped}\")"
+         (first button of group 1 of {FRONT_WINDOW} whose description is \"{escaped}\")"
     );
     match macos::osascript(&script, Duration::from_secs(15)) {
         Ok(_) => Ok(()),
@@ -632,6 +635,12 @@ pub fn wait_and_recover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_reading_skips_floating_plugin_windows() {
+        assert!(READ_SCRIPT.contains(FRONT_WINDOW));
+        assert!(!READ_SCRIPT.contains("window 1"));
+    }
 
     const RECOVERY: &str = "T|Live unexpectedly quit while you were working on the Live Set. Recover your work?\nB|No\nB|Yes\n";
 

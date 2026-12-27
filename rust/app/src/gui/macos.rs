@@ -315,9 +315,7 @@ mod darwin {
     const K_CG_HID_EVENT_TAP: u32 = 0;
     const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
     const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
-    const K_VK_ANSI_P: u16 = 35;
     const SHIFT_FLAG: u64 = 0x2_0000;
-    const COMMAND_OPTION_FLAGS: u64 = (1 << 20) | (1 << 19);
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -359,11 +357,6 @@ mod darwin {
             mouse_type: u32,
             mouse_cursor_position: CGPoint,
             mouse_button: u32,
-        ) -> *const c_void;
-        fn CGEventCreateKeyboardEvent(
-            source: *const c_void,
-            virtual_key: u16,
-            key_down: bool,
         ) -> *const c_void;
         fn CGEventSetFlags(event: *const c_void, flags: u64);
         fn CGEventPost(tap: u32, event: *const c_void);
@@ -503,22 +496,6 @@ mod darwin {
             thread::sleep(Duration::from_millis(200));
         }
     }
-
-    pub fn post_command_option_p() {
-        for key_down in [true, false] {
-            // SAFETY: Valid keyboard event parameters; returned event is managed by `CfGuard`.
-            let event_raw =
-                unsafe { CGEventCreateKeyboardEvent(ptr::null(), K_VK_ANSI_P, key_down) };
-            if let Some(event) = CfGuard::new(event_raw) {
-                // SAFETY: `event` is a valid CGEventRef.
-                unsafe {
-                    CGEventSetFlags(event.as_ptr(), COMMAND_OPTION_FLAGS);
-                    CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
-                }
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -530,8 +507,6 @@ mod darwin {
     }
 
     pub fn post_clicks(_points: &[(f64, f64)]) {}
-
-    pub fn post_command_option_p() {}
 }
 
 pub fn list_onscreen_windows() -> Vec<WindowInfo> {
@@ -540,10 +515,6 @@ pub fn list_onscreen_windows() -> Vec<WindowInfo> {
 
 pub fn post_clicks(points: &[(f64, f64)]) {
     darwin::post_clicks(points);
-}
-
-pub fn post_command_option_p() {
-    darwin::post_command_option_p();
 }
 
 #[cfg(test)]

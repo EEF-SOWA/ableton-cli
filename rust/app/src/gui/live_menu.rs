@@ -10,10 +10,11 @@ use serde_json::{Map, Value, json};
 use crate::client::AbletonClient;
 use crate::errors::{AppError, ExitCode, Stop};
 use crate::gui::live_dialog::{
-    PROCESS_NAME, click_button, find_ref, read_live_dialog, snapshot_tree,
+    FRONT_WINDOW, LiveDialog, PROCESS_NAME, click_button, find_ref, read_error, read_live_dialog,
+    snapshot_tree,
 };
 use crate::gui::macos::{self, OsaError};
-use crate::gui::unsupported_os_error;
+use crate::gui::{py_repr_str_list, unsupported_os_error};
 use crate::output;
 use crate::pystr;
 use crate::remote::{call, internal_error, py_truthy};
@@ -34,7 +35,8 @@ const DESTRUCTIVE_WORDS: [&str; 10] = [
 ];
 // Saves the Set to its own file, which 'live-set save' does without confirmation too.
 const SAFE_ITEMS: [&str; 1] = ["save live set"];
-const HEADER_STATES: [&str; 2] = [", Frozen", ", Deactivated"];
+// In the order Live 12.4 appends them to a header's title; it never shows Armed with Frozen.
+const HEADER_STATES: [&str; 4] = [", Armed", ", Frozen", ", Soloed", ", Deactivated"];
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -209,16 +211,30 @@ fn activate() -> Result<(), Stop> {
     }
 }
 
-pub fn header_name(mut title: &str) -> &str {
-    for suffix in HEADER_STATES {
-        title = title.strip_suffix(suffix).unwrap_or(title);
-    }
-    title
+/// The track a header title belongs to. The longest name wins, so a track really named
+/// "Vox, Armed" is not taken for the track "Vox".
+fn header_track<'a>(title: &str, names: &'a [String]) -> Option<&'a String> {
+    names
+        .iter()
+        .filter(|name| {
+            title.strip_prefix(name.as_str()).is_some_and(|states| {
+                HEADER_STATES
+                    .iter()
+                    .fold(states, |rest, state| {
+                        rest.strip_prefix(state).unwrap_or(rest)
+                    })
+                    .is_empty()
+            })
+        })
+        .max_by_key(|name| name.len())
 }
 
+/// Where to click each track's header; `names` are all tracks of the Set. A track that two
+/// headers could belong to is left out rather than guessed.
 pub fn parse_header_points(output: &str, names: &[String]) -> BTreeMap<String, Point> {
     let mut window = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     let mut points = BTreeMap::new();
+    let mut seen = BTreeSet::new();
 
     for line in output.lines() {
         if let Some(rest) = line.strip_prefix("W|") {
@@ -234,21 +250,24 @@ pub fn parse_header_points(output: &str, names: &[String]) -> BTreeMap<String, P
             // Split from the right so a '|' inside a track name is preserved.
             let rev_parts: Vec<&str> = rest.rsplitn(5, '|').collect();
             if rev_parts.len() == 5 {
-                let raw_title = rev_parts[4];
-                let clean = header_name(raw_title);
-                if names.iter().any(|n| n == clean)
-                    && let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
-                        rev_parts[3].parse::<f64>(),
-                        rev_parts[2].parse::<f64>(),
-                        rev_parts[1].parse::<f64>(),
-                        rev_parts[0].parse::<f64>(),
-                    )
-                {
+                let Some(name) = header_track(rev_parts[4], names) else {
+                    continue;
+                };
+                if !seen.insert(name) {
+                    points.remove(name);
+                    continue;
+                }
+                if let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+                    rev_parts[3].parse::<f64>(),
+                    rev_parts[2].parse::<f64>(),
+                    rev_parts[1].parse::<f64>(),
+                    rev_parts[0].parse::<f64>(),
+                ) {
                     let px = x + w / 2.0;
                     let py = y + 8.0_f64.min(h / 2.0);
                     let (wx, wy, ww, wh) = window;
                     if wx <= px && px <= wx + ww && wy <= py && py <= wy + wh {
-                        points.insert(clean.to_string(), (px, py));
+                        points.insert(name.clone(), (px, py));
                     }
                 }
             }
@@ -261,7 +280,7 @@ fn header_points(names: &[String]) -> Result<BTreeMap<String, Point>, OsaError> 
     let script = format!(
         r#"
 tell application "System Events" to tell process "{PROCESS_NAME}"
-  set w to window 1
+  set w to {FRONT_WINDOW}
   set {{wx, wy}} to position of w
   set {{ww, wh}} to size of w
   set out to "W|" & wx & "|" & wy & "|" & ww & "|" & wh & linefeed
@@ -277,6 +296,25 @@ end tell
     );
     let text = macos::osascript(&script, Duration::from_secs(15))?;
     Ok(parse_header_points(&text, names))
+}
+
+/// Why Live's track headers could not be read: a dialog replaces the window they are in.
+fn header_read_error(err: &OsaError, dialog: Option<&LiveDialog>) -> Stop {
+    let Some(dialog) = dialog else {
+        return read_error(err);
+    };
+    AppError::with_code(
+        "INTERNAL_ERROR",
+        format!(
+            "Live is waiting on a dialog: {} {}",
+            pystr::repr_str(&dialog.message),
+            py_repr_str_list(&dialog.buttons)
+        ),
+        Some("Answer the dialog in Live, then try again.".to_string()),
+        ExitCode::ExecutionFailed,
+        Some(output::object(json!({ "dialog": dialog.to_value() }))),
+    )
+    .into()
 }
 
 fn raise_if_refused() -> Result<(), Stop> {
@@ -416,10 +454,10 @@ fn select_track(
     activate()?;
     thread::sleep(Duration::from_millis(400));
 
-    let points = match header_points(std::slice::from_ref(track_name)) {
+    let points = match header_points(names) {
         Ok(pts) => Some(pts),
         Err(err) if err.is_assistive_denied() => None,
-        Err(_) => return Err(Stop::Fallback),
+        Err(err) => return Err(header_read_error(&err, read_live_dialog().as_ref())),
     };
     if let Some(pts) = points {
         let Some(&pt) = pts.get(track_name) else {
@@ -515,12 +553,7 @@ pub fn group_tracks(
 
         let first_name = &wanted[0];
         let last_name = &wanted[wanted.len() - 1];
-        let ends = if first == last {
-            vec![first_name.clone()]
-        } else {
-            vec![first_name.clone(), last_name.clone()]
-        };
-        let points = match header_points(&ends) {
+        let points = match header_points(&names) {
             Ok(pts) => pts,
             Err(err) if err.is_assistive_denied() => {
                 return Err(fail(
@@ -530,7 +563,7 @@ pub fn group_tracks(
                 )
                 .into());
             }
-            Err(_) => return Err(Stop::Fallback),
+            Err(err) => return Err(header_read_error(&err, read_live_dialog().as_ref())),
         };
 
         let mut missing = Vec::new();
@@ -955,10 +988,69 @@ mod tests {
     }
 
     #[test]
-    fn header_name_strips_frozen_and_deactivated_suffixes() {
-        assert_eq!(header_name("Cover Vox, Frozen"), "Cover Vox");
-        assert_eq!(header_name("Orig Vox, Deactivated"), "Orig Vox");
-        assert_eq!(header_name("A|B, Frozen"), "A|B");
+    fn header_track_ignores_the_states_live_appends() {
+        let names = ["Vox", "A|B"].map(str::to_string);
+        for states in [
+            "",
+            ", Armed",
+            ", Frozen",
+            ", Soloed",
+            ", Deactivated",
+            ", Armed, Deactivated",
+            ", Armed, Soloed, Deactivated",
+            ", Frozen, Deactivated",
+            ", Frozen, Soloed, Deactivated",
+        ] {
+            for name in &names {
+                assert_eq!(header_track(&format!("{name}{states}"), &names), Some(name));
+            }
+        }
+        assert_eq!(header_track("Vox 2, Armed", &names), None);
+        assert_eq!(header_track("Vox, Unknown", &names), None);
+    }
+
+    #[test]
+    fn a_track_name_that_ends_like_a_state_is_not_taken_for_another_track() {
+        let names = ["Vox", "Vox, Armed"].map(str::to_string);
+        let output = |first: &str| {
+            format!("W|0|0|1500|900\nR|{first}|100|100|100|60\nR|Vox, Armed|300|100|100|60\n")
+        };
+        let pts = parse_header_points(&output("Vox"), &names);
+        assert_eq!(pts.get("Vox"), Some(&(150.0, 108.0)));
+        assert_eq!(pts.get("Vox, Armed"), Some(&(350.0, 108.0)));
+        // Once "Vox" is armed too, both headers read the same: click neither.
+        assert!(parse_header_points(&output("Vox, Armed"), &names).is_empty());
+    }
+
+    #[test]
+    fn a_failed_header_read_names_the_open_dialog_or_the_cause() {
+        let failed = OsaError::Failed("Invalid index. (-1719)".to_string());
+        let dialog = LiveDialog {
+            message: "Create one slice per:".to_string(),
+            buttons: vec!["OK".to_string(), "Cancel".to_string()],
+        };
+        let Stop::Error(err) = header_read_error(&failed, Some(&dialog)) else {
+            panic!("expected an error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+        assert_eq!(
+            err.message,
+            "Live is waiting on a dialog: 'Create one slice per:' ['OK', 'Cancel']"
+        );
+        assert!(err.hint.as_deref().unwrap().contains("Answer the dialog"));
+        assert_eq!(err.details.as_ref().unwrap()["dialog"], dialog.to_value());
+
+        let Stop::Error(err) = header_read_error(&failed, None) else {
+            panic!("expected an error");
+        };
+        assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+        assert!(err.message.contains("Invalid index. (-1719)"));
+        let timeout = OsaError::Timeout(Duration::from_secs(15));
+        let Stop::Error(err) = header_read_error(&timeout, None) else {
+            panic!("expected an error");
+        };
+        assert_eq!(err.code, "TIMEOUT");
     }
 
     #[test]

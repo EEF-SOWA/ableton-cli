@@ -2,6 +2,7 @@
 //! clip's groove chooser), used through their accessibility identifiers (macOS only),
 //! mirroring `src/ableton_cli/live_ax.py`.
 
+use std::fmt::Display;
 use std::thread;
 use std::time::Duration;
 
@@ -76,7 +77,7 @@ end tell
     )
 }
 
-fn run(script: &str) -> Result<String, Stop> {
+pub(crate) fn run(script: &str) -> Result<String, Stop> {
     // Walking Live's whole accessibility tree takes seconds, so allow longer than a dialog read.
     match macos::osascript(script, Duration::from_secs(60)) {
         Ok(out) => Ok(out.trim().to_string()),
@@ -90,29 +91,36 @@ fn run(script: &str) -> Result<String, Stop> {
 }
 
 /// Key codes go to the frontmost app, so each one is sent only while that is Live.
-fn keys_script(codes: &[u16]) -> String {
-    let lines: String = codes
+pub(crate) fn keys_script<T: Display>(keys: &[T]) -> String {
+    let lines: String = keys
         .iter()
-        .map(|code| {
+        .map(|key| {
             format!(
                 "  if not (frontmost of process \"{PROCESS_NAME}\") then return \"focus_lost\"\n  \
-                 key code {code}\n  delay 0.05\n"
+                 key code {key}\n  delay 0.05\n"
             )
         })
         .collect();
     format!("tell application \"System Events\"\n{lines}  return \"sent\"\nend tell")
 }
 
+pub(crate) fn focus_lost(what: &str, hint: &str) -> Stop {
+    fail(
+        "INTERNAL_ERROR",
+        format!("Another app came to the front, so no more keys were sent to {what}"),
+        hint,
+    )
+    .into()
+}
+
 fn keys_outcome(output: &str) -> Result<(), Stop> {
     if output == "sent" {
         return Ok(());
     }
-    Err(fail(
-        "INTERNAL_ERROR",
-        "Another app came to the front, so no more keys were sent to Live's chooser",
+    Err(focus_lost(
+        "Live's chooser",
         "The chooser may be open or changed. Check it in Live, then retry and leave Live in front.",
-    )
-    .into())
+    ))
 }
 
 impl LiveWindow for Osa {

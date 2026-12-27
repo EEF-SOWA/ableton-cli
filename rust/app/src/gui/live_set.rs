@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use crate::errors::{AppError, ExitCode, Stop};
+use crate::gui::live_ax::focus_lost;
 use crate::gui::live_dialog::{
     LiveDialog, PROCESS_NAME, answer_dialog, click_button, dialog_kind, escape_applescript_string,
     handle_dialogs, handle_dialogs_with, read_live_dialog, read_live_dialog_strict,
@@ -447,12 +448,17 @@ pub fn new_destination(path: &str, suffix: Option<&str>) -> Result<PathBuf, Stop
 }
 
 /// Go To (cmd+shift+G) takes the folder; its value is set through AX because keystroke drops
-/// characters. keystroke goes to the frontmost app, so Live is brought forward first.
+/// characters. Keys go to the frontmost app, so each one is sent only while that is Live.
 pub fn save_panel_script(folder: &str, name: &str) -> String {
     format!(
         r#"
 tell application "System Events" to tell process "{PROCESS_NAME}"
   set frontmost to true
+  repeat 20 times
+    if frontmost then exit repeat
+    delay 0.1
+  end repeat
+  if not frontmost then return "focus_lost"
   key code 5 using {{command down, shift down}} -- G key: keystroke fails under a Korean input
   -- Reading AXFocusedUIElement here takes ~24s; the Go To sheet's field answers at once.
   repeat 20 times
@@ -463,6 +469,7 @@ tell application "System Events" to tell process "{PROCESS_NAME}"
   set f to text field 1 of sheet 1 of window "{SAVE_WINDOW}"
   if (value of attribute "AXIdentifier" of f) is not "PathTextField" then return "no_path_field"
   set value of f to "{}"
+  if not frontmost then return "focus_lost"
   key code 36
   delay 0.8
   set value of text field 1 of window "{SAVE_WINDOW}" to "{}"
@@ -482,16 +489,23 @@ fn fill_save_panel(target: &Path) -> Result<(), Stop> {
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let script = save_panel_script(&folder, &name);
-    let outcome = run_script(&script, "Could not fill Live's Save panel")?;
-    if outcome.trim() != "saved" {
-        return Err(fail(
+    save_panel_outcome(run_script(&script, "Could not fill Live's Save panel")?.trim())
+}
+
+fn save_panel_outcome(outcome: &str) -> Result<(), Stop> {
+    match outcome {
+        "saved" => Ok(()),
+        "focus_lost" => Err(focus_lost(
+            "Live's Save panel",
+            "Close the Save window in Live, then retry and leave Live in front.",
+        )),
+        _ => Err(fail(
             "INTERNAL_ERROR",
             "Live's Save panel did not open its Go To field",
             "Close the Save window in Live, then retry.",
         )
-        .into());
+        .into()),
     }
-    Ok(())
 }
 
 /// File > New Live Set. Live's "save changes?" dialog is cancelled and reported, never
@@ -1149,6 +1163,30 @@ mod tests {
         assert!(script.contains("set value of f to \"/Users/me/My \\\"Mix\\\"\""));
         assert!(script.contains("window \"Save\" to \"a\\\\b.wav\""));
         assert!(script.contains("using {command down, shift down}"));
+    }
+
+    #[test]
+    fn save_panel_sends_every_key_only_while_live_is_in_front() {
+        let script = save_panel_script("/tmp", "a.als");
+        let lines: Vec<&str> = script.lines().map(str::trim).collect();
+        let keys: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].starts_with("key code"))
+            .collect();
+        assert_eq!(keys.len(), 2);
+        for i in keys {
+            assert_eq!(lines[i - 1], r#"if not frontmost then return "focus_lost""#);
+        }
+        assert!(save_panel_outcome("saved").is_ok());
+        for (outcome, message) in [
+            ("focus_lost", "Another app came to the front"),
+            ("no_path_field", "did not open its Go To field"),
+        ] {
+            let Err(Stop::Error(err)) = save_panel_outcome(outcome) else {
+                panic!("expected an error");
+            };
+            assert_eq!(err.code, "INTERNAL_ERROR");
+            assert!(err.message.contains(message));
+        }
     }
 
     #[test]

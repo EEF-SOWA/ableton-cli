@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::client::AbletonClient;
 use crate::errors::{AppError, ExitCode, Stop};
+use crate::gui::live_ax::{focus_lost, keys_script, run};
 use crate::gui::macos::{self, WindowInfo};
 use crate::gui::unsupported_os_error;
 use crate::output;
@@ -16,6 +17,9 @@ use crate::remote::call;
 
 const POLL_MS: u64 = 250;
 const POLL_ATTEMPTS: usize = 16;
+/// How long Live gets to show its plug-in windows again after coming to the front.
+const REAPPEAR_ATTEMPTS: usize = 4;
+const TOGGLE_KEY: &str = "35 using {command down, option down}"; // P
 
 const PRESS_SCRIPT_PREFIX: &str = r#"
 tell application "System Events" to tell process "Live"
@@ -76,6 +80,30 @@ fn ensure_window_open(
     }
 }
 
+/// Whether the window was open before and after the shortcut. Live hides plug-in windows while
+/// another app is in front, so `activate` comes before the first look.
+fn toggle_window(
+    activate: &mut dyn FnMut() -> Result<(), Stop>,
+    is_open: &mut dyn FnMut() -> bool,
+    press: &mut dyn FnMut() -> Result<(), Stop>,
+) -> Result<(bool, bool), Stop> {
+    activate()?;
+    let open_before = (0..REAPPEAR_ATTEMPTS).any(|_| is_open());
+    press()?;
+    let changed = (0..POLL_ATTEMPTS).any(|_| is_open() != open_before);
+    Ok((open_before, open_before != changed))
+}
+
+fn toggle_outcome(output: &str) -> Result<(), Stop> {
+    if output == "sent" {
+        return Ok(());
+    }
+    Err(focus_lost(
+        "Live",
+        "The plug-in window was not toggled. Retry and leave Live in front.",
+    ))
+}
+
 pub fn toggle_plugin_window(device: &str, app: &str) -> Result<Map<String, Value>, Stop> {
     if !macos::is_macos() {
         return Err(unsupported_os_error(
@@ -88,19 +116,18 @@ pub fn toggle_plugin_window(device: &str, app: &str) -> Result<Map<String, Value
         .into());
     }
 
-    let open_before = is_plugin_window_open(&macos::list_onscreen_windows(), device);
-    macos::open_app(app)?;
-    thread::sleep(Duration::from_millis(500));
-    macos::post_command_option_p();
-
-    let mut open_after = open_before;
-    for _ in 0..POLL_ATTEMPTS {
-        thread::sleep(Duration::from_millis(POLL_MS));
-        open_after = is_plugin_window_open(&macos::list_onscreen_windows(), device);
-        if open_after != open_before {
-            break;
-        }
-    }
+    let (open_before, open_after) = toggle_window(
+        &mut || {
+            macos::open_app(app)?;
+            thread::sleep(Duration::from_millis(500));
+            Ok(())
+        },
+        &mut || {
+            thread::sleep(Duration::from_millis(POLL_MS));
+            is_plugin_window_open(&macos::list_onscreen_windows(), device)
+        },
+        &mut || toggle_outcome(&run(&keys_script(&[TOGGLE_KEY]))?),
+    )?;
 
     if open_after == open_before {
         let details = output::object(json!({ "open": open_before }));
@@ -241,6 +268,8 @@ pub fn open_plugin_window(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     #[test]
@@ -259,6 +288,61 @@ mod tests {
         // `open` matches "<device>/<track>", so the same plug-in on another track does not count.
         assert!(is_plugin_window_open(&windows, "silk/5-Audio"));
         assert!(!is_plugin_window_open(&windows, "Silk/2-Audio"));
+    }
+
+    #[test]
+    fn toggle_looks_only_after_live_is_in_front_and_its_windows_are_back() {
+        // Hidden behind another app, the window reappears on the third look, then closes.
+        let (front, looks, pressed) = (Cell::new(false), Cell::new(0), Cell::new(false));
+        let result = toggle_window(
+            &mut || {
+                front.set(true);
+                Ok(())
+            },
+            &mut || {
+                assert!(front.get());
+                looks.set(looks.get() + 1);
+                looks.get() >= 3 && !pressed.get()
+            },
+            &mut || {
+                pressed.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result.ok(), Some((true, false)));
+
+        let pressed = Cell::new(false);
+        let opened = toggle_window(&mut || Ok(()), &mut || pressed.get(), &mut || {
+            pressed.set(true);
+            Ok(())
+        });
+        assert_eq!(opened.ok(), Some((false, true)));
+        let stuck = toggle_window(&mut || Ok(()), &mut || true, &mut || Ok(()));
+        assert_eq!(stuck.ok(), Some((true, true)));
+    }
+
+    #[test]
+    fn toggle_sends_the_shortcut_only_while_live_is_in_front() {
+        let script = keys_script(&[TOGGLE_KEY]);
+        let lines: Vec<&str> = script.lines().map(str::trim).collect();
+        let key = lines
+            .iter()
+            .position(|line| *line == "key code 35 using {command down, option down}")
+            .unwrap();
+        assert_eq!(
+            lines[key - 1],
+            r#"if not (frontmost of process "Live") then return "focus_lost""#
+        );
+        assert_eq!(script.matches("key code").count(), 1);
+
+        assert!(toggle_outcome("sent").is_ok());
+        let Err(Stop::Error(err)) = toggle_outcome("focus_lost") else {
+            panic!("expected an error");
+        };
+        assert_eq!(err.code, "INTERNAL_ERROR");
+        assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+        assert!(err.message.contains("Another app came to the front"));
+        assert!(err.hint.as_deref().unwrap().contains("leave Live in front"));
     }
 
     fn run_open(
