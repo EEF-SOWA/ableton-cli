@@ -815,7 +815,7 @@ ableton-cli --output json ping
       "host": "127.0.0.1",
       "port": 8765,
       "protocol_version": 3,
-      "remote_script_version": "0.7.0",
+      "remote_script_version": "0.7.1",
       "rtt_ms": 2.31
     },
   "error": null
