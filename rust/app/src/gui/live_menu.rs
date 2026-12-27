@@ -13,7 +13,7 @@ use crate::gui::live_dialog::{
     FRONT_WINDOW, LiveDialog, PROCESS_NAME, click_button, find_ref, read_error, read_live_dialog,
     snapshot_tree,
 };
-use crate::gui::macos::{self, OsaError};
+use crate::gui::macos::{self, OsaError, WindowInfo};
 use crate::gui::{py_repr_str_list, unsupported_os_error};
 use crate::output;
 use crate::pystr;
@@ -211,29 +211,32 @@ fn activate() -> Result<(), Stop> {
     }
 }
 
-/// The track a header title belongs to. The longest name wins, so a track really named
-/// "Vox, Armed" is not taken for the track "Vox".
-fn header_track<'a>(title: &str, names: &'a [String]) -> Option<&'a String> {
-    names
-        .iter()
-        .filter(|name| {
-            title.strip_prefix(name.as_str()).is_some_and(|states| {
-                HEADER_STATES
-                    .iter()
-                    .fold(states, |rest, state| {
-                        rest.strip_prefix(state).unwrap_or(rest)
-                    })
-                    .is_empty()
-            })
-        })
-        .max_by_key(|name| name.len())
+/// What Live's Session View headers say about where to click.
+#[derive(Default)]
+struct Headers {
+    /// Live's main window: x, y, width, height.
+    window: (f64, f64, f64, f64),
+    points: BTreeMap<String, Point>,
+    /// Tracks whose name fits a header that another track or header fits too.
+    ambiguous: BTreeSet<String>,
 }
 
-/// Where to click each track's header; `names` are all tracks of the Set. A track that two
-/// headers could belong to is left out rather than guessed.
-pub fn parse_header_points(output: &str, names: &[String]) -> BTreeMap<String, Point> {
-    let mut window = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
-    let mut points = BTreeMap::new();
+/// Whether `title` is `name` plus the states Live appends.
+fn is_header_of(title: &str, name: &str) -> bool {
+    title.strip_prefix(name).is_some_and(|states| {
+        HEADER_STATES
+            .iter()
+            .fold(states, |rest, state| {
+                rest.strip_prefix(state).unwrap_or(rest)
+            })
+            .is_empty()
+    })
+}
+
+/// `names` are all tracks of the Set: a title that fits two of them ("Vox" armed, or a track
+/// named "Vox, Armed") is skipped rather than guessed.
+fn parse_headers(output: &str, names: &[String]) -> Headers {
+    let mut headers = Headers::default();
     let mut seen = BTreeSet::new();
 
     for line in output.lines() {
@@ -244,19 +247,26 @@ pub fn parse_header_points(output: &str, names: &[String]) -> BTreeMap<String, P
                 .filter_map(|v| v.parse::<f64>().ok())
                 .collect();
             if nums.len() == 4 {
-                window = (nums[0], nums[1], nums[2], nums[3]);
+                headers.window = (nums[0], nums[1], nums[2], nums[3]);
             }
         } else if let Some(rest) = line.strip_prefix("R|") {
             // Split from the right so a '|' inside a track name is preserved.
             let rev_parts: Vec<&str> = rest.rsplitn(5, '|').collect();
             if rev_parts.len() == 5 {
-                let Some(name) = header_track(rev_parts[4], names) else {
-                    continue;
+                let owners: Vec<&String> = names
+                    .iter()
+                    .filter(|name| is_header_of(rev_parts[4], name))
+                    .collect();
+                let name = match owners[..] {
+                    [name] if seen.insert(name) => name,
+                    _ => {
+                        if let [name] = owners[..] {
+                            headers.points.remove(name);
+                        }
+                        headers.ambiguous.extend(owners.into_iter().cloned());
+                        continue;
+                    }
                 };
-                if !seen.insert(name) {
-                    points.remove(name);
-                    continue;
-                }
                 if let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
                     rev_parts[3].parse::<f64>(),
                     rev_parts[2].parse::<f64>(),
@@ -265,18 +275,107 @@ pub fn parse_header_points(output: &str, names: &[String]) -> BTreeMap<String, P
                 ) {
                     let px = x + w / 2.0;
                     let py = y + 8.0_f64.min(h / 2.0);
-                    let (wx, wy, ww, wh) = window;
+                    let (wx, wy, ww, wh) = headers.window;
                     if wx <= px && px <= wx + ww && wy <= py && py <= wy + wh {
-                        points.insert(name.clone(), (px, py));
+                        headers.points.insert(name.clone(), (px, py));
                     }
                 }
             }
         }
     }
-    points
+    headers
 }
 
-fn header_points(names: &[String]) -> Result<BTreeMap<String, Point>, OsaError> {
+impl Headers {
+    /// The points to click for `tracks`, or `not_visible` if a header is off screen.
+    fn targets<'a>(
+        &self,
+        tracks: &[&'a String],
+        not_visible: impl FnOnce(&[&str]) -> AppError,
+    ) -> Result<Vec<(&'a String, Point)>, Stop> {
+        let mut missing = Vec::new();
+        let mut targets = Vec::new();
+        for &track in tracks {
+            match self.points.get(track) {
+                Some(&point) => targets.push((track, point)),
+                None if self.ambiguous.contains(track) => {
+                    return Err(fail(
+                        "INVALID_ARGUMENT",
+                        format!(
+                            "The header of track {} cannot be told apart from another one in Live",
+                            pystr::repr_str(track)
+                        ),
+                        "Rename the track, or the one whose name is the same plus a state such as \
+                         ', Armed', then try again.",
+                    )
+                    .into());
+                }
+                None => missing.push(track.as_str()),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(not_visible(&missing).into());
+        }
+        Ok(targets)
+    }
+}
+
+/// Refuses a click that would not land in Live's main window. `windows` is front to back; the
+/// main window is known by its bounds, since titles need the Screen Recording permission.
+fn check_uncovered(
+    windows: &[WindowInfo],
+    main: (f64, f64, f64, f64),
+    track: &str,
+    (px, py): Point,
+) -> Result<(), Stop> {
+    let bounds = |w: &WindowInfo| (w.x as f64, w.y as f64, w.width as f64, w.height as f64);
+    let top = windows.iter().filter(|w| w.takes_clicks).find(|w| {
+        let (x, y, width, height) = bounds(w);
+        x <= px && px < x + width && y <= py && py < y + height
+    });
+    if top.is_some_and(|w| w.owner == PROCESS_NAME && bounds(w) == main) {
+        return Ok(());
+    }
+    let track = pystr::repr_str(track);
+    let (message, hint) = match top {
+        Some(w) => (
+            format!(
+                "The header of track {track} is covered by a window of {}: {}",
+                w.owner,
+                pystr::repr_str(&w.title)
+            ),
+            "Move or close that window, then try again. Nothing was clicked in it.",
+        ),
+        None => (
+            format!("Live's window is not on screen where the header of track {track} should be"),
+            "Show Live's main window, then try again.",
+        ),
+    };
+    let covered_by = top.map(|w| json!({ "owner": w.owner, "title": w.title }));
+    Err(AppError::with_code(
+        "INTERNAL_ERROR",
+        message,
+        Some(hint.to_string()),
+        ExitCode::ExecutionFailed,
+        Some(output::object(json!({ "covered_by": covered_by }))),
+    )
+    .into())
+}
+
+/// Click the first header and shift-click the rest. Selecting a track can bring up its plug-in
+/// windows, so the remaining points are checked again before every click.
+fn click_headers(targets: &[(&String, Point)], main: (f64, f64, f64, f64)) -> Result<(), Stop> {
+    for (index, &(_, point)) in targets.iter().enumerate() {
+        let windows = macos::list_onscreen_windows();
+        for &(track, later) in &targets[index..] {
+            check_uncovered(&windows, main, track, later)?;
+        }
+        macos::post_click(point, index > 0);
+    }
+    Ok(())
+}
+
+fn read_headers(names: &[String]) -> Result<Headers, OsaError> {
     let script = format!(
         r#"
 tell application "System Events" to tell process "{PROCESS_NAME}"
@@ -295,7 +394,7 @@ end tell
 "#
     );
     let text = macos::osascript(&script, Duration::from_secs(15))?;
-    Ok(parse_header_points(&text, names))
+    Ok(parse_headers(&text, names))
 }
 
 /// Why Live's track headers could not be read: a dialog replaces the window they are in.
@@ -454,21 +553,20 @@ fn select_track(
     activate()?;
     thread::sleep(Duration::from_millis(400));
 
-    let points = match header_points(names) {
-        Ok(pts) => Some(pts),
+    let headers = match read_headers(names) {
+        Ok(headers) => Some(headers),
         Err(err) if err.is_assistive_denied() => None,
         Err(err) => return Err(header_read_error(&err, read_live_dialog().as_ref())),
     };
-    if let Some(pts) = points {
-        let Some(&pt) = pts.get(track_name) else {
-            return Err(fail(
+    if let Some(headers) = headers {
+        let targets = headers.targets(&[track_name], |_| {
+            fail(
                 "INTERNAL_ERROR",
                 "The track header is not visible",
                 "Scroll Live to show it.",
             )
-            .into());
-        };
-        macos::post_clicks(&[pt]);
+        })?;
+        click_headers(&targets, headers.window)?;
         thread::sleep(Duration::from_millis(300));
     }
     if let Some(clip_idx) = clip {
@@ -553,8 +651,8 @@ pub fn group_tracks(
 
         let first_name = &wanted[0];
         let last_name = &wanted[wanted.len() - 1];
-        let points = match header_points(&names) {
-            Ok(pts) => pts,
+        let headers = match read_headers(&names) {
+            Ok(headers) => headers,
             Err(err) if err.is_assistive_denied() => {
                 return Err(fail(
                     "INTERNAL_ERROR",
@@ -566,27 +664,19 @@ pub fn group_tracks(
             Err(err) => return Err(header_read_error(&err, read_live_dialog().as_ref())),
         };
 
-        let mut missing = Vec::new();
-        for target in [first_name, last_name] {
-            if !points.contains_key(target) {
-                missing.push(target.as_str());
-            }
-        }
-        if !missing.is_empty() {
-            return Err(fail(
+        let ends = if first == last {
+            vec![first_name]
+        } else {
+            vec![first_name, last_name]
+        };
+        let targets = headers.targets(&ends, |missing| {
+            fail(
                 "INTERNAL_ERROR",
                 format!("Track headers not visible in Live: {}", missing.join(", ")),
                 "Scroll Live's Session View so both tracks show, or group fewer tracks.",
             )
-            .into());
-        }
-
-        let click_pts = if first == last {
-            vec![points[first_name]]
-        } else {
-            vec![points[first_name], points[last_name]]
-        };
-        macos::post_clicks(&click_pts);
+        })?;
+        click_headers(&targets, headers.window)?;
         thread::sleep(Duration::from_millis(300));
         click_menu("Edit", "Group Tracks")?;
         thread::sleep(Duration::from_millis(800));
@@ -988,8 +1078,7 @@ mod tests {
     }
 
     #[test]
-    fn header_track_ignores_the_states_live_appends() {
-        let names = ["Vox", "A|B"].map(str::to_string);
+    fn a_header_belongs_to_its_track_whatever_states_live_appends() {
         for states in [
             "",
             ", Armed",
@@ -1001,25 +1090,101 @@ mod tests {
             ", Frozen, Deactivated",
             ", Frozen, Soloed, Deactivated",
         ] {
-            for name in &names {
-                assert_eq!(header_track(&format!("{name}{states}"), &names), Some(name));
+            for name in ["Vox", "A|B"] {
+                assert!(is_header_of(&format!("{name}{states}"), name));
             }
         }
-        assert_eq!(header_track("Vox 2, Armed", &names), None);
-        assert_eq!(header_track("Vox, Unknown", &names), None);
+        assert!(!is_header_of("Vox 2, Armed", "Vox"));
+        assert!(!is_header_of("Vox, Unknown", "Vox"));
+    }
+
+    fn headers(titles: &[&str], names: &[&str]) -> Headers {
+        let mut output = "W|0|0|1500|900\n".to_string();
+        for (i, title) in titles.iter().enumerate() {
+            output += &format!("R|{title}|{}|100|100|60\n", 100 * (i + 1));
+        }
+        let names: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
+        parse_headers(&output, &names)
+    }
+
+    fn target(headers: &Headers, track: &str) -> Result<Point, AppError> {
+        let track = track.to_string();
+        match headers.targets(&[&track], |_| {
+            fail("INTERNAL_ERROR", "not visible", "Scroll")
+        }) {
+            Ok(targets) => Ok(targets[0].1),
+            Err(Stop::Error(err)) => Err(*err),
+            Err(Stop::Fallback) => panic!("unexpected fallback"),
+        }
     }
 
     #[test]
-    fn a_track_name_that_ends_like_a_state_is_not_taken_for_another_track() {
-        let names = ["Vox", "Vox, Armed"].map(str::to_string);
-        let output = |first: &str| {
-            format!("W|0|0|1500|900\nR|{first}|100|100|100|60\nR|Vox, Armed|300|100|100|60\n")
+    fn a_header_that_fits_two_tracks_is_clicked_for_neither() {
+        let names = ["Vox", "Vox, Armed", "Bass"];
+        // "Vox" is armed; "Vox, Armed" sits in a folded group, or shows too.
+        for titles in [
+            &["Vox, Armed", "Bass"][..],
+            &["Vox, Armed", "Bass", "Vox, Armed"],
+        ] {
+            let headers = headers(titles, &names);
+            for track in ["Vox", "Vox, Armed"] {
+                let err = target(&headers, track).unwrap_err();
+                assert_eq!(err.code, "INVALID_ARGUMENT");
+                assert!(err.message.contains("cannot be told apart"));
+                assert!(err.hint.as_deref().unwrap().contains("Rename the track"));
+            }
+            assert_eq!(target(&headers, "Bass").ok(), Some((250.0, 108.0)));
+        }
+        // An unarmed "Vox" has a title no other track can have.
+        let clear = headers(&["Vox", "Vox, Armed"], &names);
+        assert_eq!(target(&clear, "Vox").ok(), Some((150.0, 108.0)));
+        assert!(target(&clear, "Vox, Armed").is_err());
+        let hidden = target(&clear, "Bass").unwrap_err();
+        assert_eq!(hidden.message, "not visible");
+    }
+
+    #[test]
+    fn two_headers_with_one_name_are_refused() {
+        let headers = headers(&["Main", "Main", "Main"], &["Main"]);
+        assert!(headers.points.is_empty());
+        assert!(
+            target(&headers, "Main")
+                .unwrap_err()
+                .message
+                .contains("told apart")
+        );
+    }
+
+    #[test]
+    fn a_covered_header_is_refused_and_names_the_window() {
+        let window = |owner: &str, title: &str, x, width, takes_clicks| WindowInfo {
+            owner: owner.to_string(),
+            title: title.to_string(),
+            number: 1,
+            x,
+            y: 32,
+            width,
+            height: 950,
+            takes_clicks,
         };
-        let pts = parse_header_points(&output("Vox"), &names);
-        assert_eq!(pts.get("Vox"), Some(&(150.0, 108.0)));
-        assert_eq!(pts.get("Vox, Armed"), Some(&(350.0, 108.0)));
-        // Once "Vox" is armed too, both headers read the same: click neither.
-        assert!(parse_header_points(&output("Vox, Armed"), &names).is_empty());
+        let main = (0.0, 32.0, 1512.0, 950.0);
+        let live = window("Live", "Set", 0, 1512, true);
+        let cursor = window("Window Server", "Cursor", 80, 40, false);
+        let check = |windows: &[WindowInfo]| check_uncovered(windows, main, "Vox", (100.0, 100.0));
+
+        let beside = window("Live", "Serum/7-Serum", 400, 600, true);
+        assert!(check(&[cursor, beside, live.clone()]).is_ok());
+        for (owner, title) in [("Live", "Serum/7-Serum"), ("Finder", "Music")] {
+            let over = window(owner, title, 50, 600, true);
+            let Err(Stop::Error(err)) = check(&[over, live.clone()]) else {
+                panic!("expected an error");
+            };
+            assert_eq!(err.code, "INTERNAL_ERROR");
+            assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
+            assert!(err.message.contains(owner) && err.message.contains(title));
+            assert!(err.hint.as_deref().unwrap().contains("Move or close"));
+        }
+        assert!(check(&[]).is_err());
     }
 
     #[test]
@@ -1054,7 +1219,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_header_points_handles_pipes_in_track_names_and_bounds() {
+    fn parse_headers_handles_pipes_in_track_names_and_bounds() {
         let output = "\
 W|0|0|1500|900
 R|Kick|100|100|100|60
@@ -1066,7 +1231,7 @@ R|Offscreen|100|950|100|60
             "A|B".to_string(),
             "Offscreen".to_string(),
         ];
-        let pts = parse_header_points(output, &names);
+        let pts = parse_headers(output, &names).points;
         assert_eq!(pts.get("Kick"), Some(&(150.0, 108.0)));
         assert_eq!(pts.get("A|B"), Some(&(150.0, 168.0)));
         assert!(!pts.contains_key("Offscreen"));

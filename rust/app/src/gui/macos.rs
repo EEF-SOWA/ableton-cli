@@ -20,6 +20,8 @@ pub struct WindowInfo {
     pub y: i64,
     pub width: i64,
     pub height: i64,
+    /// False for the pointer, system indicators and fully transparent windows.
+    pub takes_clicks: bool,
 }
 
 #[derive(Debug)]
@@ -315,6 +317,7 @@ mod darwin {
     const K_CG_HID_EVENT_TAP: u32 = 0;
     const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
     const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+    const K_CG_CURSOR_WINDOW_LEVEL: i64 = 2_147_483_630;
     const SHIFT_FLAG: u64 = 0x2_0000;
 
     #[repr(C)]
@@ -425,9 +428,9 @@ mod darwin {
         cstr.to_string_lossy().into_owned()
     }
 
-    fn cf_number(value: *const c_void) -> i64 {
+    fn cf_float(value: *const c_void) -> f64 {
         if value.is_null() {
-            return 0;
+            return 0.0;
         }
         let mut out: c_double = 0.0;
         // SAFETY: `value` is a borrowed CFNumberRef and `out` is a writable `f64`.
@@ -438,7 +441,11 @@ mod darwin {
                 (&raw mut out).cast::<c_void>(),
             )
         };
-        if ok { out as i64 } else { 0 }
+        if ok { out } else { 0.0 }
+    }
+
+    fn cf_number(value: *const c_void) -> i64 {
+        cf_float(value) as i64
     }
 
     pub fn list_onscreen_windows() -> Vec<WindowInfo> {
@@ -472,29 +479,29 @@ mod darwin {
                 y: cf_number(dict_value(bounds, "Y")),
                 width: cf_number(dict_value(bounds, "Width")),
                 height: cf_number(dict_value(bounds, "Height")),
+                takes_clicks: cf_float(dict_value(info, "kCGWindowAlpha")) > 0.0
+                    && cf_number(dict_value(info, "kCGWindowLayer")) < K_CG_CURSOR_WINDOW_LEVEL,
             });
         }
         windows
     }
 
-    pub fn post_clicks(points: &[(f64, f64)]) {
-        for (index, &(x, y)) in points.iter().enumerate() {
-            let flags = if index > 0 { SHIFT_FLAG } else { 0 };
-            for kind in [K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_LEFT_MOUSE_UP] {
-                // SAFETY: Valid mouse event parameters; returned event is managed by `CfGuard`.
-                let event_raw =
-                    unsafe { CGEventCreateMouseEvent(ptr::null(), kind, CGPoint { x, y }, 0) };
-                if let Some(event) = CfGuard::new(event_raw) {
-                    // SAFETY: `event` is a valid CGEventRef.
-                    unsafe {
-                        CGEventSetFlags(event.as_ptr(), flags);
-                        CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
-                    }
+    pub fn post_click((x, y): (f64, f64), shift: bool) {
+        let flags = if shift { SHIFT_FLAG } else { 0 };
+        for kind in [K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_LEFT_MOUSE_UP] {
+            // SAFETY: Valid mouse event parameters; returned event is managed by `CfGuard`.
+            let event_raw =
+                unsafe { CGEventCreateMouseEvent(ptr::null(), kind, CGPoint { x, y }, 0) };
+            if let Some(event) = CfGuard::new(event_raw) {
+                // SAFETY: `event` is a valid CGEventRef.
+                unsafe {
+                    CGEventSetFlags(event.as_ptr(), flags);
+                    CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
                 }
-                thread::sleep(Duration::from_millis(50));
             }
-            thread::sleep(Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(50));
         }
+        thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -506,15 +513,15 @@ mod darwin {
         Vec::new()
     }
 
-    pub fn post_clicks(_points: &[(f64, f64)]) {}
+    pub fn post_click(_point: (f64, f64), _shift: bool) {}
 }
 
 pub fn list_onscreen_windows() -> Vec<WindowInfo> {
     darwin::list_onscreen_windows()
 }
 
-pub fn post_clicks(points: &[(f64, f64)]) {
-    darwin::post_clicks(points);
+pub fn post_click(point: (f64, f64), shift: bool) {
+    darwin::post_click(point, shift);
 }
 
 #[cfg(test)]

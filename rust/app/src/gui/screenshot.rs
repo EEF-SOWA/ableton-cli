@@ -297,6 +297,7 @@ mod tests {
                 y: 38,
                 width: 1800,
                 height: 1072,
+                takes_clicks: true,
             },
             WindowInfo {
                 owner: "Live".to_string(),
@@ -306,6 +307,7 @@ mod tests {
                 y: 200,
                 width: 600,
                 height: 500,
+                takes_clicks: true,
             },
         ];
         assert_eq!(find_window(&windows, "silk").ok().unwrap().number, 202);

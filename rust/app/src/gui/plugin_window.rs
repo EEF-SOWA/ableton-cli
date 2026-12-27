@@ -282,6 +282,7 @@ mod tests {
             y: 0,
             width: 600,
             height: 400,
+            takes_clicks: true,
         }];
         assert!(is_plugin_window_open(&windows, "silk"));
         assert!(!is_plugin_window_open(&windows, "Serum"));
