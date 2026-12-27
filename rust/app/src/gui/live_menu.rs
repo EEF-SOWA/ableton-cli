@@ -337,12 +337,16 @@ fn check_uncovered(
         return Ok(());
     }
     let track = pystr::repr_str(track);
+    // Another app's window title can be private (a document or page name).
+    let title = top
+        .filter(|w| w.owner == PROCESS_NAME)
+        .map(|w| w.title.as_str());
     let (message, hint) = match top {
         Some(w) => (
             format!(
-                "The header of track {track} is covered by a window of {}: {}",
+                "The header of track {track} is covered by a window of {}{}",
                 w.owner,
-                pystr::repr_str(&w.title)
+                title.map_or(String::new(), |t| format!(": {}", pystr::repr_str(t)))
             ),
             "Move or close that window, then try again. Nothing was clicked in it.",
         ),
@@ -351,7 +355,7 @@ fn check_uncovered(
             "Show Live's main window, then try again.",
         ),
     };
-    let covered_by = top.map(|w| json!({ "owner": w.owner, "title": w.title }));
+    let covered_by = top.map(|w| json!({ "owner": w.owner, "title": title }));
     Err(AppError::with_code(
         "INTERNAL_ERROR",
         message,
@@ -1181,7 +1185,12 @@ mod tests {
             };
             assert_eq!(err.code, "INTERNAL_ERROR");
             assert_eq!(err.exit_code, ExitCode::ExecutionFailed);
-            assert!(err.message.contains(owner) && err.message.contains(title));
+            assert!(err.message.contains(owner));
+            // Only Live's own window titles are shown.
+            let shown = owner == "Live";
+            assert_eq!(err.message.contains(title), shown);
+            let covered_by = &err.details.as_ref().unwrap()["covered_by"];
+            assert_eq!(covered_by["title"] == title, shown);
             assert!(err.hint.as_deref().unwrap().contains("Move or close"));
         }
         assert!(check(&[]).is_err());

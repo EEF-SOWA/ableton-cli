@@ -20,7 +20,7 @@ pub struct WindowInfo {
     pub y: i64,
     pub width: i64,
     pub height: i64,
-    /// False for the pointer, system indicators and fully transparent windows.
+    /// False for fully transparent windows and system layers (Dock, notifications, pointer).
     pub takes_clicks: bool,
 }
 
@@ -317,7 +317,7 @@ mod darwin {
     const K_CG_HID_EVENT_TAP: u32 = 0;
     const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
     const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
-    const K_CG_CURSOR_WINDOW_LEVEL: i64 = 2_147_483_630;
+    const K_CG_DOCK_WINDOW_LEVEL: i64 = 20;
     const SHIFT_FLAG: u64 = 0x2_0000;
 
     #[repr(C)]
@@ -448,6 +448,12 @@ mod darwin {
         cf_float(value) as i64
     }
 
+    /// The Dock and Notification Center own windows as large as the screen that pass clicks on.
+    /// shortcut: an open pop-up menu (layer 101) is missed too, add its layer if clicks hit one.
+    pub(super) fn takes_clicks(alpha: f64, layer: i64) -> bool {
+        alpha > 0.0 && layer < K_CG_DOCK_WINDOW_LEVEL
+    }
+
     pub fn list_onscreen_windows() -> Vec<WindowInfo> {
         // SAFETY: Valid CoreGraphics window list flags; returns an owned CFArrayRef or null.
         let array_raw = unsafe {
@@ -479,8 +485,10 @@ mod darwin {
                 y: cf_number(dict_value(bounds, "Y")),
                 width: cf_number(dict_value(bounds, "Width")),
                 height: cf_number(dict_value(bounds, "Height")),
-                takes_clicks: cf_float(dict_value(info, "kCGWindowAlpha")) > 0.0
-                    && cf_number(dict_value(info, "kCGWindowLayer")) < K_CG_CURSOR_WINDOW_LEVEL,
+                takes_clicks: takes_clicks(
+                    cf_float(dict_value(info, "kCGWindowAlpha")),
+                    cf_number(dict_value(info, "kCGWindowLayer")),
+                ),
             });
         }
         windows
@@ -527,6 +535,20 @@ pub fn post_click(point: (f64, f64), shift: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_screen_system_layers_do_not_take_clicks() {
+        // Normal, floating plug-in and modal windows.
+        for layer in [0, 3, 8] {
+            assert!(darwin::takes_clicks(1.0, layer));
+        }
+        // Dock, Notification Center and pointer.
+        for layer in [20, 23, 2_147_483_630] {
+            assert!(!darwin::takes_clicks(1.0, layer));
+        }
+        assert!(!darwin::takes_clicks(0.0, 0));
+    }
 
     #[test]
     fn timeout_runner_kills_long_running_command() {
